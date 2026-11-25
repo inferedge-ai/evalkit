@@ -2,6 +2,65 @@
 
 The Python SDK runs experiments from your own code. Install `evalkit-py` at your server's version (see [Install](install.md)) and import from `evalkit.sdk`. [SDK runs](sdk-runs.md) walks through it.
 
+## In-memory evaluation
+
+### evaluate
+
+```python
+def evaluate(
+    agent: Callable[..., Any],
+    cases: Sequence[dict[str, Any] | InMemoryCase | str],
+    *,
+    evaluators: Sequence[str | PythonEvaluator] | None = None,
+    judge: str | Judge | None = None,
+    concurrency: int = 4,
+) -> EvaluationReport:
+```
+
+Evaluate an agent on test cases in-memory without database or server setup.
+
+Runs `agent` on each case, records output and execution duration, and evaluates
+against specified built-in and Python evaluators directly in RAM.
+
+**Args**
+
+- `agent` (`Callable[..., Any]`): The agent function (sync or async) accepting the case input.
+- `cases` (`Sequence[dict[str, Any] | InMemoryCase | str]`): A sequence of test cases as strings, dicts, or `InMemoryCase` objects.
+- `evaluators` (`Sequence[str | PythonEvaluator] | None`): Evaluator names (e.g. `'answer_rubrics'`, `'max_response_time'`) or custom `@evaluator` functions.
+- `judge` (`str | Judge | None`): An LLM judge specification, either a model string (e.g. `'openai/gpt-4o-mini'`) or a `Judge` (`JudgeSettings`) object.
+- `concurrency` (`int`): Maximum number of concurrent cases being evaluated.
+
+**Returns**
+
+- `EvaluationReport`: An `EvaluationReport` containing case results, scores, and summary metrics.
+
+### aevaluate
+
+```python
+async def aevaluate(
+    agent: Callable[..., Any],
+    cases: Sequence[dict[str, Any] | InMemoryCase | str],
+    *,
+    evaluators: Sequence[str | PythonEvaluator] | None = None,
+    judge: str | Judge | None = None,
+    concurrency: int = 4,
+) -> EvaluationReport:
+```
+
+Asynchronously evaluate an agent on a batch of test cases purely in-memory.
+
+**Args**
+
+- `agent` (`Callable[..., Any]`): The agent function (sync or async) accepting the case input.
+- `cases` (`Sequence[dict[str, Any] | InMemoryCase | str]`): A sequence of test cases as strings, dicts, or `InMemoryCase` objects.
+- `evaluators` (`Sequence[str | PythonEvaluator] | None`): Evaluator names (e.g. `'answer_rubrics'`, `'max_response_time'`) or custom `@evaluator` functions.
+- `judge` (`str | Judge | None`): An LLM judge specification, either a model string (e.g. `'openai/gpt-4o-mini'`) or a `Judge` (`JudgeSettings`) object.
+- `concurrency` (`int`): Maximum number of concurrent cases being evaluated.
+
+**Returns**
+
+- `EvaluationReport`: An `EvaluationReport` containing case results, scores, and summary metrics.
+
 ## Running experiments
 
 ### run_experiment
@@ -211,6 +270,53 @@ It returns a float, a `ScoreItem`, or a list of them.
 - `PythonEvaluator | Callable[[Callable[..., Any]], PythonEvaluator]`: The evaluator, or a decorator that makes one.
 
 ## Types
+
+### InMemoryCase
+
+```python
+class InMemoryCase:
+    id: str | None = None
+    input: Any
+    expected: str | dict[str, Any] | None = None
+    rubrics: list[str | dict[str, Any]]
+    evaluators: dict[str, Any]
+    tags: list[str]
+```
+
+A test case for the in-memory evaluator.
+
+### EvaluationReport
+
+```python
+class EvaluationReport:
+    results: list[CaseResult]
+    wall_ms: int
+    total_cases: int
+    passed_cases: int
+    failed_cases: int
+    pass_rate: float
+    avg_duration_ms: float
+```
+
+Aggregated evaluation results for a batch of cases.
+
+### CaseResult
+
+```python
+class CaseResult:
+    case_id: str
+    input: Any
+    answer: str | None
+    output: dict[str, Any] | None
+    duration_ms: int
+    scores: list[ScoreRow]
+    error: str | None = None
+    expected: Any = None
+    rubrics: list[str | dict[str, Any]] = field(default_factory=list)
+    passed: bool
+```
+
+The outcome of evaluating a single case.
 
 ### EvalCase
 

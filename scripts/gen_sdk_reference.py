@@ -16,6 +16,10 @@ INTRO = (
 
 SECTIONS = [
     (
+        "In-memory evaluation",
+        ["evaluate", "aevaluate"],
+    ),
+    (
         "Running experiments",
         ["run_experiment", "arun_experiment", "evaluate_experiment", "aevaluate_experiment"],
     ),
@@ -24,6 +28,9 @@ SECTIONS = [
     (
         "Types",
         [
+            "InMemoryCase",
+            "EvaluationReport",
+            "CaseResult",
             "EvalCase",
             "EvalRun",
             "ScoreItem",
