@@ -398,6 +398,10 @@ Work in one directory for the whole batch, `<dir>` (default
 
 ### M1 — get app runs locally
 
+First `git fetch` the agent's repo and the repos of the tools it calls, and
+read them at the fetched commit: an analysis read against a stale checkout
+blames behaviour that has already changed.
+
 Check how the agent's runs reach evalkit (`evalkit agents show <agent>` says
 OTel or harness), then take one route:
 
@@ -419,6 +423,11 @@ or at the connect-traces skill. Never continue with zero runs.
 ### M2 — choose the window, pull every run
 
 Analyze every app run in the window; don't sample.
+
+App runs include traffic sent with an API key (scripts, eval harnesses run
+against the app). In every count you report, give people's sessions and
+API-key traffic separately; ask the developer how the agent's harness marks
+a key in `user_id` if it isn't obvious.
 
 1. Ask for the time window (default: the last 7 days). Fix `until` to the
    current time for the whole batch, so new runs don't shift the pages.
