@@ -1740,9 +1740,11 @@ It returns a float, a <code>ScoreItem</code>, or a list of them.</p>
     <span class="n">provider</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="n">base_url</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="n">api_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">api_type</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="n">model</span><span class="p">:</span> <span class="nb">str</span>
-    <span class="n">reasoning_effort</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'high'</span>
-    <span class="n">max_tokens</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">32768</span>
+    <span class="n">reasoning_effort</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">max_tokens</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">params</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
 </code></pre></div>
 <p>The LLM judge an experiment uses; exported from <code>evalkit.sdk</code> as <code>Judge</code>.</p>
 <p>Set exactly one of <code>provider</code> or <code>base_url</code>. With <code>provider</code>, the judge is served
@@ -1752,11 +1754,13 @@ own judge: those evaluators run on your machine, with <code>api_key</code>.</p>
 <p><strong>Attributes</strong></p>
 <ul>
 <li><code>provider</code> (<code>str | None</code>): The name of an LLM provider configured on the server.</li>
-<li><code>base_url</code> (<code>str | None</code>): An OpenAI-compatible endpoint that supports structured output.</li>
+<li><code>base_url</code> (<code>str | None</code>): The endpoint the judge calls. It must support structured output.</li>
 <li><code>api_key</code> (<code>str | None</code>): The key for <code>base_url</code>. Sent only to <code>base_url</code>; never stored on the evalkit server or shown.</li>
-<li><code>model</code> (<code>str</code>): The model name at that endpoint.</li>
-<li><code>reasoning_effort</code> (<code>str</code>): Passed to the model as <code>reasoning_effort</code>.</li>
-<li><code>max_tokens</code> (<code>int</code>): The most tokens one judge reply may use.</li>
+<li><code>api_type</code> (<code>str | None</code>): How to call <code>base_url</code>, as a LiteLLM provider: <code>openai</code> (the default, any OpenAI-compatible server), <code>litellm_proxy</code>, <code>anthropic</code>, <code>gemini</code>, <code>openrouter</code>, <code>azure</code>, <code>hosted_vllm</code>, <code>ollama_chat</code> and others. Only with <code>base_url</code>; a provider judge uses its provider's API type.</li>
+<li><code>model</code> (<code>str</code>): The model name as the endpoint knows it, for example <code>gpt-5</code> on OpenAI or <code>vertex_ai/gemini-2.5-flash</code> on a LiteLLM proxy.</li>
+<li><code>reasoning_effort</code> (<code>str | None</code>): Passed to the model as <code>reasoning_effort</code>; sent only when set, and dropped for models that do not take it.</li>
+<li><code>max_tokens</code> (<code>int | None</code>): The most tokens one judge reply may use; sent only when set.</li>
+<li><code>params</code> (<code>dict[str, Any]</code>): Other sampling parameters passed to the model as they are, for example <code>{"temperature": 0}</code>. Only <code>temperature</code>, <code>top_p</code>, <code>top_k</code>, <code>seed</code>, <code>stop</code>, <code>frequency_penalty</code>, <code>presence_penalty</code>, <code>logit_bias</code>, <code>service_tier</code>, <code>verbosity</code>, <code>thinking</code> and <code>api_version</code> are accepted.</li>
 </ul>
 <h3 id="experimentresult">ExperimentResult<a class="headerlink" href="#experimentresult" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">ExperimentResult</span><span class="p">:</span>
