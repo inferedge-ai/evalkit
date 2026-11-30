@@ -4,57 +4,46 @@
 
 ### Before you upgrade
 
-- **Server:** Run `evalkit db upgrade` (migrations 0021, 0022 and 0023).
-- **Datasets:** `evalkit sync` now uploads a `README.md` at the root of the
-  dataset folder and shows it on the dataset. The file must be UTF-8, and if
-  it starts with a `---` block, that block must be YAML frontmatter that passes
-  `evalkit lint`, or the sync is refused. A sync of one folder or file leaves
-  the README alone.
-
-### Features
-
-- **Datasets:** A dataset can carry a README and metadata. Put a `README.md`
-  at the root of the dataset folder: its YAML frontmatter is the metadata
-  (`description`, `license`, `attribution`, `links`, and any other key with a
-  text value) and the rest is the README. `evalkit sync` of the whole dataset
-  mirrors the file, so deleting it clears both. The dataset page shows the
-  metadata and a README tab, `evalkit datasets list` shows the description and
-  `evalkit datasets show` prints both. A dataset filled by promotion takes
-  them from the dataset the case came from.
-- **Extending evalkit:** A package built on evalkit can register evaluators
-  with `create_app(extension_evaluators=...)`. Cases name them under
-  `evaluators.custom`, and one that sets `uses_judge` is passed the
-  experiment's judge. The server scores them for every run: a local or SDK
-  run asks it to, and `evalkit evaluate` re-scores the same way. With a judge
-  you bring yourself (`--judge-base-url`), an experiment whose cases use a
-  judge-using one is refused before any agent runs. Such a package can also write a dataset
-  with `import_cases` and the sync source `extension`, with a README and
-  metadata of its own. Such a dataset is read-only for users: `evalkit sync` and
-  promotion into it are refused, and case review does not apply to it.
-  A nav item of such a package can set `section` to sit under Evaluate or
-  Observe in the sidebar.
+- **Server:** `POST /api/datasets/{ref}/cases/{case_id}/review` now returns
+  `promoted_to` as `{"target": "finance@prod", "cases": ["case-1"]}` instead
+  of the target name, and the new `removed_from` in the same shape, matching
+  the `POST /api/sync` report. Update any client that reads `promoted_to`.
 
 ### Improvements
 
-- **Lint:** The error `E-JARGON` is now the warning `W-JARGON`. Case text
-  that looks like agent internals (an `mcp__` prefix, a `__dunder__` token, a
-  `snake_case(` call) is still reported by `evalkit lint` and `evalkit sync`,
-  and no longer stops a sync. Questions about code or maths contain such
-  text.
-- **Server:** Revoking an agent token (Settings › API keys, `evalkit tokens
-  revoke`, `DELETE /api/tokens/{id}`) and archiving an agent now keep the
-  token's row and set its new `revoked_at` and `revoked_by` columns (who
-  revoked the token or archived the agent), instead of deleting it.
-  The token is refused with 401 and drops off the list as before. Migration
-  0021 adds the columns; run `evalkit db upgrade` before the server starts.
-- **Tracing:** The `gen_ai` and `openai` message formats now read tool calls
-  in LangChain's shape (`{id, name, args}`) as well as OpenAI's, and the
-  `gen_ai` format reads `tool_calls`, `tool_call_id` and a `content` list of
-  text parts on messages without `parts`. Before, agents traced with
-  Langfuse's LangChain callback got trajectories with no tool calls, whether
-  their spans reached the collector or were imported from Langfuse with the
-  `langfuse` preset.
-- **Login:** When the identity provider doesn't let the CLI use the device
+- **Web UI:** A visitor whose browser holds no sign-in sees the landing page,
+  the docs and public pages straight away, and a link to any other page goes
+  straight to sign-in. The web UI no longer shows "Checking session…" or calls
+  `/api/auth/providers` and `/api/auth/me` first; it still checks with the
+  server when the browser holds a sign-in.
+- **Web UI:** While it checks a stored sign-in, the web UI shows a loader with
+  the evalkit logo and a short line in place of a blank page with
+  "Checking session…". If the check fails, it says so under the logo, with
+  the error and a Retry button, in place of the raw error at the top left.
+- **Review:** A case removed from a promotion source by a whole-dataset sync is
+  now removed from the promotion target too, and so is a case whose promoted
+  version gets changes requested in the source. Before, the target kept the
+  approved copy until a newer version was approved. A case that comes back to
+  the source, at a version whose latest review decision is an approval, is
+  promoted again on that sync, under the reviewer who approved it, so
+  reverting a deletion restores the target. A case the target can't take, for
+  example because an overlay dataset is missing there, stays out and is listed
+  in `not_promoted`; the sync still succeeds. The target's sync row records
+  `removed`, `removal_reason` and, for a review decision, its `event_id`.
+  `evalkit sync` and `evalkit review request-changes` print `removed from
+  <target>: <case ids>`; the sync report carries `removed_from` and
+  `promoted_to`. Approving a case that a sync removed at the same moment now
+  answers 409 instead of promoting it.
+- **CLI:** `evalkit sync` of a whole dataset names the cases it removed
+  (`removed` in the `POST /api/sync` report and on the sync row). A sync of one
+  folder names the cases that are no longer under that folder (`missing`, new
+  `under` query parameter) and gives the whole-dataset sync command that
+  removes or moves them. The source column of a dataset's cases now shows the
+  file's path inside the dataset (`tax/case.yaml`), not just its name. Cases
+  synced before keep the old value, and the folder message misses them, until
+  the next sync of the whole dataset; in a promotion target, until a new
+  version of the case is promoted.
+- **Sign-in:** When the identity provider doesn't let the CLI use the device
   authorization grant, `evalkit login --no-browser` now says so and names the
   machine client variables (`EVALKIT_SERVER_URL`, `EVALKIT_OIDC_CLIENT_ID`,
   `EVALKIT_OIDC_CLIENT_SECRET`) as the way in from a machine without a
@@ -66,13 +55,89 @@
 
 ### Fixes
 
+- **Server:** Fixed `POST /api/agents` answering 500 when an agent, evaluator,
+  trace source or LLM provider URL had no host (`https:/host`) or a port
+  above 65535. Saving such a URL now answers 400 in every workspace, and so
+  does a scheme other than http or https (`ftp://...` used to pass without
+  `allow_private_endpoints: true`). A trace source or LLM provider already
+  saved with such a URL makes agent edits and experiment starts answer 400,
+  naming the command an admin runs to fix it. Starting, resuming or
+  re-scoring an experiment now also checks the shared remote evaluators its
+  cases name against the private-address rule.
+
+## 0.9.0
+
+_Released 2026-11-25._ Datasets carry a README and metadata, packages that
+extend evalkit can add their own evaluators and datasets, and LangChain tool
+calls traced through Langfuse now show up in trajectories.
+
+### Before you upgrade
+
+- **CLI:** Run `evalkit update --server <url>` once the server is on 0.9.0;
+  a 0.8 CLI refuses every other command against it.
+- **Server:** Run `evalkit db upgrade` before the server starts (migrations
+  0021, 0022 and 0023).
+- **Datasets:** `evalkit sync` of a whole dataset folder now uploads the
+  `README.md` at its root. The file must be UTF-8, and a leading `---` block
+  must be YAML frontmatter that passes `evalkit lint`, or the sync is refused.
+  Check existing `README.md` files before you sync.
+
+### Features
+
+- **Datasets:** A dataset can carry a README and metadata. Put a `README.md`
+  at the root of the dataset folder: its YAML frontmatter is the metadata
+  (`description`, `license`, `attribution`, `links`, and any other key with a
+  text value) and the rest is the README. `evalkit sync` of the whole dataset
+  mirrors the file, so deleting it clears both; a sync of one folder or file
+  leaves it alone. The dataset page shows the metadata and a README tab,
+  `evalkit datasets list` shows the description and `evalkit datasets show`
+  prints both. A dataset filled by promotion takes them from the dataset the
+  case came from.
+- **Extending evalkit:** A package built on evalkit can register evaluators
+  with `create_app(extension_evaluators=...)`. Cases name them under
+  `evaluators.custom`, and one that sets `uses_judge` gets the experiment's
+  judge. The server scores them for every run, local and SDK runs included,
+  and `evalkit evaluate` re-scores the same way. With a judge you bring
+  yourself (`--judge-base-url`), an experiment whose cases use a judge-using
+  one is refused before any agent runs. Such a package can also write
+  datasets with `import_cases` and the sync source `extension`, with their
+  own README and metadata. Users can't change those datasets: `evalkit sync`
+  and promotion into them are refused, and case review does not apply. A nav
+  item of such a package can set `section` to sit under Evaluate or Observe
+  in the sidebar.
+
+### Improvements
+
+- **Lint:** The error `E-JARGON` is now the warning `W-JARGON`. Case text
+  that looks like agent internals (an `mcp__` prefix, a `__dunder__` token, a
+  `snake_case(` call) is still reported by `evalkit lint` and `evalkit sync`,
+  but no longer stops a sync, since questions about code or maths contain
+  such text.
+- **Server:** Revoking an agent token (Settings › API keys, `evalkit tokens
+  revoke`, `DELETE /api/tokens/{id}`) and archiving an agent keep the
+  token's row and record when and by whom it was revoked, instead of
+  deleting it. The token is refused with 401 and drops off the list as
+  before.
+- **Tracing:** The `gen_ai` and `openai` message formats read tool calls in
+  LangChain's shape (`{id, name, args}`) as well as OpenAI's, and `gen_ai`
+  reads `tool_calls`, `tool_call_id` and a `content` list of text parts on
+  messages without `parts`. Agents traced with Langfuse's LangChain callback
+  now get their tool calls in trajectories, whether their spans reach the
+  collector or are imported with the `langfuse` preset.
+
+### Fixes
+
 - **SDK:** Fixed `run_experiment` failing with a raw 401 from `/api/auth/me`
   when `EVALKIT_SERVER_URL` is set without `EVALKIT_TOKEN`. The CLI and the
   SDK now use your `evalkit login` when it is for the same server. For any
   other server, `run_experiment`, `evaluate_experiment` and CLI commands that
-  need a signed-in user stop before their first call with an error that names
-  `EVALKIT_TOKEN` and `evalkit login --url <url>`.
-- **Tracing:** Accept standard OpenTelemetry string enum names (`SPAN_KIND_*` and `STATUS_CODE_*`) in `/api/otel/v1/traces` when decoding OTLP/JSON payloads instead of rejecting the batch with a 400.
+  need a signed-in user stop before their first call with an error that
+  names `EVALKIT_TOKEN` and `evalkit login --url <url>`.
+- **Sign-in:** Fixed the server refusing tokens signed with a newly rotated
+  IdP key, with 401, for up to a minute after its host booted.
+- **Tracing:** Fixed `/api/otel/v1/traces` answering 400 to OTLP/JSON
+  batches that use the standard string enum names (`SPAN_KIND_*`,
+  `STATUS_CODE_*`).
 
 ## 0.8.0
 
