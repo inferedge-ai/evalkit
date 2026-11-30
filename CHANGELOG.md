@@ -104,10 +104,13 @@
   its agent. The server logs the error, stores the run without a trajectory
   with the error as its note, and stores the others. After three such
   failures in a row it stops the pass and leaves it to the next one, since
-  the cause is then likely storage and not the runs. The next pass tries
-  those runs once more; a run that fails again keeps its error note, gets
-  trajectory status `invalid` and is not read again, so runs that always
-  fail cannot hold the runs after them. This applies only to a run stored
+  the cause is then likely storage and not the runs. A later pass
+  tries those runs again, and they do not count towards its three in a row.
+  When a run fails again in a pass that stored at least one other run, it
+  keeps its error note, gets trajectory status `invalid` and is not read
+  again, so runs that always fail cannot hold the runs after them. When a
+  pass stored nothing, as in a storage outage, it gives up no run and the
+  next pass starts from the same place. This applies only to a run stored
   with such an error: a run without a trajectory for another reason (its
   mapping read no steps, the harness answered 404) is still read again
   whenever a pass lists it. While three harness runs in a row that are
