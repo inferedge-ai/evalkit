@@ -6,13 +6,14 @@
 
 - **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024,
   0025 and 0026). It now also creates the job queue's tables
-  (`procrastinate_*`), which need Postgres 13 or later. Migration 0024 moves
-  every evaluation from its experiment run to that run's agent run. While it
-  does, it holds exclusive locks on `agents`, `agent_runs` and `evaluations`
-  for as long as rewriting and indexing every evaluation takes, so a server
-  left running cannot read or write them. It then builds an index on
-  `spans (agent_id, received_at)` without blocking writes. Let that build
-  finish: when it is interrupted, `evalkit db upgrade` cannot run 0024 again.
+  (`procrastinate_*`), which need Postgres 13 or later. Migration 0024
+  first builds an index on `spans (agent_id, received_at)` without blocking
+  writes; when that build is interrupted, run `evalkit db upgrade` again and
+  it drops the unfinished index and builds it anew. It then moves every
+  evaluation from its experiment run to that run's agent run. While it does,
+  it holds exclusive locks on `agents`, `agent_runs` and `evaluations` for as
+  long as rewriting and indexing every evaluation takes, so a server left
+  running cannot read or write them.
 - **Server:** `evalkit serve` runs a job worker in its own process and opens 5
   more Postgres connections for it at the defaults (`worker.pool_max_size`,
   never fewer than `worker.concurrency + 3`). Finished jobs stay in
