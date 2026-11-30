@@ -276,13 +276,41 @@ billing = "billing.migrations:versions"
   same error shows when an older evalkit starts on a database a newer one
   migrated.
 
-**Jobs.** A package adds tasks to the job queue by running the worker itself:
-build the app with `build_job_app` (`evalkit.jobs.app`), add a Procrastinate
-blueprint with `add_tasks_from`, and run it with evalkit's services
-(`app_run_services(state)` from `evalkit.api.jobs`) in `additional_context`
-under `SERVICES` (`evalkit.jobs.app_runs`), as `run_worker` in
-`evalkit.api.jobs` does. Run it beside an `evalkit serve` that has
-`worker.embedded: false`.
+**Jobs.** evalkit's tasks are on the queues in `EVALKIT_QUEUES`
+(`evalkit.jobs.app`), and both of its workers, the one inside `evalkit serve`
+and `evalkit worker`, listen to those queues only. A package puts its tasks on
+a queue of its own (`blueprint.task(queue="billing")`) and runs a worker that
+listens to it, with `run_worker` from `evalkit.api.jobs`:
+
+```python
+await run_worker(
+    create_app(cfg).state,
+    queues=("billing",),
+    blueprints={"billing": blueprint},
+    additional_context={"ledger": ledger},
+)
+```
+
+- `blueprints` maps a namespace to a Procrastinate blueprint; the task above
+  is then named `billing:<name>`. A task reads `additional_context` from its
+  job context, beside evalkit's services under `SERVICES`
+  (`evalkit.jobs.app_runs`), which `run_worker` always adds
+  (`app_run_services(state)`).
+- With `queues=("billing",)` the worker runs beside evalkit's own, which
+  leaves the `billing` jobs waiting for it, whether `worker.embedded` is true
+  or false. With `queues=(*EVALKIT_QUEUES, "billing")` it replaces evalkit's
+  worker: set `worker.embedded: false` and do not run `evalkit worker`.
+- A task with no `queue` lands on Procrastinate's default queue, which is
+  evalkit's: a worker without the package's tasks takes the job and marks it
+  failed.
+- Only a worker that has the package's blueprint defers its periodic tasks,
+  whatever queues it listens to.
+- evalkit's maintenance tasks cover every queue: a job whose worker died goes
+  back to waiting on its own queue, up to five times, and finished jobs are
+  deleted after `worker.job_retention_hours`.
+- A package that needs more than this builds the app itself with
+  `build_job_app`, adds blueprints with `add_tasks_from` and passes
+  `queues` to `run_worker_async`.
 
 **UI pages.** The UI takes extra pages and nav items from
 `ui/src/extensions/index.tsx`, which exports `extensions` of type
@@ -387,7 +415,8 @@ under `SERVICES` (`evalkit.jobs.app_runs`), as `run_worker` in
   `workspace_ref`, `require`, `ensure_active`, `load_actor`, `can_write`,
   the `evalkit.migrations` entry point group, the ids of evalkit's own
   revisions (packages name them in `depends_on`), `downgrade_migrations`,
-  `build_job_app`, `run_worker`, `app_run_services` and `SERVICES`
+  `build_job_app`, `EVALKIT_QUEUES`, `run_worker` (and its `queues`,
+  `blueprints` and `additional_context`), `app_run_services` and `SERVICES`
   stable: other packages build against them.
 
 **AG Grid Enterprise.** evalkit's tables are AG Grid Community grids
