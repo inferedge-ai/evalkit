@@ -212,7 +212,8 @@ async def verify_schema(db_url: str) -> None:
         raise RuntimeError(
             f"the database is at revision {sorted(unknown)!r}, which this install does not "
             "have: it was applied by a newer evalkit or by a package not installed here — "
-            "install that evalkit version or that package again"
+            "install that evalkit version or that package again; with it installed, "
+            "`evalkit db downgrade --revision <revision>` undoes its migrations"
         )
     heads = head_revisions()
     if current != heads:

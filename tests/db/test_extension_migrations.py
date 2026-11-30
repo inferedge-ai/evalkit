@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, inspect
+from typer.testing import CliRunner
 
+from evalkit.cli.main import app as cli_app
 from evalkit.db import session
 from evalkit.db.session import (
     downgrade_migrations,
@@ -145,3 +147,26 @@ def test_autogenerate_ignores_a_packages_tables_only_while_it_is_installed(
     assert session.include_name("ix_sample", "index", {})
     monkeypatch.setattr(session, "entry_points", lambda group: [])
     assert session.include_name("sample_notes", "table", {})
+
+
+def test_db_downgrade_removes_the_branch_of_a_package(fresh_db_url, sample_extension, tmp_path):
+    run_migrations(fresh_db_url)
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "server:\n  base_url: https://evalkit.internal\n"
+        f"db:\n  url: {fresh_db_url}\n"
+        f"blob:\n  url: file://{tmp_path}\n"
+    )
+    runner = CliRunner()
+
+    assert runner.invoke(cli_app, ["db", "downgrade", "--config", str(config)]).exit_code == 2
+    result = runner.invoke(
+        cli_app, ["db", "downgrade", "--config", str(config), "--revision", "sample@base"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "migrations undone down to sample@base" in result.output
+    engine = create_engine(fresh_db_url)
+    tables = set(inspect(engine).get_table_names())
+    engine.dispose()
+    assert "sample_notes" not in tables and "agents" in tables

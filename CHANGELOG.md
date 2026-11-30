@@ -4,20 +4,20 @@
 
 ### Before you upgrade
 
-- **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024,
-  0025 and 0026). It now also creates the job queue's tables
-  (`procrastinate_*`), which need Postgres 13 or later. Migration 0024 moves
-  every evaluation from its experiment run to that run's agent run. While it
-  does, it holds exclusive locks on `agents`, `agent_runs` and `evaluations`
-  for as long as rewriting and indexing every evaluation takes, so a server
-  left running cannot read or write them. It then builds an index on
-  `spans (agent_id, received_at)` without blocking writes. Let that build
-  finish: when it is interrupted, `evalkit db upgrade` cannot run 0024 again.
+- **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024
+  to 0027). It now also creates the job queue's tables
+  (`procrastinate_*`), which need Postgres 13 or later. Migration 0024
+  first builds an index on `spans (agent_id, received_at)` without blocking
+  writes; when that build is interrupted, run `evalkit db upgrade` again and
+  it drops the unfinished index and builds it anew. It then moves every
+  evaluation from its experiment run to that run's agent run. While it does,
+  it holds exclusive locks on `agents`, `agent_runs` and `evaluations` for as
+  long as rewriting and indexing every evaluation takes, so a server left
+  running cannot read or write them.
 - **Server:** `evalkit serve` runs a job worker in its own process and opens 5
-  more Postgres connections for it at the defaults (`worker.pool_max_size`,
-  never fewer than `worker.concurrency + 3`). Finished jobs stay in
-  `procrastinate_jobs` for 7 days (`worker.delete_jobs`,
-  `worker.job_retention_hours`).
+  more Postgres connections for it at the defaults
+  (`worker.concurrency + 3`). Finished jobs stay in `procrastinate_jobs` for
+  7 days (`worker.delete_jobs`, `worker.job_retention_hours`).
 - **Packaging:** `evalkit-py[server]` installs Procrastinate 3.12 (`>=3.12,<3.13`).
   Its version decides the job queue's tables, so a later minor comes with an
   evalkit release that names the `evalkit db upgrade` to run.
@@ -28,10 +28,23 @@
 
 ### Features
 
+- **Extending evalkit:** `create_app` takes `resolve_allow_private_endpoints`,
+  a sync or async function from a tenant id to whether that tenant may use
+  private addresses. Requests and the job worker both ask it, so a package
+  that narrows `allow_private_endpoints` per tenant passes it here: a
+  replaced `get_allow_private_endpoints` covers requests only, since jobs
+  have no request. Without it, both use the config's
+  `allow_private_endpoints`. `get_allow_private_endpoints` now takes the
+  signed-in user.
+- **Server:** One pass over an agent's app runs gets 10 minutes. After that
+  the worker stops it, logs "stopped after 600 seconds", keeps the runs it
+  stored and moves the agent's cursor past them, and the next pass carries
+  on. A scheduled trace import that is cut off this way shows as failed on
+  the Import tab, and the next pass starts it again.
 - **Server:** At the start of every pass over a shared harness agent, the
-  worker checks the agent's harness URL against the server config
-  (`allow_private_endpoints`, `trusted_endpoints`). When the URL is refused
-  the job fails and calls nothing.
+  worker checks the agent's harness URL against the private-address rule of
+  the agent's tenant (`allow_private_endpoints`, `trusted_endpoints`). When
+  the URL is refused the job fails and calls nothing.
 - **Server:** evalkit stores the app runs of every shared agent that has a
   harness URL and serves its own trajectories. Every 5 minutes the server
   lists the harness's runs created since its last pass (`GET /runs`), reads
@@ -58,6 +71,12 @@
   The worker needs the server's config and environment and no port; it stops
   at start when the schema is behind, and on `SIGTERM` it lets running jobs
   finish. Several may run at once.
+- **Server:** A scheduled pass is no longer skipped when the worker was busy
+  or down at its minute. The worker checks the schedules every minute, ahead
+  of waiting passes, and starts a pass for every agent whose schedule matched
+  any minute since its last check, going back 24 hours at most. An agent gets
+  one pass however many of its minutes were missed. The time of the last
+  check is kept in the new `job_ticks` table (migration 0027).
 - **Server:** Each agent has its own schedule and start time for storing app
   runs. The agent form has "App runs schedule" (a cron expression of five
   fields, in UTC, `*/5 * * * *` by default), "Store app runs since" (one day
@@ -90,10 +109,12 @@
   stores their sessions as app runs. The import shows on the agent's Import
   tab as "by schedule" (`created_by` is null on `GET
   /api/agents/{agent}/imports`). It starts 15 minutes before the previous
-  scheduled import ended, and the first goes back one day. A pass starts no
-  import while another is running for the agent. The job checks the trace
-  source's URL against the server config (`allow_private_endpoints`,
-  `trusted_endpoints`), not against a per-request rule.
+  scheduled import ended, and the first goes back one day. One scheduled
+  import reads at most 6 hours of traces, so a long gap is caught up over
+  several passes. A pass starts no
+  import while another is running for the agent. Before each import the job
+  checks the trace source's URL against the private-address rule of the
+  agent's tenant, and the job fails when the URL is refused.
 - **Tracing:** evalkit stores the app runs of every agent whose trajectories
   come from traces. Every 5 minutes the server looks at the sessions that
   received spans since its last pass, and stores each settled one that is not
@@ -102,7 +123,9 @@
   shows the readings under the header, and
   `GET /api/agents/{agent}/runs/{run_id}/evaluations` returns them. The first
   pass for an agent goes back one day. A session that gets more spans after it
-  was stored keeps the trajectory it was stored with.
+  was stored is stored again by the next pass that finds it settled: its
+  trajectory and gauge readings are replaced. A session with no new spans is
+  left as it is.
 
 - **Extending evalkit:** A package built on evalkit can add tools to the MCP
   server at `/mcp` with `create_app(mcp_extensions=[McpExtension(...)])`: a
@@ -128,6 +151,10 @@
   one. When the database holds a revision this install does not have,
   `evalkit serve` and `evalkit worker` say it was applied by a newer evalkit
   or by a package not installed here.
+- **CLI:** `evalkit db downgrade --config config.yaml --revision <revision>`
+  undoes schema migrations down to a revision, for example `0025`, or
+  `billing@base` to remove the branch of a package before it is uninstalled.
+  It drops the tables and columns those migrations added, with their data.
 
 ### Improvements
 

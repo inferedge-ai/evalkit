@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -84,6 +85,8 @@ class AppRunStore(Protocol):
     ) -> list[AppSession]: ...
 
     async def stored_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]: ...
+
+    async def stored_run_times(self, agent_id: int, run_ids: list[str]) -> dict[str, datetime]: ...
 
     async def stored_session_times(
         self, agent_id: int, session_ids: list[str]
@@ -248,39 +251,65 @@ async def store_session_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
     sessions = sorted(
         await deps.store.list_app_sessions(agent.id, cursor), key=lambda s: s.last_received_at
     )
-    known = await deps.store.stored_run_ids(agent.id, [s.session_id for s in sessions])
+    session_ids = [s.session_id for s in sessions]
+    known = await deps.store.stored_run_ids(agent.id, session_ids)
+    written = await deps.store.stored_run_times(agent.id, session_ids)
     stored = waiting = 0
     failures = Failures()
     stopped: str | None = None
     # Spans of one export batch share a received_at, so the cursor moves once,
     # after every session up to it is handled; a pass that dies starts over and
     # skips what it already stored.
-    for session in sessions:
-        if not is_settled_since(session.last_received_at, now, settle):
-            waiting += 1
-            continue
-        if not session.from_sdk_run and session.session_id not in known:
-            # One session that cannot be stored must not block the agent's
-            # others: it is recorded without a trajectory and the pass goes on,
-            # unless several fail in a row, which points at storage, not runs.
-            try:
-                run = await build_app_run(deps, agent, session)
-                stored += await save_app_run(deps, agent, run, sdk_capabilities(agent))
-                failures.reset()
-            except Exception as exc:
-                await record_unstored_run(
-                    deps,
-                    agent,
-                    exc,
-                    run_id=session.session_id,
-                    status=RunStatus.FAILED if session.failed else RunStatus.COMPLETED,
-                    started_at=session.started_at,
-                    title=session.title,
-                )
-                if failures.add():
-                    cursor, stopped = start, TOO_MANY_FAILURES
-                    break
-        cursor = session.last_received_at
+    # A cancelled pass moves the cursor to the newest arrival time whose
+    # sessions it has all handled.
+    reached = start
+    try:
+        for session in sessions:
+            if not is_settled_since(session.last_received_at, now, settle):
+                waiting += 1
+                continue
+            if session.last_received_at > cursor:
+                reached = cursor
+            # A stored session that got spans after its row was written has grown:
+            # it is built again and its row replaced.
+            grown = (
+                session.session_id in written
+                and session.last_received_at > written[session.session_id]
+            )
+            if not session.from_sdk_run and (session.session_id not in known or grown):
+                # One session that cannot be stored must not block the agent's
+                # others: it is recorded without a trajectory and the pass goes on,
+                # unless several fail in a row, which points at storage, not runs.
+                # A grown session that cannot be built again keeps its stored run.
+                try:
+                    run = await build_app_run(deps, agent, session)
+                    stored += await save_app_run(deps, agent, run, sdk_capabilities(agent))
+                    failures.reset()
+                except Exception as exc:
+                    if grown:
+                        LOGGER.error(
+                            "could not store app run %s of agent %s again",
+                            session.session_id,
+                            agent.ref,
+                            exc_info=exc,
+                        )
+                    else:
+                        await record_unstored_run(
+                            deps,
+                            agent,
+                            exc,
+                            run_id=session.session_id,
+                            status=RunStatus.FAILED if session.failed else RunStatus.COMPLETED,
+                            started_at=session.started_at,
+                            title=session.title,
+                        )
+                    if failures.add():
+                        cursor, stopped = start, TOO_MANY_FAILURES
+                        break
+            cursor = session.last_received_at
+    except asyncio.CancelledError:
+        await deps.store.move_cursor(agent.id, reached)
+        raise
     await deps.store.move_cursor(agent.id, cursor)
     return PassResult(stored=stored, waiting=waiting, failed=failures.total, stopped=stopped)
 
@@ -477,6 +506,9 @@ async def store_harness_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
             since = until
     except httpx2.HTTPError as exc:
         stopped = str(exc)
+    except asyncio.CancelledError:
+        await deps.store.move_cursor(agent.id, min(hold, cursor) if hold else cursor)
+        raise
     finally:
         await client.aclose()
     await deps.store.move_cursor(agent.id, min(hold, cursor) if hold else cursor)

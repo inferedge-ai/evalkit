@@ -106,9 +106,8 @@ To keep jobs away from API requests, run the worker as its own process:
 - On `SIGTERM` it takes no new job and lets running ones finish, so give the
   container a stop grace period of a minute or more.
 - Several workers may run at once: each job goes to one of them.
-- Each worker holds `worker.pool_max_size` Postgres connections, and never
-  fewer than `worker.concurrency + 3`, plus the server's own pool for the work
-  its jobs do. Count both against `max_connections`.
+- Each worker holds `worker.concurrency + 3` Postgres connections, plus the
+  server's own pool for the work its jobs do. Count both against `max_connections`.
 - Finished jobs stay in `procrastinate_jobs` for `worker.job_retention_hours`
   (7 days), so `select task_name, status, args from procrastinate_jobs` shows
   what ran.
@@ -126,8 +125,10 @@ find the schema current.
 - Leave it off when a separate step runs migrations, for example a Helm
   pre-upgrade hook, or when you want to back up and run a migration by hand.
   A release whose notes call for a maintenance window needs that window whatever this setting says.
-- There is no downgrade. Back up the database before you pull a new image
-  with this on, the same as before a manual `db upgrade`.
+- Nothing downgrades on its own. Back up the database before you pull a new
+  image with this on, the same as before a manual `db upgrade`.
+  `evalkit db downgrade --revision <revision>` undoes migrations by hand, and
+  drops the tables and columns they added with their data.
 
 ## Self-managed Postgres
 
