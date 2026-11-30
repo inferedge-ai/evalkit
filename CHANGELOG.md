@@ -143,7 +143,7 @@
   they are applied. These commands fail with an error that names the entry
   point when its folder does not exist or its first revision has no branch
   label, and with an error that names the revision id when two revisions share
-  one. When the database holds a revision this install does not have,
+  one or when a package's revision id does not start with its branch label. When the database holds a revision this install does not have,
   `evalkit serve` and `evalkit worker` say it was applied by a newer evalkit
   or by a package not installed here.
   A package can also run jobs of its own on evalkit's job queue. It puts its
