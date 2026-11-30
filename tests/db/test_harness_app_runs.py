@@ -207,6 +207,12 @@ async def test_a_run_the_harness_cannot_serve_is_asked_again_and_the_others_are_
     assert (later.stored, later.failed, later.stopped) == (0, 1, None)
     runs = {run.harness_run_id: run for run in await world.runs()}
     assert runs["r2"].trajectory_status == "unavailable" and "500" in runs["r2"].trajectory_note
+    assert await world.cursor(world.harness_agent.id) == world.harness.runs["r2"]["created_at"]
+    world.add_run("r5", minutes_ago=1)
+    arrived = await world.harness_pass(days_later=2)
+    assert (arrived.stored, arrived.failed, arrived.stopped) == (1, 1, None)
+    runs = {run.harness_run_id: run for run in await world.runs()}
+    assert runs["r2"].trajectory_status == "invalid" and "500" in runs["r2"].trajectory_note
     assert await world.cursor(world.harness_agent.id) > world.harness.runs["r4"]["created_at"]
 
 
@@ -231,14 +237,56 @@ async def test_three_old_runs_the_harness_never_serves_do_not_hold_the_runs_afte
     world.add_run("r4", minutes_ago=3 * day - 4)
     start = datetime.now(UTC) - timedelta(days=4)
     await world.deps.store.move_cursor(world.harness_agent.id, start)
-    for _ in range(2):
-        result = await world.harness_pass()
-        assert (result.stored, result.failed) == (0, 3) and "500" in result.stopped
-        assert await world.cursor(world.harness_agent.id) == start
-    third = await world.harness_pass()
-    assert (third.stored, third.failed, third.stopped) == (1, 0, None)
+    first = await world.harness_pass()
+    assert (first.stored, first.failed) == (0, 3) and "500" in first.stopped
+    assert await world.cursor(world.harness_agent.id) == start
+    second = await world.harness_pass()
+    assert (second.stored, second.failed, second.stopped) == (1, 3, None)
     runs = {run.harness_run_id: run.trajectory_status for run in await world.runs()}
     assert runs == {"r1": "invalid", "r2": "invalid", "r3": "invalid", "r4": "valid"}
+    assert (await world.harness_pass()).failed == 0
+
+
+async def test_three_bad_runs_alone_are_tried_each_pass_and_given_up_when_a_run_is_stored(
+    app_run_world,
+):
+    world = app_run_world
+    day = 24 * 60
+    for index in (1, 2, 3):
+        world.add_run(f"r{index}", minutes_ago=3 * day - index, trajectory_error=True)
+    start = datetime.now(UTC) - timedelta(days=4)
+    await world.deps.store.move_cursor(world.harness_agent.id, start)
+    first = await world.harness_pass()
+    assert (first.stored, first.failed) == (0, 3) and "500" in first.stopped
+    for _ in range(2):
+        alone = await world.harness_pass()
+        assert (alone.stored, alone.failed, alone.stopped) == (0, 3, None)
+        assert {run.trajectory_status for run in await world.runs()} == {"unavailable"}
+        assert await world.cursor(world.harness_agent.id) == world.harness.runs["r1"]["created_at"]
+    world.add_run("r4", minutes_ago=5)
+    arrived = await world.harness_pass()
+    assert (arrived.stored, arrived.failed, arrived.stopped) == (1, 3, None)
+    runs = {run.harness_run_id: run.trajectory_status for run in await world.runs()}
+    assert runs == {"r1": "invalid", "r2": "invalid", "r3": "invalid", "r4": "valid"}
+
+
+async def test_an_outage_that_lasts_two_passes_gives_up_no_harness_run(app_run_world):
+    world = app_run_world
+    blob = FlakyBlobStore()
+    blob.refuse = {"r"}
+    world.deps = dataclasses.replace(world.deps, blob_store=blob)
+    for index, minutes in enumerate((40, 30, 20, 10), start=1):
+        world.add_run(f"r{index}", minutes_ago=minutes)
+    first = await world.harness_pass()
+    assert (first.stored, first.failed, first.stopped) == (0, 3, app_runs.TOO_MANY_FAILURES)
+    second = await world.harness_pass()
+    assert (second.stored, second.failed) == (0, 4)
+    assert {run.trajectory_status for run in await world.runs()} == {"unavailable"}
+    assert await world.cursor(world.harness_agent.id) == world.harness.runs["r1"]["created_at"]
+    blob.refuse = set()
+    third = await world.harness_pass()
+    assert (third.stored, third.failed, third.stopped) == (4, 0, None)
+    assert {run.trajectory_status for run in await world.runs()} == {"valid"}
 
 
 async def test_a_backlog_larger_than_one_listing_is_stored_oldest_first_with_none_lost(
