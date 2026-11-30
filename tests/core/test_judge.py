@@ -170,3 +170,20 @@ async def test_the_model_name_goes_to_the_base_url_as_it_is():
         CFG.model_copy(update={"model": "azure/gpt-5", "api_type": "litellm_proxy"})
     )
     assert proxied["model"] == "azure/gpt-5"
+
+
+async def test_a_keyless_judge_sends_a_placeholder_not_the_environments_key(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-env")
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(URL).mock(
+            return_value=httpx.Response(200, json=completion('{"score": 1, "reason": "ok"}'))
+        )
+        await call_judge(
+            CFG,
+            api_key=None,
+            system_prompt="s",
+            user_prompt="u",
+            output_type=Verdict,
+            evaluator_name="x",
+        )
+    assert route.calls[0].request.headers["authorization"] == "Bearer none"

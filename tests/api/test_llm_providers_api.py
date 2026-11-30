@@ -88,7 +88,9 @@ async def test_keyless_endpoints_warn_but_run(api):
     await api.patch("/api/agents/fake@canonical", json={"api_key": "client-key"})
     started = await api.post("/api/experiments", json=RUN)
     assert started.status_code == 200, started.text
-    assert started.json()["warnings"] == ["LLM provider judge has no API key; judging without one"]
+    assert started.json()["warnings"] == [
+        "LLM provider judge has no API key; judging with the placeholder key 'none'"
+    ]
 
 
 async def test_private_endpoints_are_refused_unless_allowed(api):

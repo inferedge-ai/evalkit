@@ -154,8 +154,10 @@
   OpenAI, Anthropic, Gemini, OpenRouter, Azure or a LiteLLM proxy, and no
   longer fails with a 400 on OpenAI's gpt-5 and gpt-4.1 models. Each LLM
   provider has an API type (`evalkit llm-providers create … --api-type`,
-  default `openai`); the judge model is sent to it as it is. `litellm` is a
-  new dependency.
+  default `openai`); the judge model is sent to it as it is. A provider with
+  no stored key gets the placeholder key `none`. `litellm` is a new
+  dependency; the CLI and server set `LITELLM_LOCAL_MODEL_COST_MAP=True` so
+  it uses its bundled cost map.
 - **Evaluators:** `evalkit judge-default set --param key=value` passes
   sampling parameters such as `temperature` to the judge. A judge you bring
   takes `--judge-api-type`.

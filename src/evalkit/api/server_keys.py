@@ -48,7 +48,9 @@ async def server_keys(
                 f"evaluator {evaluator.ref} has no API key; calling it without x-api-key"
             )
     if judge_provider is not None and keys.provider_judge(judge_provider).api_key is None:
-        warnings.append(f"LLM provider {judge_provider} has no API key; judging without one")
+        warnings.append(
+            f"LLM provider {judge_provider} has no API key; judging with the placeholder key 'none'"
+        )
     for warning in warnings:
         LOGGER.warning("%s", warning)
     return keys, warnings

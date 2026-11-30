@@ -5,6 +5,8 @@ from pydantic import BaseModel, ValidationError
 
 from evalkit.contracts.settings import JudgeSettings
 
+KEYLESS = "none"
+
 
 class JudgeUsage(BaseModel):
     input_tokens: int = 0
@@ -51,7 +53,7 @@ async def call_judge[T: BaseModel](
                 **build_judge_params(cfg),
                 "model": f"{cfg.api_type or 'openai'}/{model or cfg.model}",
                 "api_base": cfg.base_url,
-                "api_key": api_key,
+                "api_key": api_key or KEYLESS,
                 "messages": messages,
                 "response_format": {
                     "type": "json_schema",
