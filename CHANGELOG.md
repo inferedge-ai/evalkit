@@ -31,10 +31,20 @@
   the `POST /api/sync` report. Update any client that reads `promoted_to`.
 - **Server:** Migration 0028 adds an API type to LLM providers, `openai` for
   existing ones.
+- **Server:** Migration 0028 also means an older server can no longer read
+  the default judge or experiments saved by this one (they carry `api_type`
+  and `params`), so roll back the database with the server.
 - **Evaluators:** A judge's `reasoning_effort` and `max_tokens` are now unset
   by default and sent only when set (they were `high` and `32768`), and
   `evalkit judge-default set` replaces the whole default judge, so set the
-  options you want again.
+  options you want again. `PATCH /api/judge-default` is removed; use `PUT`.
+- **SDK:** To re-score an experiment that brought its own judge before this
+  release, pass the judge it stored, with `reasoning_effort="high"` and
+  `max_tokens=32768`, to `evaluate_experiment`; a judge without them is
+  refused as a different judge.
+- **Extending evalkit:** A package that builds `JudgeSettings(provider=...,
+  model=...)` itself now gets no effort and no max tokens; set them if it
+  relied on the old defaults.
 
 ### Features
 
@@ -195,10 +205,14 @@
   default `openai`); the judge model is sent to it as it is. A provider with
   no stored key gets the placeholder key `none`. `litellm` is a new
   dependency; the CLI and server set `LITELLM_LOCAL_MODEL_COST_MAP=True` so
-  it uses its bundled cost map.
+  it uses its bundled cost map, and `LITELLM_MODE=PRODUCTION` so it reads no
+  `.env` file. The judge makes one request per call (no retries), does not
+  follow redirects, and a refused call's error gives the endpoint's status and
+  message.
 - **Evaluators:** `evalkit judge-default set --param key=value` passes
-  sampling parameters such as `temperature` to the judge. A judge you bring
-  takes `--judge-api-type`.
+  sampling parameters such as `temperature` to the judge; a value of the wrong
+  type answers 422. A judge you bring takes `--judge-api-type`, and none of
+  the default judge's effort, max tokens or parameters.
 - **Web UI:** The LLM provider form has presets and an API type. The default
   judge form takes effort, max tokens and parameters.
 - **Web UI:** Jumping to a step in a run's trajectory, from a prompt, an error

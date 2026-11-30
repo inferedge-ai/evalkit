@@ -148,14 +148,14 @@ function DefaultJudge({
           <Input
             aria-label={`parameter ${index + 1} name`}
             className="w-48"
-            placeholder="temperature"
+            placeholder="name"
             value={row.key}
             onChange={(e) => setParam(index, { ...row, key: e.target.value })}
           />
           <Input
             aria-label={`parameter ${index + 1} value`}
             className="w-48"
-            placeholder="0"
+            placeholder="value"
             value={row.value}
             onChange={(e) => setParam(index, { ...row, value: e.target.value })}
           />
@@ -163,6 +163,7 @@ function DefaultJudge({
             type="button"
             variant="outline"
             size="sm"
+            aria-label={`remove parameter ${index + 1}`}
             onClick={() => setParams(params.filter((_, i) => i !== index))}
           >
             remove

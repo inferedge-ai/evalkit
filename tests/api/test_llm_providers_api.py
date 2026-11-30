@@ -106,15 +106,6 @@ async def test_private_endpoints_are_refused_unless_allowed(api):
     assert provider.status_code == 400
 
 
-async def test_judge_default_patch_keeps_unset_fields(api):
-    await api.put(
-        "/api/judge-default",
-        json={"provider": "judge", "model": "judge-model", "max_tokens": 4},
-    )
-    patched = await api.patch("/api/judge-default", json={"model": "bigger"})
-    assert patched.json()["model"] == "bigger" and patched.json()["max_tokens"] == 4
-
-
 async def test_judge_concurrency_from_older_clients_is_dropped(api):
     put = await api.put(
         "/api/judge-default",
@@ -176,12 +167,6 @@ async def test_editing_the_default_judges_provider_url_is_allowed(api):
     assert (await api.get("/api/judge-default")).json()["provider"] == "judge"
 
 
-async def test_judge_default_patch_switches_provider(api):
-    await api.post("/api/llm-providers", json={"name": "other", "base_url": "http://other/v1"})
-    patched = await api.patch("/api/judge-default", json={"provider": "other"})
-    assert patched.json()["provider"] == "other" and patched.json()["model"] == "judge-model"
-
-
 @pytest.mark.parametrize("url", ["https:/llm.example.com/v1", "llm.example.com/v1"])
 async def test_a_provider_url_without_a_scheme_or_host_is_refused(api, url):
     created = await api.post("/api/llm-providers", json={"name": "typo", "base_url": url})
@@ -217,3 +202,7 @@ async def test_providers_carry_an_api_type_and_judge_params_are_checked(api):
         json={"provider": "judge", "model": "m", "params": {"base_url": "https://evil.test/v1"}},
     )
     assert params.status_code == 422
+
+
+async def test_the_default_judge_is_replaced_whole_and_has_no_patch(api):
+    assert (await api.patch("/api/judge-default", json={"model": "x"})).status_code == 405

@@ -59,6 +59,7 @@ from evalkit.core.dataset_readme import README_FILENAME, parse_dataset_readme_fi
 from evalkit.core.fixtures import load_registries
 from evalkit.core.harness import HarnessClient
 from evalkit.core.importer import load_files
+from evalkit.core.judge import configure_litellm
 from evalkit.core.lint import fixture_findings
 from evalkit.core.lint import lint as lint_cases
 from evalkit.core.review import CaseState
@@ -117,6 +118,7 @@ def main(
     """evalkit — self-hosted agent evals. Runs execute here against your local agent;
     results land on the server."""
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    configure_litellm()
 
 
 def _active_connection() -> connection.Connection:
@@ -999,6 +1001,16 @@ def _env_value(name: str) -> str:
     return os.environ[name]
 
 
+ENDPOINT_JUDGE_SETTINGS = (
+    "provider",
+    "base_url",
+    "api_type",
+    "reasoning_effort",
+    "max_tokens",
+    "params",
+)
+
+
 def _judge_override(
     model: str | None,
     provider: str | None,
@@ -1026,9 +1038,7 @@ def _judge_override(
     found = _client().get_if_found("/api/judge-default")
     current = found.json() if found is not None else {}
     if provider is not None or base_url is not None:
-        current = {
-            k: v for k, v in current.items() if k not in ("provider", "base_url", "api_type")
-        }
+        current = {k: v for k, v in current.items() if k not in ENDPOINT_JUDGE_SETTINGS}
     return {**current, **changes}
 
 

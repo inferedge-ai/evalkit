@@ -18,7 +18,12 @@ import type { LlmProviderInfo } from "../lib/types";
 import { Input } from "@/components/ui/input";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Select } from "../lib/Select";
-import { CUSTOM_PRESET, LLM_PRESETS, presetFor } from "../lib/llmPresets";
+import {
+  API_TYPE_HINTS,
+  CUSTOM_PRESET,
+  LLM_PRESETS,
+  presetFor,
+} from "../lib/llmPresets";
 
 export function providerBody(
   name: string,
@@ -117,13 +122,13 @@ export function LlmProviderForm({
             </Field>
           )}
           <Field>
-            <FieldLabel htmlFor={`${formId}-preset`}>Provider</FieldLabel>
+            <FieldLabel htmlFor={`${formId}-preset`}>Preset</FieldLabel>
             <Select
               id={`${formId}-preset`}
               ariaLabel="provider preset"
               value={preset}
               onChange={pickPreset}
-              placeholder="Pick a provider"
+              placeholder="Pick a preset"
               options={[
                 ...LLM_PRESETS.map((p) => ({ value: p.value, label: p.label })),
                 { value: CUSTOM_PRESET, label: "Custom URL" },
@@ -153,7 +158,9 @@ export function LlmProviderForm({
               searchable
               options={API_TYPES.map((t) => ({ value: t, label: t }))}
             />
-            <FieldDescription>{API_TYPE_NOTE}</FieldDescription>
+            <FieldDescription>
+              {API_TYPE_NOTE} {API_TYPE_HINTS[apiType] ?? ""}
+            </FieldDescription>
           </Field>
           <Field>
             <FieldLabel htmlFor={`${formId}-api-key`}>API key</FieldLabel>

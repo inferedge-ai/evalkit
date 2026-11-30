@@ -31,7 +31,8 @@ evaluators_app = typer.Typer(
 )
 llm_providers_app = typer.Typer(
     no_args_is_help=True,
-    help="LLM providers: OpenAI-compatible endpoints the server's judge calls (admin only).",
+    help="LLM providers: the endpoints the server's judge calls, each with an API type "
+    "(admin only).",
 )
 judge_default_app = typer.Typer(
     no_args_is_help=True, help="The judge experiments use unless they pick their own."

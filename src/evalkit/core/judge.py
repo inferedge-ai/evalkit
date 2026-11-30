@@ -1,11 +1,34 @@
+import json
+import re
 from typing import Any
 
+import httpx
 import litellm
+import openai
+from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from pydantic import BaseModel, ValidationError
 
 from evalkit.contracts.settings import JudgeSettings
 
 KEYLESS = "none"
+
+OPENAI_CLIENT_API_TYPES = frozenset(
+    {
+        "openai",
+        "litellm_proxy",
+        "vercel_ai_gateway",
+        "azure",
+        "lm_studio",
+        "deepinfra",
+        "cerebras",
+        "perplexity",
+    }
+)
+
+
+def configure_litellm() -> None:
+    litellm.suppress_debug_info = True
+    litellm.aclient_session = httpx.AsyncClient(follow_redirects=False)
 
 
 class JudgeUsage(BaseModel):
@@ -29,6 +52,52 @@ def build_judge_params(cfg: JudgeSettings) -> dict[str, Any]:
     return params
 
 
+PROVIDER_MESSAGE = re.compile(r'"message":\s*"((?:[^"\\]|\\.)*)"')
+
+
+class JudgeFailed(Exception):
+    pass
+
+
+def find_response_status(exc: BaseException) -> int | None:
+    seen = exc.__cause__ or exc.__context__
+    while seen is not None:
+        if isinstance(seen, httpx.HTTPStatusError | openai.APIStatusError):
+            return seen.response.status_code
+        seen = seen.__cause__ or seen.__context__
+    return None
+
+
+def describe_failure(api_type: str, exc: openai.APIError) -> str:
+    status = find_response_status(exc)
+    if status is not None and 300 <= status < 400:
+        return (
+            f"the judge's {api_type} endpoint answered {status}, a redirect; the judge does "
+            "not follow redirects, so set the LLM provider's base URL to the final address"
+        )
+    detail = str(exc).split(" - ", 1)[-1].strip()
+    found = PROVIDER_MESSAGE.search(detail)
+    message = json.loads(f'"{found.group(1)}"') if found else detail or "no message"
+    if status is None:
+        return f"the judge could not reach its {api_type} endpoint: {message}"
+    return f"the judge's {api_type} endpoint answered {status}: {message}"
+
+
+async def complete(api_type: str, request: dict[str, Any]) -> Any:
+    client = (
+        None if api_type in OPENAI_CLIENT_API_TYPES else AsyncHTTPHandler(follow_redirects=False)
+    )
+    try:
+        if client is None:
+            return await litellm.acompletion(**request)
+        return await litellm.acompletion(**request, client=client)
+    except openai.APIError as exc:
+        raise JudgeFailed(describe_failure(api_type, exc)) from exc
+    finally:
+        if client is not None:
+            await client.close()
+
+
 async def call_judge[T: BaseModel](
     cfg: JudgeSettings,
     *,
@@ -47,11 +116,13 @@ async def call_judge[T: BaseModel](
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
+    api_type = cfg.api_type or "openai"
     for attempt in range(2):
-        response = await litellm.acompletion(
-            **{
+        response = await complete(
+            api_type,
+            {
                 **build_judge_params(cfg),
-                "model": f"{cfg.api_type or 'openai'}/{model or cfg.model}",
+                "model": f"{api_type}/{model or cfg.model}",
                 "api_base": cfg.base_url,
                 "api_key": api_key or KEYLESS,
                 "messages": messages,
@@ -65,7 +136,8 @@ async def call_judge[T: BaseModel](
                 "extra_headers": judge_headers(session_id, evaluator_name),
                 "drop_params": True,
                 "timeout": 300,
-            }
+                "max_retries": 0,
+            },
         )
         usage.input_tokens += response.usage.prompt_tokens or 0
         usage.output_tokens += response.usage.completion_tokens or 0

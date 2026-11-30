@@ -6,11 +6,17 @@ import respx
 from pydantic import BaseModel, ValidationError
 from respx import MockResponse
 
+from evalkit.contracts.notes import API_TYPES
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.judge import call_judge
+from evalkit.core.judge import OPENAI_CLIENT_API_TYPES, JudgeFailed, call_judge, configure_litellm
 
 CFG = JudgeSettings(base_url="https://judge.test/v1", model="judge-model")
 URL = "https://judge.test/v1/chat/completions"
+
+
+@pytest.fixture(autouse=True)
+def litellm_configured():
+    configure_litellm()
 
 
 @pytest.fixture
@@ -187,3 +193,78 @@ async def test_a_keyless_judge_sends_a_placeholder_not_the_environments_key(monk
             evaluator_name="x",
         )
     assert route.calls[0].request.headers["authorization"] == "Bearer none"
+
+
+async def ask(cfg: JudgeSettings) -> None:
+    await call_judge(
+        cfg,
+        api_key="sk-provider",
+        system_prompt="s",
+        user_prompt="u",
+        output_type=Verdict,
+        evaluator_name="x",
+    )
+
+
+def test_every_api_type_has_a_client_that_refuses_redirects():
+    assert OPENAI_CLIENT_API_TYPES <= set(API_TYPES)
+
+
+@pytest.mark.parametrize("api_type", API_TYPES)
+async def test_a_redirect_to_a_private_address_is_not_followed(llm, api_type):
+    llm.route(host="judge.test").mock(
+        return_value=httpx.Response(307, headers={"location": "http://10.0.0.5/internal"})
+    )
+    internal = llm.route(host="10.0.0.5").mock(return_value=httpx.Response(200, json={}))
+    cfg = CFG.model_copy(
+        update={
+            "api_type": api_type,
+            "params": {"api_version": "2024-10-21"} if api_type == "azure" else {},
+        }
+    )
+    with pytest.raises(JudgeFailed, match="answered 307, a redirect"):
+        await ask(cfg)
+    assert not internal.called
+
+
+async def test_a_refusal_names_the_status_and_the_providers_own_message(llm):
+    llm.post(URL).mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "error": {
+                    "message": "Unsupported value: 'temperature' does not support 0",
+                    "type": "invalid_request_error",
+                }
+            },
+        )
+    )
+    with pytest.raises(JudgeFailed) as refused:
+        await ask(CFG)
+    assert str(refused.value) == (
+        "the judge's openai endpoint answered 400: "
+        "Unsupported value: 'temperature' does not support 0"
+    )
+
+
+async def test_an_anthropic_refusal_shows_the_providers_message(llm):
+    llm.post("https://judge.test/v1/messages").mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "type": "error",
+                "error": {"type": "invalid_request_error", "message": "max_tokens: 128000 > 32000"},
+            },
+        )
+    )
+    with pytest.raises(JudgeFailed, match="anthropic endpoint answered 400: max_tokens: 128000"):
+        await ask(
+            CFG.model_copy(update={"api_type": "anthropic", "base_url": "https://judge.test"})
+        )
+
+
+async def test_a_failing_judge_is_called_once(llm):
+    route = llm.post(URL).mock(return_value=httpx.Response(503, json={"error": {"message": "x"}}))
+    with pytest.raises(JudgeFailed, match="answered 503"):
+        await ask(CFG)
+    assert route.call_count == 1

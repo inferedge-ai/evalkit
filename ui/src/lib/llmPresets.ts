@@ -44,3 +44,10 @@ export function presetFor(baseUrl: string): LlmPreset | undefined {
   const url = baseUrl.trim().replace(/\/+$/, "");
   return LLM_PRESETS.find((p) => p.baseUrl === url);
 }
+
+export const API_TYPE_HINTS: Record<string, string> = {
+  anthropic:
+    "Anthropic's base URL has no /v1: https://api.anthropic.com. evalkit adds the path.",
+  gemini:
+    "Gemini's base URL ends at the API version: https://generativelanguage.googleapis.com/v1beta.",
+};

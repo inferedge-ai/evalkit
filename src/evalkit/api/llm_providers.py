@@ -1,5 +1,3 @@
-from typing import Any
-
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, field_validator
 
@@ -121,22 +119,3 @@ async def get_judge_default(stores: StoresDep) -> dict:
 @router.put("/api/judge-default")
 async def set_judge_default(body: JudgeSettings, stores: StoresDep, admin: AdminUser) -> dict:
     return (await stores.providers.set_default_judge(body)).model_dump(exclude_none=True)
-
-
-class JudgePatch(BaseModel):
-    provider: str | None = None
-    model: str | None = None
-    reasoning_effort: str | None = None
-    max_tokens: int | None = None
-    params: dict[str, Any] | None = None
-
-
-@router.patch("/api/judge-default")
-async def patch_judge_default(body: JudgePatch, stores: StoresDep, admin: AdminUser) -> dict:
-    current = await stores.providers.default_judge()
-    merged = {
-        **(current.model_dump(exclude_none=True) if current is not None else {}),
-        **body.model_dump(exclude_none=True),
-    }
-    judge = JudgeSettings.model_validate(merged)
-    return (await stores.providers.set_default_judge(judge)).model_dump(exclude_none=True)

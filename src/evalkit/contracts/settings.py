@@ -1,27 +1,39 @@
-from typing import Any
+from typing import Annotated, Any
 
 from jsonschema.exceptions import SchemaError
 from jsonschema.validators import validator_for
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from evalkit.contracts.notes import API_TYPES
 
-JUDGE_PARAMS = frozenset(
-    {
-        "temperature",
-        "top_p",
-        "top_k",
-        "seed",
-        "stop",
-        "frequency_penalty",
-        "presence_penalty",
-        "logit_bias",
-        "service_tier",
-        "verbosity",
-        "thinking",
-        "api_version",
-    }
-)
+NonEmptyText = Annotated[str, StringConstraints(min_length=1)]
+
+
+class JudgeParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    seed: int | None = None
+    stop: NonEmptyText | list[NonEmptyText] | None = None
+    frequency_penalty: float | None = None
+    presence_penalty: float | None = None
+    logit_bias: dict[str, float] | None = None
+    service_tier: NonEmptyText | None = None
+    verbosity: NonEmptyText | None = None
+    thinking: dict[str, Any] | None = None
+    api_version: NonEmptyText | None = None
+
+
+JUDGE_PARAMS = frozenset(JudgeParams.model_fields)
 
 
 def check_api_type(api_type: str) -> str:
@@ -83,6 +95,7 @@ class JudgeSettings(BaseModel):
                 f"judge params not accepted: {', '.join(refused)}; "
                 f"accepted: {', '.join(sorted(JUDGE_PARAMS))}"
             )
+        JudgeParams.model_validate(params)
         return params
 
     @model_validator(mode="after")
