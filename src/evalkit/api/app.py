@@ -45,6 +45,8 @@ from evalkit.api import (
 )
 from evalkit.api.auth import SIGNED_IN, bootstrap_admin
 from evalkit.api.auth import router as auth_router
+from evalkit.api.deps import PrivateEndpointResolver
+from evalkit.api.jobs import embedded_worker
 from evalkit.api.limits import BodyLimitMiddleware
 from evalkit.api.mcp.auth import MCP_PATH
 from evalkit.api.mcp.server import mcp_running, mount_mcp
@@ -214,6 +216,7 @@ def create_app(
     oidc_transport: httpx2.AsyncBaseTransport | None = None,
     resolve_tenant: TenantResolver = default_resolve_tenant,
     extension_evaluators: Mapping[str, PythonEvaluator] | None = None,
+    resolve_allow_private_endpoints: PrivateEndpointResolver | None = None,
 ) -> FastAPI:
     check_trusted_endpoints(cfg.trusted_endpoints)
     resolved_blob_store = blob_store if blob_store is not None else Obstore(cfg.blob.url)
@@ -273,7 +276,7 @@ def create_app(
             app.state.oidc_retry.add_done_callback(log_retry_failure)
         reaper = asyncio.create_task(reap_forever(app.state.session_factory))
         reaper.add_done_callback(stop_if_reaper_died)
-        async with mcp_running(mcp_app):
+        async with mcp_running(mcp_app), embedded_worker(app.state):
             yield
         reaper.cancel()
         await asyncio.gather(reaper, return_exceptions=True)
@@ -293,6 +296,7 @@ def create_app(
     app.add_exception_handler(StarletteHTTPException, otel.log_rejection)
     app.state.cfg = cfg
     app.state.resolve_tenant = resolve_tenant
+    app.state.resolve_allow_private_endpoints = resolve_allow_private_endpoints
     app.state.runner_deps = resolved_deps
     app.state.holder = holder or pod_holder()
     app.state.session_factory = session_factory

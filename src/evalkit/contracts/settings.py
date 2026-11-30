@@ -50,6 +50,10 @@ class JudgeSettings(BaseModel):
         return data
 
 
+DEFAULT_APP_RUNS_CRON = "*/5 * * * *"
+MAX_APP_RUNS_PER_PASS = 1000
+
+
 class AgentSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -65,6 +69,8 @@ class AgentSettings(BaseModel):
     trace_filter: str | None = None
     import_settle_seconds: int = Field(default=15, ge=0)
     import_wait_seconds: int = Field(default=120, ge=0)
+    app_runs_cron: str = DEFAULT_APP_RUNS_CRON
+    app_runs_per_pass: int = Field(default=100, ge=1, le=MAX_APP_RUNS_PER_PASS)
 
     @model_validator(mode="after")
     def _check_trace_source(self) -> "AgentSettings":

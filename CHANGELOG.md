@@ -4,13 +4,151 @@
 
 ### Before you upgrade
 
+- **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024
+  to 0027). It now also creates the job queue's tables
+  (`procrastinate_*`), which need Postgres 13 or later. Migration 0024
+  first builds an index on `spans (agent_id, received_at)` without blocking
+  writes; when that build is interrupted, run `evalkit db upgrade` again and
+  it drops the unfinished index and builds it anew. It then moves every
+  evaluation from its experiment run to that run's agent run. While it does,
+  it holds exclusive locks on `agents`, `agent_runs` and `evaluations` for as
+  long as rewriting and indexing every evaluation takes, so a server left
+  running cannot read or write them.
+- **Server:** `evalkit serve` runs a job worker in its own process and opens 5
+  more Postgres connections for it at the defaults
+  (`worker.concurrency + 3`). Finished jobs stay in `procrastinate_jobs` for
+  7 days (`worker.delete_jobs`, `worker.job_retention_hours`).
+- **Packaging:** `evalkit-py[server]` installs Procrastinate 3.12 (`>=3.12,<3.13`).
+  Its version decides the job queue's tables, so a later minor comes with an
+  evalkit release that names the `evalkit db upgrade` to run.
+- **Server:** A harness of a shared agent that lists its runs
+  (`provides.run_listing`) must apply `until` on `GET /runs` and return only
+  runs created before it. The server stores no app runs of a harness that
+  ignores it once more than 10,000 runs wait to be stored.
 - **Server:** `POST /api/datasets/{ref}/cases/{case_id}/review` now returns
   `promoted_to` as `{"target": "finance@prod", "cases": ["case-1"]}` instead
   of the target name, and the new `removed_from` in the same shape, matching
   the `POST /api/sync` report. Update any client that reads `promoted_to`.
 
+### Features
+
+- **Extending evalkit:** `create_app` takes `resolve_allow_private_endpoints`,
+  a sync or async function from a tenant id to whether that tenant may use
+  private addresses. Requests and the job worker both ask it, so a package
+  that narrows `allow_private_endpoints` per tenant passes it here: a
+  replaced `get_allow_private_endpoints` covers requests only, since jobs
+  have no request. Without it, both use the config's
+  `allow_private_endpoints`. `get_allow_private_endpoints` now takes the
+  signed-in user.
+- **Server:** One pass over an agent's app runs gets 10 minutes. After that
+  the worker stops it, logs "stopped after 600 seconds", keeps the runs it
+  stored and moves the agent's cursor past them, and the next pass carries
+  on. A scheduled trace import that is cut off this way shows as failed on
+  the Import tab, and the next pass continues the same import from the
+  progress it recorded, so a range too long for one pass is read over
+  several. A scheduled import that failed for another reason, such as a
+  trace source that is down, is started again from its start, as before.
+- **Server:** At the start of every pass over a shared harness agent, the
+  worker checks the agent's harness URL against the private-address rule of
+  the agent's tenant (`allow_private_endpoints`, `trusted_endpoints`). When
+  the URL is refused the job fails and calls nothing.
+- **Server:** evalkit stores the app runs of every shared agent that has a
+  harness URL and serves its own trajectories. Every 5 minutes the server
+  lists the harness's runs created since its last pass (`GET /runs`), reads
+  each one's status (`GET /runs/{id}`) and stores those with a final status:
+  the trajectory and the gauge readings, as for agents that send traces. A
+  harness that groups runs with `session_id` gets one stored app run per
+  session; when the session gets a newer run, that stored run is replaced. An older
+  run of the session that a later pass lists again is skipped. A
+  run that is still running is looked at again by the next pass, for up to 24
+  hours. A pass stores at most 100 runs, makes one request at a time and
+  retries a 429 or a 5xx; when the harness cannot be reached, the pass stops
+  and the next one carries on. When the harness keeps answering an error for
+  one run, the pass stores the others and asks for that run again for up to
+  24 hours, then stores it without a trajectory. The server lists 6 hours of
+  runs at a time with `since` and `until`, so a harness must apply `until`:
+  when a listing of more than 10,000 runs holds one created at or after
+  `until`, the pass stops, stores nothing and the worker logs "the harness
+  ignores until".
+  Runs of experiments are not stored again. A harness
+  with one run id per session and no `session_id` is stored once: later
+  messages do not update it.
+- **Server:** `evalkit worker --config config.yaml` runs the job worker as its
+  own process. Set `worker.embedded: false` so that `evalkit serve` runs none.
+  The worker needs the server's config and environment and no port; it stops
+  at start when the schema is behind, and on `SIGTERM` it lets running jobs
+  finish. Several may run at once.
+- **Server:** A scheduled pass is no longer skipped when the worker was busy
+  or down at its minute. The worker checks the schedules every minute, ahead
+  of waiting passes, and starts a pass for every agent whose schedule matched
+  any minute since its last check, going back 24 hours at most. An agent gets
+  one pass however many of its minutes were missed. The time of the last
+  check is kept in the new `job_ticks` table (migration 0027).
+- **Server:** Each agent has its own schedule and start time for storing app
+  runs. The agent form has "App runs schedule" (a cron expression of five
+  fields, in UTC, `*/5 * * * *` by default), "Store app runs since" (one day
+  ago by default) and, for a shared harness agent, "Runs per pass" (100 by
+  default, 1,000 at most). The agents API answers 422 to a larger
+  `settings.app_runs_per_pass` and 400 to an `app_runs_since` in the future,
+  and the form shows both as errors. The same are `--app-runs-cron`, `--app-runs-since` and
+  `--app-runs-per-pass` on `evalkit agents create` and `evalkit agents edit`,
+  and `settings.app_runs_cron`, `app_runs_since` and
+  `settings.app_runs_per_pass` on the agents API, which answers 400 to a
+  schedule that is not a cron expression. Every agent read carries
+  `app_runs_stored_until`; saving an earlier "Store app runs since" makes the
+  next pass go back to it.
+- **Server:** A stored app run that has no trajectory, because the agent's
+  mapping read no steps from its spans or the harness answered 404, is read
+  again when a pass lists it. After fixing a mapping, set "Store app runs
+  since" to an earlier time and the next pass fills in the trajectories and
+  gauges of those runs. Its note now names the mapping version and the
+  `evalkit traces check` command to run.
+- **Server:** One app run that cannot be stored no longer stops the pass for
+  its agent. The server logs the error, stores the run without a trajectory
+  with the error as its note, and stores the others. After three such
+  failures in a row it stops the pass and leaves it to the next one, since
+  the cause is then likely storage and not the runs. A later pass
+  tries those runs again, and they do not count towards its three in a row.
+  When a run fails again in a pass that stored at least one other run, it
+  keeps its error note, gets trajectory status `invalid` and is not read
+  again, so runs that always fail cannot hold the runs after them. When a
+  pass stored nothing, as in a storage outage, it gives up no run and the
+  next pass starts from the same place. This applies only to a run stored
+  with such an error: a run without a trajectory for another reason (its
+  mapping read no steps, the harness answered 404) is still read again
+  whenever a pass lists it. While three harness runs in a row that are
+  younger than 24 hours keep failing, the runs after them wait until those
+  three are 24 hours old.
+- **Tracing:** For an agent with a trace source, the server imports the
+  agent's new traces from Phoenix or Langfuse every 5 minutes, before it
+  stores their sessions as app runs. The import shows on the agent's Import
+  tab as "by schedule" (`created_by` is null on `GET
+  /api/agents/{agent}/imports`). It starts 15 minutes before the previous
+  scheduled import ended, and the first goes back one day. One scheduled
+  import reads at most 6 hours of traces, so a long gap is caught up over
+  several passes. A pass starts no
+  import while another is running for the agent. Before each import the job
+  checks the trace source's URL against the private-address rule of the
+  agent's tenant, and the job fails when the URL is refused.
+- **Tracing:** evalkit stores the app runs of every agent whose trajectories
+  come from traces. Every 5 minutes the server looks at the sessions that
+  received spans since its last pass, and stores each settled one that is not
+  an eval run: its trajectory as ATIF and its gauge readings (tokens, cost,
+  duration, tool calls, errored tool calls, subagents, turns). The run page
+  shows the readings under the header, and
+  `GET /api/agents/{agent}/runs/{run_id}/evaluations` returns them. The first
+  pass for an agent goes back one day. A session that gets more spans after it
+  was stored is stored again by the next pass that finds it settled: its
+  trajectory and gauge readings are replaced. A session with no new spans is
+  left as it is.
+
 ### Improvements
 
+- **Web UI:** The agent, evaluator, LLM provider and workspace forms show
+  their errors above the Cancel and Save buttons, where they stay in view
+  while the fields scroll. They used to sit under the last field.
+- **Server:** A replaced attempt of a resumed experiment run stays an eval
+  run. The Runs page used to list it under app runs.
 - **Web UI:** A visitor whose browser holds no sign-in sees the landing page,
   the docs and public pages straight away, and a link to any other page goes
   straight to sign-in. The web UI no longer shows "Checking session…" or calls
