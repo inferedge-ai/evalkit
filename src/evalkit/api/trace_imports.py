@@ -116,18 +116,29 @@ async def import_new_traces(
     since = last - SCHEDULED_IMPORT_OVERLAP if last is not None else cursor
     until = min(now, since + SCHEDULED_IMPORT_SPAN)
     holder = task_holder(state.holder)
+    # A scheduled import that was stopped part-way, by the pass's time budget or
+    # a server that went down, is continued from the progress it recorded, so
+    # a range too long for one pass is still read to its end.
+    cut_off = await stores.imports.cut_off_scheduled(record.id)
+    target = (settings.trace_source, settings.project, settings.trace_filter)
     # A pass starts no import while another is running for the agent.
     try:
-        view = await stores.imports.create(
-            record.id,
-            source.id,
-            settings.project,
-            settings.trace_filter,
-            since,
-            until,
-            None,
-            holder,
-        )
+        if (
+            cut_off is not None
+            and (cut_off.source, cut_off.project, cut_off.trace_filter) == target
+        ):
+            view = await stores.imports.restart(record.id, cut_off.id, holder)
+        else:
+            view = await stores.imports.create(
+                record.id,
+                source.id,
+                settings.project,
+                settings.trace_filter,
+                since,
+                until,
+                None,
+                holder,
+            )
     except ImportRunning:
         return
     client = build_source_client(

@@ -121,14 +121,25 @@ DUPLICATE_REVISION_WARNING = "is present more than once"
 
 def check_extension_branch(point: EntryPoint, revisions: list[Script]) -> None:
     folder = resolve_extension_folder(point)
-    for script in revisions:
-        if Path(script.path).parent != folder or script.down_revision is not None:
+    own = [script for script in revisions if Path(script.path).parent == folder]
+    labels: set[str] = set()
+    for script in own:
+        if script.down_revision is not None:
             continue
         if not script.branch_labels:
             raise RuntimeError(
                 f"revision {script.revision!r} of entry point {point.name!r} in group "
                 f"{EXTENSION_MIGRATIONS_GROUP!r} has no `branch_labels`: the first revision "
                 "of a package's branch carries a branch label of the package's own"
+            )
+        labels |= script.branch_labels
+    for script in own:
+        if not script.revision.startswith(tuple(labels)):
+            raise RuntimeError(
+                f"revision {script.revision!r} of entry point {point.name!r} in group "
+                f"{EXTENSION_MIGRATIONS_GROUP!r} does not start with its branch label "
+                f"({', '.join(sorted(labels))}): an id without it can clash with a revision "
+                "evalkit adds later — rename the revision before it is applied anywhere"
             )
 
 
