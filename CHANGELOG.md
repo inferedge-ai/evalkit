@@ -43,6 +43,15 @@
   synced before keep the old value, and the folder message misses them, until
   the next sync of the whole dataset; in a promotion target, until a new
   version of the case is promoted.
+- **Sign-in:** When the identity provider doesn't let the CLI use the device
+  authorization grant, `evalkit login --no-browser` now says so and names the
+  machine client variables (`EVALKIT_SERVER_URL`, `EVALKIT_OIDC_CLIENT_ID`,
+  `EVALKIT_OIDC_CLIENT_SECRET`) as the way in from a machine without a
+  browser. That covers a provider with no device endpoint and one that
+  answers `unauthorized_client` or `unsupported_grant_type`, which before
+  ended in a bare HTTP error. The getting-started skill tells a coding agent
+  in a remote sandbox to have the developer set those variables when that
+  happens.
 
 ### Fixes
 
