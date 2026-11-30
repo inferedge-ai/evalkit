@@ -1,39 +1,40 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
+
+_Released 2026-11-30._ The server now stores app runs on a schedule, for
+agents that send traces and for shared harness agents, through a new job
+queue. The judge calls its model through LiteLLM, so it works with more
+providers, and packages that extend evalkit can add MCP tools, run-page
+sidebar sections, tables and jobs of their own.
 
 ### Before you upgrade
 
+- **CLI:** Run `evalkit update --server <url>` once the server is on 0.10.0;
+  a 0.9 CLI refuses every other command against it.
 - **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024
-  to 0028). It now also creates the job queue's tables
-  (`procrastinate_*`), which need Postgres 13 or later. Migration 0024
-  first builds an index on `spans (agent_id, received_at)` without blocking
-  writes; when that build is interrupted, run `evalkit db upgrade` again and
-  it drops the unfinished index and builds it anew. It then moves every
-  evaluation from its experiment run to that run's agent run. While it does,
-  it holds exclusive locks on `agents`, `agent_runs` and `evaluations` for as
-  long as rewriting and indexing every evaluation takes, so a server left
+  to 0028). It also creates the job queue's tables (`procrastinate_*`), which
+  need Postgres 13 or later. Migration 0024 builds an index on
+  `spans (agent_id, received_at)` without blocking writes; if that build is
+  interrupted, run `evalkit db upgrade` again. It then moves every evaluation
+  from its experiment run to that run's agent run, holding exclusive locks on
+  `agents`, `agent_runs` and `evaluations` while it does, so a server left
   running cannot read or write them.
-- **Server:** `evalkit serve` runs a job worker in its own process and opens 5
-  more Postgres connections for it at the defaults
+- **Server:** After migration 0028 an older server can no longer read the
+  default judge or experiments saved by this one, so roll back the database
+  with the server. Existing LLM providers get the API type `openai`.
+- **Server:** `evalkit serve` now runs a job worker in its own process and
+  opens 5 more Postgres connections for it at the defaults
   (`worker.concurrency + 3`). Finished jobs stay in `procrastinate_jobs` for
   7 days (`worker.delete_jobs`, `worker.job_retention_hours`).
-- **Packaging:** `evalkit-py[server]` installs Procrastinate 3.12 (`>=3.12,<3.13`).
-  Its version decides the job queue's tables, so a later minor comes with an
-  evalkit release that names the `evalkit db upgrade` to run.
 - **Server:** A harness of a shared agent that lists its runs
   (`provides.run_listing`) must apply `until` on `GET /runs` and return only
   runs created before it. The server stores no app runs of a harness that
   ignores it once more than 10,000 runs wait to be stored.
-- **Server:** `POST /api/datasets/{ref}/cases/{case_id}/review` now returns
+- **Server:** `POST /api/datasets/{ref}/cases/{case_id}/review` returns
   `promoted_to` as `{"target": "finance@prod", "cases": ["case-1"]}` instead
-  of the target name, and the new `removed_from` in the same shape, matching
-  the `POST /api/sync` report. Update any client that reads `promoted_to`.
-- **Server:** Migration 0028 adds an API type to LLM providers, `openai` for
-  existing ones.
-- **Server:** Migration 0028 also means an older server can no longer read
-  the default judge or experiments saved by this one (they carry `api_type`
-  and `params`), so roll back the database with the server.
+  of the target name, plus `removed_from` in the same shape. Update any
+  client that reads `promoted_to`.
 - **Evaluators:** A judge's `reasoning_effort` and `max_tokens` are now unset
   by default and sent only when set (they were `high` and `32768`), and
   `evalkit judge-default set` replaces the whole default judge, so set the
@@ -42,159 +43,51 @@
   release, pass the judge it stored, with `reasoning_effort="high"` and
   `max_tokens=32768`, to `evaluate_experiment`; a judge without them is
   refused as a different judge.
+- **Packaging:** `evalkit-py[server]` installs Procrastinate 3.12
+  (`>=3.12,<3.13`), and `litellm` is a new dependency.
 - **Extending evalkit:** A package that builds `JudgeSettings(provider=...,
   model=...)` itself now gets no effort and no max tokens; set them if it
-  relied on the old defaults.
+  relied on the old defaults. `get_allow_private_endpoints` now takes the
+  signed-in user.
 
 ### Features
 
-- **Extending evalkit:** `create_app` takes `resolve_allow_private_endpoints`,
-  a sync or async function from a tenant id to whether that tenant may use
-  private addresses. Requests and the job worker both ask it, so a package
-  that narrows `allow_private_endpoints` per tenant passes it here: a
-  replaced `get_allow_private_endpoints` covers requests only, since jobs
-  have no request. Without it, both use the config's
-  `allow_private_endpoints`. `get_allow_private_endpoints` now takes the
-  signed-in user.
-- **Server:** One pass over an agent's app runs gets 10 minutes. After that
-  the worker stops it, logs "stopped after 600 seconds", keeps the runs it
-  stored and moves the agent's cursor past them, and the next pass carries
-  on. A scheduled trace import that is cut off this way shows as failed on
-  the Import tab, and the next pass continues the same import from the
-  progress it recorded, so a range too long for one pass is read over
-  several. A scheduled import that failed for another reason, such as a
-  trace source that is down, is started again from its start, as before.
-- **Server:** At the start of every pass over a shared harness agent, the
-  worker checks the agent's harness URL against the private-address rule of
-  the agent's tenant (`allow_private_endpoints`, `trusted_endpoints`). When
-  the URL is refused the job fails and calls nothing.
-- **Server:** evalkit stores the app runs of every shared agent that has a
-  harness URL and serves its own trajectories. Every 5 minutes the server
-  lists the harness's runs created since its last pass (`GET /runs`), reads
-  each one's status (`GET /runs/{id}`) and stores those with a final status:
-  the trajectory and the gauge readings, as for agents that send traces. A
-  harness that groups runs with `session_id` gets one stored app run per
-  session; when the session gets a newer run, that stored run is replaced. An older
-  run of the session that a later pass lists again is skipped. A
-  run that is still running is looked at again by the next pass, for up to 24
-  hours. A pass stores at most 100 runs, makes one request at a time and
-  retries a 429 or a 5xx; when the harness cannot be reached, the pass stops
-  and the next one carries on. When the harness keeps answering an error for
-  one run, the pass stores the others and asks for that run again for up to
-  24 hours, then stores it without a trajectory. The server lists 6 hours of
-  runs at a time with `since` and `until`, so a harness must apply `until`:
-  when a listing of more than 10,000 runs holds one created at or after
-  `until`, the pass stops, stores nothing and the worker logs "the harness
-  ignores until".
-  Runs of experiments are not stored again. A harness
-  with one run id per session and no `session_id` is stored once: later
-  messages do not update it.
-- **Server:** `evalkit worker --config config.yaml` runs the job worker as its
-  own process. Set `worker.embedded: false` so that `evalkit serve` runs none.
-  The worker needs the server's config and environment and no port; it stops
-  at start when the schema is behind, and on `SIGTERM` it lets running jobs
-  finish. Several may run at once.
-- **Server:** A scheduled pass is no longer skipped when the worker was busy
-  or down at its minute. The worker checks the schedules every minute, ahead
-  of waiting passes, and starts a pass for every agent whose schedule matched
-  any minute since its last check, going back 24 hours at most. An agent gets
-  one pass however many of its minutes were missed. The time of the last
-  check is kept in the new `job_ticks` table (migration 0027).
-- **Server:** Each agent has its own schedule and start time for storing app
-  runs. The agent form has "App runs schedule" (a cron expression of five
-  fields, in UTC, `*/5 * * * *` by default), "Store app runs since" (one day
-  ago by default) and, for a shared harness agent, "Runs per pass" (100 by
-  default, 1,000 at most). The agents API answers 422 to a larger
-  `settings.app_runs_per_pass` and 400 to an `app_runs_since` in the future,
-  and the form shows both as errors. The same are `--app-runs-cron`, `--app-runs-since` and
-  `--app-runs-per-pass` on `evalkit agents create` and `evalkit agents edit`,
-  and `settings.app_runs_cron`, `app_runs_since` and
-  `settings.app_runs_per_pass` on the agents API, which answers 400 to a
-  schedule that is not a cron expression. Every agent read carries
-  `app_runs_stored_until`; saving an earlier "Store app runs since" makes the
-  next pass go back to it.
-- **Server:** A stored app run that has no trajectory, because the agent's
-  mapping read no steps from its spans or the harness answered 404, is read
-  again when a pass lists it. After fixing a mapping, set "Store app runs
-  since" to an earlier time and the next pass fills in the trajectories and
-  gauges of those runs. Its note now names the mapping version and the
-  `evalkit traces check` command to run.
-- **Server:** One app run that cannot be stored no longer stops the pass for
-  its agent. The server logs the error, stores the run without a trajectory
-  with the error as its note, and stores the others. After three such
-  failures in a row it stops the pass and leaves it to the next one, since
-  the cause is then likely storage and not the runs. A later pass
-  tries those runs again, and they do not count towards its three in a row.
-  When a run fails again in a pass that stored at least one other run, it
-  keeps its error note, gets trajectory status `invalid` and is not read
-  again, so runs that always fail cannot hold the runs after them. When a
-  pass stored nothing, as in a storage outage, it gives up no run and the
-  next pass starts from the same place. This applies only to a run stored
-  with such an error: a run without a trajectory for another reason (its
-  mapping read no steps, the harness answered 404) is still read again
-  whenever a pass lists it. While three harness runs in a row that are
-  younger than 24 hours keep failing, the runs after them wait until those
-  three are 24 hours old.
-- **Tracing:** For an agent with a trace source, the server imports the
-  agent's new traces from Phoenix or Langfuse every 5 minutes, before it
-  stores their sessions as app runs. The import shows on the agent's Import
-  tab as "by schedule" (`created_by` is null on `GET
-  /api/agents/{agent}/imports`). It starts 15 minutes before the previous
-  scheduled import ended, and the first goes back one day. One scheduled
-  import reads at most 6 hours of traces, so a long gap is caught up over
-  several passes. A pass starts no
-  import while another is running for the agent. Before each import the job
-  checks the trace source's URL against the private-address rule of the
-  agent's tenant, and the job fails when the URL is refused.
-- **Tracing:** evalkit stores the app runs of every agent whose trajectories
-  come from traces. Every 5 minutes the server looks at the sessions that
-  received spans since its last pass, and stores each settled one that is not
-  an eval run: its trajectory as ATIF and its gauge readings (tokens, cost,
-  duration, tool calls, errored tool calls, subagents, turns). The run page
-  shows the readings under the header, and
-  `GET /api/agents/{agent}/runs/{run_id}/evaluations` returns them. The first
-  pass for an agent goes back one day. A session that gets more spans after it
-  was stored is stored again by the next pass that finds it settled: its
-  trajectory and gauge readings are replaced. A session with no new spans is
-  left as it is.
-
-- **Extending evalkit:** A package built on evalkit can add tools to the MCP
-  server at `/mcp` with `create_app(mcp_extensions=[McpExtension(...)])`: a
-  function that registers the tools, and text appended to the server's
-  instructions. A tool named like one of evalkit's stops the server from
-  starting. A tool gets the caller's stores with `load_tenant_stores`.
-  evalkit's own tools only read; a package's tool may write, and then checks
-  the caller's rights itself.
-- **Extending evalkit:** A package's UI can add sections to the sidebar of the
-  run page's trajectory viewer, above Prompts, through `useRunSidebar` in its
-  `UiExtensions`. Each item can jump to a step, in the main trajectory or a
-  subagent's, or link to a page, never both: `tsc -b` refuses an item with
-  `stepId` and `to`. When the thinking, tool calls or system filter hides the
-  step, the jump turns that filter back on and leaves the others as they are.
-  An item whose step the run does not have is plain text. `TrajectoryViewer`
-  takes the same sections as `sections`.
-
-- **Extending evalkit:** A package built on evalkit can keep tables of its own
-  in the same database. It declares its alembic revisions in the entry point
-  group `evalkit.migrations`; `evalkit db upgrade` then applies them with
-  evalkit's own, and `evalkit serve` and `evalkit worker` refuse to start until
-  they are applied. These commands fail with an error that names the entry
-  point when its folder does not exist or its first revision has no branch
-  label, and with an error that names the revision id when two revisions share
-  one or when a package's revision id does not start with its branch label. When the database holds a revision this install does not have,
-  `evalkit serve` and `evalkit worker` say it was applied by a newer evalkit
-  or by a package not installed here.
-  A package can also run jobs of its own on evalkit's job queue. It puts its
-  tasks on a queue of its own (`blueprint.task(queue="billing")`) and starts a
-  worker for it with `run_worker` (`evalkit.api.jobs`), which takes `queues`,
-  `blueprints` and `additional_context`. evalkit's workers, the one in
-  `evalkit serve` and `evalkit worker`, listen only to the queues in
-  `EVALKIT_QUEUES` (`evalkit.jobs.app`), so they leave the package's jobs
-  waiting for its worker.
+- **Tracing:** The server stores the app runs of every agent whose
+  trajectories come from traces. Every 5 minutes it stores each settled
+  session that is not an eval run, with its trajectory as ATIF and its gauge
+  readings, and stores it again when more spans arrive. The run page shows
+  the readings, and `GET /api/agents/{agent}/runs/{run_id}/evaluations`
+  returns them. For an agent with a trace source, the server first imports
+  its new traces from Phoenix or Langfuse; these imports show on the Import
+  tab as "by schedule".
+- **Server:** The server stores the app runs of every shared agent whose
+  harness serves its own trajectories. It lists the harness's new runs
+  (`GET /runs`), reads each one's status and stores those with a final
+  status, one per harness session. Runs still running are read again for up
+  to 24 hours.
+- **Server:** Each agent has its own schedule for storing app runs: "App runs
+  schedule" (cron, UTC, `*/5 * * * *` by default), "Store app runs since"
+  (one day ago by default) and, for a shared harness agent, "Runs per pass"
+  (100 by default, 1,000 at most). They are on the agent form,
+  `evalkit agents create` / `edit` (`--app-runs-cron`, `--app-runs-since`,
+  `--app-runs-per-pass`) and the agents API. Setting "Store app runs since"
+  earlier makes the next pass go back to it, for example to fill in
+  trajectories after fixing a mapping.
+- **Server:** `evalkit worker --config config.yaml` runs the job worker as
+  its own process; set `worker.embedded: false` so that `evalkit serve` runs
+  none.
 - **CLI:** `evalkit db downgrade --config config.yaml --revision <revision>`
-  undoes schema migrations down to a revision, for example `0025`, or
-  `billing@base` to remove the branch of a package before it is uninstalled.
-  It drops the tables and columns those migrations added, with their data.
+  undoes schema migrations down to a revision, dropping the tables and
+  columns they added, with their data.
+- **Extending evalkit:** A package built on evalkit can add tools to the MCP
+  server at `/mcp` (`create_app(mcp_extensions=[McpExtension(...)])`), add
+  sections to the trajectory viewer's sidebar on the run page
+  (`useRunSidebar`), keep tables of its own in evalkit's database (entry
+  point group `evalkit.migrations`), and run jobs on evalkit's job queue
+  (`run_worker` with `queues`, `blueprints` and `additional_context`).
+- **Extending evalkit:** `create_app` takes `resolve_allow_private_endpoints`,
+  a function from a tenant id to whether that tenant may use private
+  addresses. Both requests and the job worker use it.
 
 ### Improvements
 
@@ -202,86 +95,43 @@
   OpenAI, Anthropic, Gemini, OpenRouter, Azure or a LiteLLM proxy, and no
   longer fails with a 400 on OpenAI's gpt-5 and gpt-4.1 models. Each LLM
   provider has an API type (`evalkit llm-providers create … --api-type`,
-  default `openai`); the judge model is sent to it as it is. A provider with
-  no stored key gets the placeholder key `none`. `litellm` is a new
-  dependency; the CLI and server set `LITELLM_LOCAL_MODEL_COST_MAP=True` so
-  it uses its bundled cost map, and `LITELLM_MODE=PRODUCTION` so it reads no
-  `.env` file. The judge makes one request per call (no retries), does not
-  follow redirects, and a refused call's error gives the endpoint's status and
-  message.
-- **Evaluators:** `evalkit judge-default set --param key=value` passes
-  sampling parameters such as `temperature` to the judge; a value of the wrong
-  type answers 422. A judge you bring takes `--judge-api-type`, and none of
-  the default judge's effort, max tokens or parameters.
-- **Web UI:** The LLM provider form has presets and an API type. The default
-  judge form takes effort, max tokens and parameters.
-- **Web UI:** Jumping to a step in a run's trajectory, from a prompt, an error
-  or a sidebar section, now outlines the whole step for a moment and
-  stops with the step's header in view. The highlight used to show only in the
-  margin left of the step, and the filter bar covered the header.
-- **Web UI:** The agent, evaluator, LLM provider and workspace forms show
-  their errors above the Cancel and Save buttons, where they stay in view
-  while the fields scroll. They used to sit under the last field.
-- **Server:** A replaced attempt of a resumed experiment run stays an eval
-  run. The Runs page used to list it under app runs.
-- **Web UI:** A visitor whose browser holds no sign-in sees the landing page,
-  the docs and public pages straight away, and a link to any other page goes
-  straight to sign-in. The web UI no longer shows "Checking session…" or calls
-  `/api/auth/providers` and `/api/auth/me` first; it still checks with the
-  server when the browser holds a sign-in.
-- **Web UI:** While it checks a stored sign-in, the web UI shows a loader with
-  the evalkit logo and a short line in place of a blank page with
-  "Checking session…". If the check fails, it says so under the logo, with
-  the error and a Retry button, in place of the raw error at the top left.
-- **Review:** A case removed from a promotion source by a whole-dataset sync is
-  now removed from the promotion target too, and so is a case whose promoted
-  version gets changes requested in the source. Before, the target kept the
-  approved copy until a newer version was approved. A case that comes back to
-  the source, at a version whose latest review decision is an approval, is
-  promoted again on that sync, under the reviewer who approved it, so
-  reverting a deletion restores the target. A case the target can't take, for
-  example because an overlay dataset is missing there, stays out and is listed
-  in `not_promoted`; the sync still succeeds. The target's sync row records
-  `removed`, `removal_reason` and, for a review decision, its `event_id`.
-  `evalkit sync` and `evalkit review request-changes` print `removed from
-  <target>: <case ids>`; the sync report carries `removed_from` and
-  `promoted_to`. Approving a case that a sync removed at the same moment now
-  answers 409 instead of promoting it.
-- **CLI:** `evalkit sync` of a whole dataset names the cases it removed
-  (`removed` in the `POST /api/sync` report and on the sync row). A sync of one
-  folder names the cases that are no longer under that folder (`missing`, new
-  `under` query parameter) and gives the whole-dataset sync command that
-  removes or moves them. The source column of a dataset's cases now shows the
-  file's path inside the dataset (`tax/case.yaml`), not just its name. Cases
-  synced before keep the old value, and the folder message misses them, until
-  the next sync of the whole dataset; in a promotion target, until a new
-  version of the case is promoted.
+  default `openai`). `evalkit judge-default set --param key=value` passes
+  sampling parameters such as `temperature`, and a judge you bring takes
+  `--judge-api-type`. The web UI's LLM provider form has presets and an API
+  type, and the default judge form takes effort, max tokens and parameters.
+- **Review:** A case removed from a promotion source by a whole-dataset sync,
+  or whose promoted version gets changes requested there, is now removed from
+  the promotion target too. A case that comes back at an approved version is
+  promoted again. `evalkit sync` and `evalkit review request-changes` print
+  `removed from <target>: <case ids>`.
+- **CLI:** `evalkit sync` of a whole dataset names the cases it removed. A
+  sync of one folder names the cases no longer under it and gives the
+  whole-dataset command that removes or moves them. A case's source column
+  shows its path inside the dataset (`tax/case.yaml`).
 - **Sign-in:** When the identity provider doesn't let the CLI use the device
-  authorization grant, `evalkit login --no-browser` now says so and names the
+  authorization grant, `evalkit login --no-browser` says so and names the
   machine client variables (`EVALKIT_SERVER_URL`, `EVALKIT_OIDC_CLIENT_ID`,
-  `EVALKIT_OIDC_CLIENT_SECRET`) as the way in from a machine without a
-  browser. That covers a provider with no device endpoint and one that
-  answers `unauthorized_client` or `unsupported_grant_type`, which before
-  ended in a bare HTTP error. The getting-started skill tells a coding agent
-  in a remote sandbox to have the developer set those variables when that
-  happens.
+  `EVALKIT_OIDC_CLIENT_SECRET`) to use instead.
+- **Web UI:** A signed-out visitor sees the landing page, docs and public
+  pages straight away, without "Checking session…". Checking a stored sign-in
+  shows a loader with the evalkit logo, and a failed check shows the error
+  with a Retry button.
+- **Web UI:** Jumping to a step in a trajectory outlines the whole step and
+  keeps its header in view. Agent, evaluator, LLM provider and workspace
+  forms show their errors above the Save button.
 
 ### Fixes
 
 - **Tracing:** Fixed saving a Phoenix agent with a trace filter, and every
   import for it, timing out on a large Phoenix project (502 `trace source ...
-  did not answer`). The check of the filter asked Phoenix to run it over the
-  whole project; it now asks for the last hour only.
-
-- **Server:** Fixed `POST /api/agents` answering 500 when an agent, evaluator,
-  trace source or LLM provider URL had no host (`https:/host`) or a port
-  above 65535. Saving such a URL now answers 400 in every workspace, and so
-  does a scheme other than http or https (`ftp://...` used to pass without
-  `allow_private_endpoints: true`). A trace source or LLM provider already
-  saved with such a URL makes agent edits and experiment starts answer 400,
-  naming the command an admin runs to fix it. Starting, resuming or
-  re-scoring an experiment now also checks the shared remote evaluators its
-  cases name against the private-address rule.
+  did not answer`). The filter check now runs over the last hour only, not
+  the whole project.
+- **Server:** Fixed `POST /api/agents` answering 500 for a URL with no host
+  or a port above 65535; such URLs, and schemes other than http and https,
+  now answer 400. Starting, resuming or re-scoring an experiment now also
+  checks its shared remote evaluators against the private-address rule.
+- **Server:** Fixed the replaced attempt of a resumed experiment run showing
+  under app runs on the Runs page.
 
 ## 0.9.0
 
