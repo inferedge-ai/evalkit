@@ -125,8 +125,10 @@ find the schema current.
 - Leave it off when a separate step runs migrations, for example a Helm
   pre-upgrade hook, or when you want to back up and run a migration by hand.
   A release whose notes call for a maintenance window needs that window whatever this setting says.
-- There is no downgrade. Back up the database before you pull a new image
-  with this on, the same as before a manual `db upgrade`.
+- Nothing downgrades on its own. Back up the database before you pull a new
+  image with this on, the same as before a manual `db upgrade`.
+  `evalkit db downgrade --revision <revision>` undoes migrations by hand, and
+  drops the tables and columns they added with their data.
 
 ## Self-managed Postgres
 

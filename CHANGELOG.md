@@ -142,6 +142,28 @@
   trajectory and gauge readings are replaced. A session with no new spans is
   left as it is.
 
+- **Extending evalkit:** A package built on evalkit can keep tables of its own
+  in the same database. It declares its alembic revisions in the entry point
+  group `evalkit.migrations`; `evalkit db upgrade` then applies them with
+  evalkit's own, and `evalkit serve` and `evalkit worker` refuse to start until
+  they are applied. These commands fail with an error that names the entry
+  point when its folder does not exist or its first revision has no branch
+  label, and with an error that names the revision id when two revisions share
+  one or when a package's revision id does not start with its branch label. When the database holds a revision this install does not have,
+  `evalkit serve` and `evalkit worker` say it was applied by a newer evalkit
+  or by a package not installed here.
+  A package can also run jobs of its own on evalkit's job queue. It puts its
+  tasks on a queue of its own (`blueprint.task(queue="billing")`) and starts a
+  worker for it with `run_worker` (`evalkit.api.jobs`), which takes `queues`,
+  `blueprints` and `additional_context`. evalkit's workers, the one in
+  `evalkit serve` and `evalkit worker`, listen only to the queues in
+  `EVALKIT_QUEUES` (`evalkit.jobs.app`), so they leave the package's jobs
+  waiting for its worker.
+- **CLI:** `evalkit db downgrade --config config.yaml --revision <revision>`
+  undoes schema migrations down to a revision, for example `0025`, or
+  `billing@base` to remove the branch of a package before it is uninstalled.
+  It drops the tables and columns those migrations added, with their data.
+
 ### Improvements
 
 - **Web UI:** The agent, evaluator, LLM provider and workspace forms show
