@@ -70,4 +70,4 @@ def test_the_job_app_keeps_finished_jobs_and_schedules_its_maintenance():
 
 def test_the_worker_pool_has_room_for_every_running_job():
     assert pool_size(WorkerConfig()) == 5
-    assert pool_size(WorkerConfig(concurrency=1, pool_max_size=10)) == 10
+    assert pool_size(WorkerConfig(concurrency=4)) == 7

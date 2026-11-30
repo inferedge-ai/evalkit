@@ -15,10 +15,9 @@
   long as rewriting and indexing every evaluation takes, so a server left
   running cannot read or write them.
 - **Server:** `evalkit serve` runs a job worker in its own process and opens 5
-  more Postgres connections for it at the defaults (`worker.pool_max_size`,
-  never fewer than `worker.concurrency + 3`). Finished jobs stay in
-  `procrastinate_jobs` for 7 days (`worker.delete_jobs`,
-  `worker.job_retention_hours`).
+  more Postgres connections for it at the defaults
+  (`worker.concurrency + 3`). Finished jobs stay in `procrastinate_jobs` for
+  7 days (`worker.delete_jobs`, `worker.job_retention_hours`).
 - **Packaging:** `evalkit-py[server]` installs Procrastinate 3.12 (`>=3.12,<3.13`).
   Its version decides the job queue's tables, so a later minor comes with an
   evalkit release that names the `evalkit db upgrade` to run.

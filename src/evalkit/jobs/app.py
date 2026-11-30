@@ -16,7 +16,7 @@ def job_conninfo(db_url: URL) -> str:
 
 
 def pool_size(worker: WorkerConfig) -> int:
-    return max(worker.pool_max_size, worker.concurrency + WORKER_OWN_CONNECTIONS)
+    return worker.concurrency + WORKER_OWN_CONNECTIONS
 
 
 def build_job_app(
