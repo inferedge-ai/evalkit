@@ -330,7 +330,7 @@ under `SERVICES` (`evalkit.jobs.app_runs`), as `run_worker` in
   `Lockup`, `/favicon.svg`, `/login`'s `next` and `prompt`, `getApiToken`,
   `auth.oidc.ui_resources`, `SIGNED_IN`, `get_config`,
   `get_allow_private_endpoints`, `resolve_allow_private_endpoints`,
-  `run_worker`, `extension_evaluators`, `PythonEvaluator`,
+  `extension_evaluators`, `PythonEvaluator`,
   `EvaluatorJudge.ask`, `import_cases`, `DatasetReadme`, `parse_dataset_readme`,
   `DatasetAbout` (`@/evals/DatasetAbout`), `SyncSource.EXTENSION`, `StoresDep`,
   `workspace_ref`, `require`, `ensure_active`, `load_actor`, `can_write`,
