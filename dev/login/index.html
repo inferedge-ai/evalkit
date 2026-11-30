@@ -1093,9 +1093,16 @@ evalkit, <code>https://evalkit.inferedge.com</code>, and prints that first:</p>
 <p>With single sign-on configured on the server, the command opens your browser
 at your identity provider. Sign in there; the browser comes back to the CLI
 on a local port, and the CLI stores the identity provider's tokens in
-<code>~/.evalkit/config.toml</code>. They refresh themselves. On a machine without a
-browser, <code>evalkit login --url http://localhost:8020 --no-browser</code> prints a URL and a code
-to enter on any device.</p>
+<code>~/.evalkit/config.toml</code>. They refresh themselves.</p>
+<p>On a machine without a browser, such as a remote sandbox a coding agent runs
+in, <code>evalkit login --url http://localhost:8020 --no-browser</code> prints a URL and a code to
+enter on any device. That needs the identity provider to let the CLI's
+client use the device authorization grant; otherwise the command stops and
+says so. Use a machine client there instead, as under
+<a href="#scripts-and-ci">Scripts and CI</a>, one of its own rather than the one your
+CI uses. Set its variables through the machine's secret settings, not in a
+file. Commands then act as that machine user, in its personal workspace,
+not as you.</p>
 <p>Without single sign-on, or with <code>--username</code>, the command asks for a username
 and password and stores an evalkit token instead. With single sign-on
 configured, password login is for admins unless the deployer set
