@@ -1083,7 +1083,7 @@
 
 
 <h1 id="server-config-configyaml">Server config: <code>config.yaml</code><a class="headerlink" href="#server-config-configyaml" title="Permanent link">&para;</a></h1>
-<p><code>config.yaml</code> configures one evalkit server. <code>evalkit serve</code> and <code>evalkit db upgrade</code> read it (<code>--config</code>, default <code>./config.yaml</code>) and load the <code>.env</code> beside it; the environment wins. It is not <code>evalkit.yaml</code>, the developer config (<a href="../config/">Config</a>).</p>
+<p><code>config.yaml</code> configures one evalkit server. <code>evalkit serve</code>, <code>evalkit db upgrade</code> and <code>evalkit db downgrade</code> read it (<code>--config</code>, default <code>./config.yaml</code>) and load the <code>.env</code> beside it; the environment wins. It is not <code>evalkit.yaml</code>, the developer config (<a href="../config/">Config</a>).</p>
 <p>Any value can be <code>env:NAME</code> (required) or <code>env:NAME:&lt;default&gt;</code>. Unknown keys fail the start.</p>
 <p><code>evalkit init-server</code> writes one for a single machine, with a smaller database pool than the defaults below.</p>
 <h2 id="database-pool-and-scoring">Database pool and scoring<a class="headerlink" href="#database-pool-and-scoring" title="Permanent link">&para;</a></h2>
