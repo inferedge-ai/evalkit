@@ -222,6 +222,28 @@ class TraceImportStore:
                 )
             )
 
+    async def cut_off_scheduled(self, agent_id: int) -> TraceImportView | None:
+        async with self._session() as session:
+            row = (
+                await session.execute(
+                    self._views()
+                    .where(
+                        models.TraceImport.agent_id == agent_id,
+                        models.TraceImport.created_by.is_(None),
+                    )
+                    .order_by(models.TraceImport.id.desc())
+                    .limit(1)
+                )
+            ).one_or_none()
+        newest = _view(*row) if row is not None else None
+        if (
+            newest is None
+            or newest.status is not TraceImportStatus.FAILED
+            or newest.error != IMPORT_STOPPED_ERROR
+        ):
+            return None
+        return newest
+
     async def get(self, agent_id: int, import_id: int) -> TraceImportView:
         async with self._session() as session:
             return await self._one(session, agent_id, import_id)

@@ -44,7 +44,10 @@
   the worker stops it, logs "stopped after 600 seconds", keeps the runs it
   stored and moves the agent's cursor past them, and the next pass carries
   on. A scheduled trace import that is cut off this way shows as failed on
-  the Import tab, and the next pass starts it again.
+  the Import tab, and the next pass continues the same import from the
+  progress it recorded, so a range too long for one pass is read over
+  several. A scheduled import that failed for another reason, such as a
+  trace source that is down, is started again from its start, as before.
 - **Server:** At the start of every pass over a shared harness agent, the
   worker checks the agent's harness URL against the private-address rule of
   the agent's tenant (`allow_private_endpoints`, `trusted_endpoints`). When
@@ -104,10 +107,13 @@
   its agent. The server logs the error, stores the run without a trajectory
   with the error as its note, and stores the others. After three such
   failures in a row it stops the pass and leaves it to the next one, since
-  the cause is then likely storage and not the runs. The next pass tries
-  those runs once more; a run that fails again keeps its error note, gets
-  trajectory status `invalid` and is not read again, so runs that always
-  fail cannot hold the runs after them. This applies only to a run stored
+  the cause is then likely storage and not the runs. A later pass
+  tries those runs again, and they do not count towards its three in a row.
+  When a run fails again in a pass that stored at least one other run, it
+  keeps its error note, gets trajectory status `invalid` and is not read
+  again, so runs that always fail cannot hold the runs after them. When a
+  pass stored nothing, as in a storage outage, it gives up no run and the
+  next pass starts from the same place. This applies only to a run stored
   with such an error: a run without a trajectory for another reason (its
   mapping read no steps, the harness answered 404) is still read again
   whenever a pass lists it. While three harness runs in a row that are
@@ -159,7 +165,7 @@
   they are applied. These commands fail with an error that names the entry
   point when its folder does not exist or its first revision has no branch
   label, and with an error that names the revision id when two revisions share
-  one. When the database holds a revision this install does not have,
+  one or when a package's revision id does not start with its branch label. When the database holds a revision this install does not have,
   `evalkit serve` and `evalkit worker` say it was applied by a newer evalkit
   or by a package not installed here.
   A package can also run jobs of its own on evalkit's job queue. It puts its

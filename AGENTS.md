@@ -262,7 +262,10 @@ billing = "billing.migrations:versions"
 - With the package installed, `evalkit db upgrade` applies its branch with
   evalkit's own, and `evalkit serve` and `evalkit worker` refuse to start until
   it is applied. `alembic_version` holds one row per branch.
-- Prefix the package's tables and revision ids with its name. evalkit's
+- Prefix the package's tables with its name, and start every revision id with
+  the branch label (`billing_0001` under `branch_labels = ("billing",)`); a
+  revision whose id does not is refused, since it could clash with a revision
+  evalkit adds later. evalkit's
   migrations never touch a table they did not create, and with a package's
   branch installed `alembic revision --autogenerate` ignores every table
   evalkit has no model for.

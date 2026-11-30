@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -33,8 +33,7 @@ SKIPPED_GAUGES = frozenset({"gauge_judge_cost_usd"})
 NO_RUN_LISTING = "the harness does not list its runs (provides.run_listing)"
 MAX_FAILURES_IN_A_ROW = 3
 TOO_MANY_FAILURES = (
-    f"{MAX_FAILURES_IN_A_ROW} runs in a row could not be stored; "
-    "the next pass tries each of them once more"
+    f"{MAX_FAILURES_IN_A_ROW} runs in a row could not be stored; the next pass tries them again"
 )
 UNSTORED_NOTE = "evalkit could not store this run: "
 HARNESS_GIVE_UP_AFTER = timedelta(hours=24)
@@ -119,10 +118,17 @@ class PassResult(BaseModel):
     stopped: str | None = None
 
 
+@dataclass(frozen=True)
+class UnstoredRun:
+    run: AgentRunRecord
+    failed_before: bool
+
+
 @dataclass
 class Failures:
     total: int = 0
     in_a_row: int = 0
+    repeated: list[AgentRunRecord] = field(default_factory=list)
 
     def reset(self) -> None:
         self.in_a_row = 0
@@ -131,6 +137,16 @@ class Failures:
         self.total += 1
         self.in_a_row += 1
         return self.in_a_row >= MAX_FAILURES_IN_A_ROW
+
+    # A run an earlier pass could not store either says nothing new about
+    # storage, so it does not count towards the failures in a row.
+    def add_repeated(self, run: AgentRunRecord) -> bool:
+        self.total += 1
+        self.repeated.append(run)
+        return False
+
+    def add_unstored(self, unstored: UnstoredRun) -> bool:
+        return self.add_repeated(unstored.run) if unstored.failed_before else self.add()
 
 
 def _wall_ms(session: AppSession) -> int | None:
@@ -213,7 +229,7 @@ async def record_unstored_run(
     started_at: datetime,
     title: str | None,
     session_id: str | None = None,
-) -> None:
+) -> UnstoredRun:
     LOGGER.error("could not store app run %s of agent %s", run_id, agent.ref, exc_info=exc)
     run = await build_agent_run(
         deps.blob_store,
@@ -230,10 +246,19 @@ async def record_unstored_run(
         session_id=session_id,
     )
     saved = await deps.store.save(agent.id, run, [])
-    # A run that could not be stored in an earlier pass either is not read a
-    # third time, so runs that always fail cannot hold an agent's passes. A run
-    # that had no trajectory for another reason gets this first failure only.
-    if saved.replaced_unstored_run:
+    return UnstoredRun(run=run, failed_before=saved.replaced_unstored_run)
+
+
+# A run that could not be stored in two passes is given up, so runs that always
+# fail cannot hold an agent's passes: it is marked invalid and not read again.
+# Only a pass that stored another run gives up: when nothing could be stored,
+# storage is the likely cause and the runs are tried again.
+async def give_up_repeated_failures(
+    deps: AppRunDeps, agent: AgentDefinition, failures: Failures, stored: int
+) -> None:
+    if not stored:
+        return
+    for run in failures.repeated:
         gave_up = run.model_copy(update={"trajectory_status": TrajectoryStatus.INVALID})
         await deps.store.save(agent.id, gave_up, [])
 
@@ -295,23 +320,31 @@ async def store_session_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
                             agent.ref,
                             exc_info=exc,
                         )
+                        too_many = failures.add()
                     else:
-                        await record_unstored_run(
-                            deps,
-                            agent,
-                            exc,
-                            run_id=session.session_id,
-                            status=RunStatus.FAILED if session.failed else RunStatus.COMPLETED,
-                            started_at=session.started_at,
-                            title=session.title,
+                        too_many = failures.add_unstored(
+                            await record_unstored_run(
+                                deps,
+                                agent,
+                                exc,
+                                run_id=session.session_id,
+                                status=RunStatus.FAILED if session.failed else RunStatus.COMPLETED,
+                                started_at=session.started_at,
+                                title=session.title,
+                            )
                         )
-                    if failures.add():
+                    if too_many:
                         cursor, stopped = start, TOO_MANY_FAILURES
                         break
             cursor = session.last_received_at
     except asyncio.CancelledError:
         await deps.store.move_cursor(agent.id, reached)
         raise
+    await give_up_repeated_failures(deps, agent, failures, stored)
+    # A pass that stored nothing and failed on some runs leaves the cursor where
+    # it started, so the next pass tries those runs again.
+    if not stored and failures.total:
+        cursor = start
     await deps.store.move_cursor(agent.id, cursor)
     return PassResult(stored=stored, waiting=waiting, failed=failures.total, stopped=stopped)
 
@@ -417,6 +450,7 @@ async def store_harness_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
     stored = waiting = 0
     failures = Failures()
     hold: datetime | None = None
+    first_unstored: datetime | None = None
     stopped: str | None = None
     full = False
     client = await deps.harness(agent)
@@ -478,18 +512,22 @@ async def store_harness_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
                                 error,
                             )
                             hold = hold or item.created_at
+                            too_many = failures.add()
                         else:
-                            await record_unstored_run(
-                                deps,
-                                agent,
-                                error,
-                                run_id=item.run_id,
-                                status=RunStatus.FAILED,
-                                started_at=item.created_at,
-                                title=item.title,
-                                session_id=item.session_id,
+                            first_unstored = first_unstored or item.created_at
+                            too_many = failures.add_unstored(
+                                await record_unstored_run(
+                                    deps,
+                                    agent,
+                                    error,
+                                    run_id=item.run_id,
+                                    status=RunStatus.FAILED,
+                                    started_at=item.created_at,
+                                    title=item.title,
+                                    session_id=item.session_id,
+                                )
                             )
-                        if failures.add():
+                        if too_many:
                             cursor, hold = start, None
                             stopped = (
                                 str(error)
@@ -513,5 +551,10 @@ async def store_harness_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
         raise
     finally:
         await client.aclose()
+    await give_up_repeated_failures(deps, agent, failures, stored)
+    # A pass that stored nothing leaves the cursor at the first run it could
+    # not store, so the next pass tries it again.
+    if not stored and first_unstored is not None and cursor != start:
+        hold = min(hold, first_unstored) if hold else first_unstored
     await deps.store.move_cursor(agent.id, min(hold, cursor) if hold else cursor)
     return PassResult(stored=stored, waiting=waiting, failed=failures.total, stopped=stopped)

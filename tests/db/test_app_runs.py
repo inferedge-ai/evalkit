@@ -210,15 +210,66 @@ async def test_three_sessions_that_never_store_do_not_hold_the_sessions_after_th
     for index, trace in enumerate("abcd", start=1):
         await world.spans.upsert(world.agent.id, session_spans(f"chat-{index}", trace))
     since = await world.cursor(world.agent.id)
-    for seconds in (60, 120):
-        result = await world.run_pass(after_seconds=seconds)
-        assert (result.stored, result.failed, result.stopped) == (0, 3, TOO_MANY_FAILURES)
-    assert [run.trajectory_status for run in await world.runs()] == ["invalid"] * 3
-    third = await world.run_pass(after_seconds=180)
-    assert (third.stored, third.failed, third.stopped) == (1, 0, None)
+    first = await world.run_pass(after_seconds=60)
+    assert (first.stored, first.failed, first.stopped) == (0, 3, TOO_MANY_FAILURES)
+    second = await world.run_pass(after_seconds=120)
+    assert (second.stored, second.failed, second.stopped) == (1, 3, None)
     runs = {run.harness_run_id: run.trajectory_status for run in await world.runs()}
-    assert runs["chat-4"] == "valid"
+    assert runs == {
+        "chat-1": "invalid",
+        "chat-2": "invalid",
+        "chat-3": "invalid",
+        "chat-4": "valid",
+    }
     assert await world.cursor(world.agent.id) > since
+    third = await world.run_pass(after_seconds=180)
+    assert (third.stored, third.failed) == (0, 0)
+
+
+async def test_an_outage_that_lasts_two_passes_gives_up_no_session(app_run_world):
+    world = app_run_world
+    blob = FlakyBlobStore()
+    blob.refuse = {"chat-"}
+    world.deps = dataclasses.replace(world.deps, blob_store=blob)
+    for index, trace in enumerate("abcd", start=1):
+        await world.spans.upsert(world.agent.id, session_spans(f"chat-{index}", trace))
+    since = await world.cursor(world.agent.id)
+    first = await world.run_pass(after_seconds=60)
+    assert (first.stored, first.failed, first.stopped) == (0, 3, TOO_MANY_FAILURES)
+    second = await world.run_pass(after_seconds=120)
+    assert (second.stored, second.failed) == (0, 4)
+    assert {run.trajectory_status for run in await world.runs()} == {"unavailable"}
+    assert await world.cursor(world.agent.id) == since
+    blob.refuse = set()
+    third = await world.run_pass(after_seconds=180)
+    assert (third.stored, third.failed, third.stopped) == (4, 0, None)
+    assert {run.trajectory_status for run in await world.runs()} == {"valid"}
+
+
+async def test_a_session_that_fails_twice_is_given_up_when_the_pass_stores_another(
+    app_run_world,
+):
+    world = app_run_world
+    blob = FlakyBlobStore()
+    blob.refuse = {"chat-2"}
+    world.deps = dataclasses.replace(world.deps, blob_store=blob)
+    for index, trace in enumerate("abc", start=1):
+        await world.spans.upsert(world.agent.id, session_spans(f"chat-{index}", trace))
+    since = await world.cursor(world.agent.id)
+    assert (await world.run_pass(after_seconds=60)).stored == 2
+    await world.deps.store.move_cursor(world.agent.id, since)
+    alone = await world.run_pass(after_seconds=120)
+    assert (alone.stored, alone.failed, alone.stopped) == (0, 1, None)
+    runs = {run.harness_run_id: run.trajectory_status for run in await world.runs()}
+    assert runs["chat-2"] == "unavailable"
+    assert await world.cursor(world.agent.id) == since
+    await world.spans.upsert(world.agent.id, session_spans("chat-4", "d"))
+    with_another = await world.run_pass(after_seconds=180)
+    assert (with_another.stored, with_another.failed) == (1, 1)
+    runs = {run.harness_run_id: run.trajectory_status for run in await world.runs()}
+    assert runs == {"chat-1": "valid", "chat-2": "invalid", "chat-3": "valid", "chat-4": "valid"}
+    assert await world.cursor(world.agent.id) > since
+    assert (await world.run_pass(after_seconds=240)).failed == 0
 
 
 async def test_a_pass_handles_more_sessions_than_one_statement_takes_parameters(

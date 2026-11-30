@@ -96,6 +96,13 @@ def test_a_first_revision_without_a_branch_label_fails(tmp_path, monkeypatch):
         head_revisions()
 
 
+def test_a_revision_id_that_does_not_start_with_the_branch_label_fails(tmp_path, monkeypatch):
+    unprefixed = REVISION.replace('revision = "sample_0001"', 'revision = "0099"')
+    install_package(tmp_path, monkeypatch, {"0099_notes.py": unprefixed})
+    with pytest.raises(RuntimeError, match="'0099' of entry point 'sample' .* branch label"):
+        head_revisions()
+
+
 def test_downgrading_a_packages_branch_lets_evalkit_start_without_it(
     fresh_db_url, sample_extension, monkeypatch
 ):
