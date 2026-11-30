@@ -100,6 +100,8 @@ async def import_new_traces(
     record: AgentDefinition,
     cursor: datetime,
     now: datetime,
+    *,
+    rule: EndpointRule,
 ) -> None:
     settings = record.settings
     if settings.trace_source is None or settings.project is None:
@@ -108,7 +110,6 @@ async def import_new_traces(
     mapping = MappingDocument.model_validate(active.document) if active else None
     if mapping is None or mapping.session_id is None:
         return
-    rule = EndpointRule(state.cfg.allow_private_endpoints, tuple(state.cfg.trusted_endpoints))
     source = await resolve_import_source(stores, settings.trace_source, rule=rule)
     last = await stores.imports.scheduled_until(record.id)
     since = last - SCHEDULED_IMPORT_OVERLAP if last is not None else cursor

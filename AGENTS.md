@@ -168,8 +168,16 @@ then add plain FastAPI routes with `app.include_router(...)`.
   (`evalkit.api.deps`) in `app.dependency_overrides`. To decide only the
   private-address rule (`allow_private_endpoints`) per request, replace
   `get_allow_private_endpoints` from the same module instead: every
-  private-address check reads it, and each runs on a signed-in route, so the
-  replacement may take `CurrentUser`. A URL whose origin is in the config's
+  private-address check of a request reads it, and each runs on a signed-in
+  route, so the replacement may take `CurrentUser`. Jobs have no request, so
+  the worker never calls a replaced dependency. To decide the rule per tenant
+  for requests and jobs alike, pass
+  `create_app(..., resolve_allow_private_endpoints=...)`: a sync or async
+  function from a tenant id to a bool. The default
+  `get_allow_private_endpoints` and the worker (app-run passes and their
+  trace imports) both call it; a worker process started with
+  `run_worker(create_app(cfg, resolve_allow_private_endpoints=...).state)`
+  (`evalkit.api.jobs`) uses it too. A URL whose origin is in the config's
   `trusted_endpoints` passes every check whatever it returns. The list is read
   through `get_config`, so set it on the `Config` you pass to `create_app`, and
   on every config a replaced `get_config` returns. `create_app` refuses a bad
@@ -279,7 +287,8 @@ transaction (`check_writer` in `db/cases.py`), under a lock on the dataset row.
   `PageHeader`, `Empty`, `SignInLink`, `useOptionalMe`, `useTheme`,
   `Lockup`, `/favicon.svg`, `/login`'s `next` and `prompt`, `getApiToken`,
   `auth.oidc.ui_resources`, `SIGNED_IN`, `get_config`,
-  `get_allow_private_endpoints`, `extension_evaluators`, `PythonEvaluator`,
+  `get_allow_private_endpoints`, `resolve_allow_private_endpoints`,
+  `run_worker`, `extension_evaluators`, `PythonEvaluator`,
   `EvaluatorJudge.ask`, `import_cases`, `DatasetReadme`, `parse_dataset_readme`,
   `DatasetAbout` (`@/evals/DatasetAbout`), `SyncSource.EXTENSION`, `StoresDep`,
   `workspace_ref`, `require`, `ensure_active`, `load_actor` and `can_write`

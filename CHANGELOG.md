@@ -28,10 +28,18 @@
 
 ### Features
 
+- **Extending evalkit:** `create_app` takes `resolve_allow_private_endpoints`,
+  a sync or async function from a tenant id to whether that tenant may use
+  private addresses. Requests and the job worker both ask it, so a package
+  that narrows `allow_private_endpoints` per tenant passes it here: a
+  replaced `get_allow_private_endpoints` covers requests only, since jobs
+  have no request. Without it, both use the config's
+  `allow_private_endpoints`. `get_allow_private_endpoints` now takes the
+  signed-in user.
 - **Server:** At the start of every pass over a shared harness agent, the
-  worker checks the agent's harness URL against the server config
-  (`allow_private_endpoints`, `trusted_endpoints`). When the URL is refused
-  the job fails and calls nothing.
+  worker checks the agent's harness URL against the private-address rule of
+  the agent's tenant (`allow_private_endpoints`, `trusted_endpoints`). When
+  the URL is refused the job fails and calls nothing.
 - **Server:** evalkit stores the app runs of every shared agent that has a
   harness URL and serves its own trajectories. Every 5 minutes the server
   lists the harness's runs created since its last pass (`GET /runs`), reads
@@ -91,9 +99,9 @@
   tab as "by schedule" (`created_by` is null on `GET
   /api/agents/{agent}/imports`). It starts 15 minutes before the previous
   scheduled import ended, and the first goes back one day. A pass starts no
-  import while another is running for the agent. The job checks the trace
-  source's URL against the server config (`allow_private_endpoints`,
-  `trusted_endpoints`), not against a per-request rule.
+  import while another is running for the agent. Before each import the job
+  checks the trace source's URL against the private-address rule of the
+  agent's tenant, and the job fails when the URL is refused.
 - **Tracing:** evalkit stores the app runs of every agent whose trajectories
   come from traces. Every 5 minutes the server looks at the sessions that
   received spans since its last pass, and stores each settled one that is not
