@@ -111,7 +111,9 @@
   shows the readings under the header, and
   `GET /api/agents/{agent}/runs/{run_id}/evaluations` returns them. The first
   pass for an agent goes back one day. A session that gets more spans after it
-  was stored keeps the trajectory it was stored with.
+  was stored is stored again by the next pass that finds it settled: its
+  trajectory and gauge readings are replaced. A session with no new spans is
+  left as it is.
 
 ### Improvements
 

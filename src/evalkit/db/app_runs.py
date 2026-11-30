@@ -162,6 +162,21 @@ class PgAppRunStore:
                 stored.update(found.all())
         return stored
 
+    async def stored_run_times(self, agent_id: int, run_ids: list[str]) -> dict[str, datetime]:
+        times: dict[str, datetime] = {}
+        async with self._session() as session:
+            for batch in batched(run_ids, RUN_IDS_PER_QUERY):
+                rows = await session.execute(
+                    select(models.AgentRun.harness_run_id, models.AgentRun.updated_at).where(
+                        models.AgentRun.agent_id == agent_id,
+                        models.AgentRun.kind == RunKind.APP.value,
+                        models.AgentRun.trajectory_status == TrajectoryStatus.VALID.value,
+                        models.AgentRun.harness_run_id.in_(batch),
+                    )
+                )
+                times.update((run_id, updated) for run_id, updated in rows.all())
+        return times
+
     async def stored_session_times(
         self, agent_id: int, session_ids: list[str]
     ) -> dict[str, datetime]:
@@ -207,6 +222,7 @@ class PgAppRunStore:
                 )
                 for column, value in run.model_dump().items():
                     setattr(earlier, column, value)
+                earlier.updated_at = func.now()
                 await session.execute(
                     delete(models.Evaluation).where(models.Evaluation.agent_run_id == earlier.id)
                 )
@@ -225,7 +241,13 @@ class PgAppRunStore:
     async def _run_to_replace(
         self, session: AsyncSession, agent_id: int, run: AgentRunRecord
     ) -> models.AgentRun | None:
-        same_run = and_(models.AgentRun.harness_run_id == run.harness_run_id, is_unread_app_run())
+        same_run = and_(
+            models.AgentRun.harness_run_id == run.harness_run_id,
+            models.AgentRun.kind == RunKind.APP.value,
+            models.AgentRun.trajectory_status.in_(
+                [TrajectoryStatus.UNAVAILABLE.value, TrajectoryStatus.VALID.value]
+            ),
+        )
         earlier_run_of_session = and_(
             models.AgentRun.session_id == run.session_id,
             models.AgentRun.session_id.is_not(None),
