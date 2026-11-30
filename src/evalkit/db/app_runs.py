@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.contracts.enums import RunKind, TrajectorySource, TrajectoryStatus
 from evalkit.contracts.settings import AgentSettings
-from evalkit.core.app_runs import AppSession, SavedRun
+from evalkit.core.app_runs import UNSTORED_NOTE, AppSession, SavedRun
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE
 from evalkit.db import models
 from evalkit.db.runs import eval_run_ids, insert_agent_run, publish_agent_run_evaluations
@@ -239,9 +239,10 @@ class PgAppRunStore:
                 return SavedRun(stored=False, older_than_stored=True)
             if earlier is not None:
                 replaced = earlier.trajectory_key
-                unread = (
+                unstored = (
                     earlier.harness_run_id == run.harness_run_id
                     and earlier.trajectory_status == TrajectoryStatus.UNAVAILABLE.value
+                    and (earlier.trajectory_note or "").startswith(UNSTORED_NOTE)
                 )
                 for column, value in run.model_dump().items():
                     setattr(earlier, column, value)
@@ -252,7 +253,7 @@ class PgAppRunStore:
                 await publish_agent_run_evaluations(session, earlier.id, rows)
                 await session.commit()
                 return SavedRun(
-                    stored=True, replaced_trajectory_key=replaced, replaced_unread_run=unread
+                    stored=True, replaced_trajectory_key=replaced, replaced_unstored_run=unstored
                 )
             agent_run_id = await insert_agent_run(session, agent_id, run, RunKind.APP)
             if agent_run_id is None:
