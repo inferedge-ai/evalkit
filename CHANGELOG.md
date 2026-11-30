@@ -5,7 +5,7 @@
 ### Before you upgrade
 
 - **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024
-  to 0027). It now also creates the job queue's tables
+  to 0028). It now also creates the job queue's tables
   (`procrastinate_*`), which need Postgres 13 or later. Migration 0024
   first builds an index on `spans (agent_id, received_at)` without blocking
   writes; when that build is interrupted, run `evalkit db upgrade` again and
@@ -29,6 +29,12 @@
   `promoted_to` as `{"target": "finance@prod", "cases": ["case-1"]}` instead
   of the target name, and the new `removed_from` in the same shape, matching
   the `POST /api/sync` report. Update any client that reads `promoted_to`.
+- **Server:** Migration 0028 adds an API type to LLM providers, `openai` for
+  existing ones.
+- **Evaluators:** A judge's `reasoning_effort` and `max_tokens` are now unset
+  by default and sent only when set (they were `high` and `32768`), and
+  `evalkit judge-default set` replaces the whole default judge, so set the
+  options you want again.
 
 ### Features
 
@@ -144,6 +150,17 @@
 
 ### Improvements
 
+- **Evaluators:** The judge calls its model through LiteLLM, so it works with
+  OpenAI, Anthropic, Gemini, OpenRouter, Azure or a LiteLLM proxy, and no
+  longer fails with a 400 on OpenAI's gpt-5 and gpt-4.1 models. Each LLM
+  provider has an API type (`evalkit llm-providers create … --api-type`,
+  default `openai`); the judge model is sent to it as it is. `litellm` is a
+  new dependency.
+- **Evaluators:** `evalkit judge-default set --param key=value` passes
+  sampling parameters such as `temperature` to the judge. A judge you bring
+  takes `--judge-api-type`.
+- **Web UI:** The LLM provider form has presets and an API type. The default
+  judge form takes effort, max tokens and parameters.
 - **Web UI:** The agent, evaluator, LLM provider and workspace forms show
   their errors above the Cancel and Save buttons, where they stay in view
   while the fields scroll. They used to sit under the last field.

@@ -10,7 +10,7 @@ from evalkit.cli.client import ApiClient, ApiError
 from evalkit.cli.traces_commands import MAPPING_HELP, load_mapping
 from evalkit.client import links
 from evalkit.client.api import encode
-from evalkit.contracts.notes import ENDPOINT_NOTE
+from evalkit.contracts.notes import API_TYPE_NOTE, ENDPOINT_NOTE, JUDGE_MODEL_NOTE
 from evalkit.core.agents import explicit
 from evalkit.core.workspace import parse_reference
 
@@ -43,6 +43,21 @@ API_KEY_ENV = typer.Option(
     help="Env var on this machine that holds the API key; the key is sent once and "
     "stored encrypted.",
 )
+
+
+def parse_params(pairs: list[str]) -> dict:
+    params = {}
+    for pair in pairs:
+        key, sep, text = pair.partition("=")
+        if not sep or not key:
+            raise ApiError(f"--param takes key=value, got {pair!r}")
+        try:
+            params[key] = json.loads(text)
+        except json.JSONDecodeError:
+            params[key] = text
+    return params
+
+
 CLEAR_API_KEY = typer.Option(False, "--clear-api-key", help="Remove the stored API key.")
 
 ROLE = typer.Option(..., "--role", help="writer or reviewer.")
@@ -347,13 +362,20 @@ def register(
     def llm_providers_create(
         name: str,
         base_url: str = typer.Option(..., "--base-url", help=ENDPOINT_NOTE),
+        api_type: str = typer.Option("openai", "--api-type", help=API_TYPE_NOTE),
         api_key_env: str | None = API_KEY_ENV,
     ):
-        """Register an OpenAI-compatible LLM provider (admin).
+        """Register an LLM provider (admin).
 
-        Example: evalkit llm-providers create openai --base-url https://api.openai.com/v1
+        Example: evalkit llm-providers create proxy --base-url http://litellm:4000
+        --api-type litellm_proxy --api-key-env LITELLM_KEY
         """
-        body = {"name": name, "base_url": base_url, **key_change(api_key_env, False)}
+        body = {
+            "name": name,
+            "base_url": base_url,
+            "api_type": api_type,
+            **key_change(api_key_env, False),
+        }
         created = client_factory().post("/api/llm-providers", json=body).json()
         typer.echo(f"created LLM provider {created['name']} ({created['base_url']})")
 
@@ -361,15 +383,20 @@ def register(
     def llm_providers_edit(
         name: str,
         base_url: str | None = typer.Option(None, "--base-url", help=ENDPOINT_NOTE),
+        api_type: str | None = typer.Option(None, "--api-type", help=API_TYPE_NOTE),
         api_key_env: str | None = API_KEY_ENV,
         clear_api_key: bool = CLEAR_API_KEY,
     ):
-        """Change a provider's base URL or API key (admin). A new base URL clears the
-        stored key unless --api-key-env sets one in the same call.
+        """Change a provider's base URL, API type or API key (admin). A new base URL
+        clears the stored key unless --api-key-env sets one in the same call.
 
         Example: evalkit llm-providers edit openai --api-key-env OPENAI_API_KEY
         """
-        body = {"base_url": base_url, **key_change(api_key_env, clear_api_key)}
+        body = {
+            "base_url": base_url,
+            "api_type": api_type,
+            **key_change(api_key_env, clear_api_key),
+        }
         client_factory().patch(f"/api/llm-providers/{encode(name)}", json=body)
         typer.echo(f"edited LLM provider {name}")
 
@@ -382,7 +409,9 @@ def register(
         for row in rows.json():
             key = "key set" if row["has_api_key"] else "no key"
             state = "archived" if row["archived"] else ""
-            typer.echo(f"{row['name']:<24} {row['base_url']:<40} {key:<8} {state}")
+            typer.echo(
+                f"{row['name']:<24} {row['base_url']:<40} {row['api_type']:<14} {key:<8} {state}"
+            )
 
     @llm_providers_app.command("show")
     def llm_providers_show(name: str):
@@ -390,6 +419,7 @@ def register(
         row = client_factory().get(f"/api/llm-providers/{encode(name)}").json()
         typer.echo(row["name"])
         typer.echo(f"  base_url  {row['base_url']}")
+        typer.echo(f"  api type  {row['api_type']}")
         typer.echo(f"  api key   {'set' if row['has_api_key'] else 'not set'}")
         if row["archived"]:
             typer.echo("  archived")
@@ -413,19 +443,29 @@ def register(
     def judge_default_show():
         """Show the default judge. Example: evalkit judge-default show"""
         for key, value in client_factory().get("/api/judge-default").json().items():
-            typer.echo(f"{key:<18} {value}")
+            typer.echo(f"{key:<18} {json.dumps(value) if isinstance(value, dict) else value}")
 
     @judge_default_app.command("set")
     def judge_default_set(
         provider: str = typer.Option(..., "--provider", help="An LLM provider name."),
-        model: str = typer.Option(..., "--model"),
-        effort: str | None = typer.Option(None, "--effort", help="Reasoning effort."),
-        max_tokens: int | None = typer.Option(None, "--max-tokens"),
+        model: str = typer.Option(..., "--model", help=JUDGE_MODEL_NOTE),
+        effort: str | None = typer.Option(
+            None, "--effort", help="Reasoning effort. Default: not sent."
+        ),
+        max_tokens: int | None = typer.Option(
+            None, "--max-tokens", help="The most tokens one judge reply may use. Default: not sent."
+        ),
+        param: list[str] = typer.Option(
+            [],
+            "--param",
+            help="Another parameter for the model, as key=value; repeatable. The value is read "
+            "as JSON when it parses (0, true, 0.2), otherwise as text.",
+        ),
     ):
         """Set the judge experiments use unless they pick their own (admin). Options you
-        leave out keep their current value.
+        leave out are not sent to the model.
 
-        Example: evalkit judge-default set --provider openai --model gpt-5
+        Example: evalkit judge-default set --provider openai --model gpt-5 --effort low
         """
         client = client_factory()
         base_url = client.get(f"/api/llm-providers/{encode(provider)}").json()["base_url"]
@@ -434,8 +474,9 @@ def register(
             "model": model,
             "reasoning_effort": effort,
             "max_tokens": max_tokens,
+            "params": parse_params(param),
         }
-        client.patch("/api/judge-default", json=judge)
+        client.put("/api/judge-default", json=judge)
         typer.echo(f"default judge: {model} on {provider} ({base_url})")
 
     def ref_of(text: str) -> str:

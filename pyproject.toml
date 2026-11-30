@@ -12,6 +12,7 @@ dependencies = [
     "filelock>=4.2.4",
     "httpx2>=2.16.0",
     "jsonschema>=4.26.0",
+    "litellm>=1.111.1",
     "opentelemetry-api>=1.44.0",
     "opentelemetry-exporter-otlp-proto-http>=1.44.0",
     "opentelemetry-sdk>=1.44.0",
@@ -57,6 +58,7 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "pytest-httpx2>=1.0.0",
     "pytest-xdist>=3.8.0",
+    "respx>=0.23.1",
     "ruff>=0.16.5",
     "testcontainers[postgres]>=4.15.0",
 ]

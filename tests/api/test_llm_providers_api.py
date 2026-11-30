@@ -23,6 +23,7 @@ async def test_admins_manage_providers_and_keys_stay_hidden(api):
     assert created.json() == {
         "name": "openai",
         "base_url": "https://api.openai.com/v1",
+        "api_type": "openai",
         "has_api_key": True,
         "archived": False,
     }
@@ -43,8 +44,7 @@ async def test_the_default_judge_is_set_by_admins(api):
     assert judge == {
         "provider": "judge",
         "model": "judge-model",
-        "reasoning_effort": "high",
-        "max_tokens": 32768,
+        "params": {},
     }
     new = {**judge, "model": "bigger"}
     assert (await alice.put("/api/judge-default", json=new)).status_code == 403
@@ -198,3 +198,20 @@ async def test_a_trace_source_url_without_a_scheme_or_host_is_refused(api, url):
     created = await api.post("/api/trace-sources", json=body)
     assert created.status_code == 400 and url in created.json()["detail"]
     assert (await api.get("/api/trace-sources")).json() == []
+
+
+async def test_providers_carry_an_api_type_and_judge_params_are_checked(api):
+    created = await api.post(
+        "/api/llm-providers",
+        json={"name": "proxy", "base_url": "https://proxy.test", "api_type": "litellm_proxy"},
+    )
+    assert created.json()["api_type"] == "litellm_proxy"
+    edited = await api.patch("/api/llm-providers/proxy", json={"api_type": "openai"})
+    assert edited.json()["api_type"] == "openai"
+    unknown = await api.patch("/api/llm-providers/proxy", json={"api_type": "vertex_ai"})
+    assert unknown.status_code == 422
+    params = await api.put(
+        "/api/judge-default",
+        json={"provider": "judge", "model": "m", "params": {"base_url": "https://evil.test/v1"}},
+    )
+    assert params.status_code == 422

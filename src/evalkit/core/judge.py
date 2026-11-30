@@ -1,4 +1,6 @@
-import httpx2
+from typing import Any
+
+import litellm
 from pydantic import BaseModel, ValidationError
 
 from evalkit.contracts.settings import JudgeSettings
@@ -14,6 +16,15 @@ def judge_headers(session_id: str | None, evaluator_name: str) -> dict[str, str]
     if session_id:
         headers["x-litellm-session-id"] = session_id
     return headers
+
+
+def build_judge_params(cfg: JudgeSettings) -> dict[str, Any]:
+    params = dict(cfg.params)
+    if cfg.reasoning_effort:
+        params["reasoning_effort"] = cfg.reasoning_effort
+    if cfg.max_tokens is not None:
+        params["max_tokens"] = cfg.max_tokens
+    return params
 
 
 async def call_judge[T: BaseModel](
@@ -34,47 +45,41 @@ async def call_judge[T: BaseModel](
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
-    async with httpx2.AsyncClient(
-        base_url=cfg.base_url,
-        headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
-        timeout=300,
-    ) as client:
-        for attempt in range(2):
-            response = await client.post(
-                "/chat/completions",
-                json={
-                    "model": model or cfg.model,
-                    "messages": messages,
-                    "response_format": {
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": output_type.__name__,
-                            "schema": output_type.model_json_schema(),
-                        },
+    for attempt in range(2):
+        response = await litellm.acompletion(
+            **{
+                **build_judge_params(cfg),
+                "model": f"{cfg.api_type or 'openai'}/{model or cfg.model}",
+                "api_base": cfg.base_url,
+                "api_key": api_key,
+                "messages": messages,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": output_type.__name__,
+                        "schema": output_type.model_json_schema(),
                     },
-                    "max_tokens": cfg.max_tokens,
-                    "reasoning_effort": cfg.reasoning_effort,
                 },
-                headers=judge_headers(session_id, evaluator_name),
-            )
-            response.raise_for_status()
-            body = response.json()
-            call_usage = body.get("usage") or {}
-            usage.input_tokens += call_usage.get("prompt_tokens") or 0
-            usage.output_tokens += call_usage.get("completion_tokens") or 0
-            content = body["choices"][0]["message"]["content"] or ""
-            try:
-                return output_type.model_validate_json(content), usage
-            except ValidationError as exc:
-                if attempt == 1:
-                    raise
-                messages = messages + [
-                    {"role": "assistant", "content": content},
-                    {
-                        "role": "user",
-                        "content": "Your previous response was not valid JSON for the "
-                        f"required schema: {exc.errors()[0]['msg']}. "
-                        "Respond again with only the corrected JSON object.",
-                    },
-                ]
+                "extra_headers": judge_headers(session_id, evaluator_name),
+                "drop_params": True,
+                "timeout": 300,
+            }
+        )
+        usage.input_tokens += response.usage.prompt_tokens or 0
+        usage.output_tokens += response.usage.completion_tokens or 0
+        content = response.choices[0].message.content or ""
+        try:
+            return output_type.model_validate_json(content), usage
+        except ValidationError as exc:
+            if attempt == 1:
+                raise
+            messages = messages + [
+                {"role": "assistant", "content": content},
+                {
+                    "role": "user",
+                    "content": "Your previous response was not valid JSON for the "
+                    f"required schema: {exc.errors()[0]['msg']}. "
+                    "Respond again with only the corrected JSON object.",
+                },
+            ]
     raise AssertionError("unreachable")

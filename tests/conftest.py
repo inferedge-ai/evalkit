@@ -1,6 +1,7 @@
 import os
 from collections.abc import Iterator
 
+import litellm
 import pytest
 
 from evalkit.cli import main as cli_main
@@ -21,6 +22,7 @@ def fast_waits() -> Iterator[None]:
         mp.setattr(users, "BCRYPT_ROUNDS", 4)
         mp.setattr(cli_main, "RUN_POLL_SECONDS", 0.02)
         mp.setattr(client_api, "RETRY_BACKOFF_FACTOR", 0.0)
+        mp.setattr(litellm, "disable_aiohttp_transport", True)
         yield
 
 

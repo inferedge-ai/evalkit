@@ -51,6 +51,7 @@ from evalkit.client.sync import (
 from evalkit.config import DEFAULT_PORT, Config, LocalConfig, MissingEnvError, load_config
 from evalkit.contracts.cases import REGISTRY_FILENAME, CaseEvaluators, is_case_yaml
 from evalkit.contracts.enums import SyncSource
+from evalkit.contracts.notes import API_TYPE_NOTE, JUDGE_MODEL_NOTE
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.agents import AgentDefinition, Driver, driver, explicit, server_may_drive
 from evalkit.core.capabilities import sdk_capabilities
@@ -847,7 +848,9 @@ def run(
     model: str = typer.Option(None, "--model", help="Model override (if the harness accepts it)."),
     resume: int = typer.Option(None, "--resume", help="Resume an experiment by id."),
     judge_model: str | None = typer.Option(
-        None, "--judge-model", help="Judge model for this experiment; default: the server's."
+        None,
+        "--judge-model",
+        help=f"Judge model for this experiment; default: the server's. {JUDGE_MODEL_NOTE}",
     ),
     judge_provider: str | None = typer.Option(
         None,
@@ -864,6 +867,11 @@ def run(
         None,
         "--judge-api-key-env",
         help="The env var holding the key for --judge-base-url. Never stored.",
+    ),
+    judge_api_type: str | None = typer.Option(
+        None,
+        "--judge-api-type",
+        help=f"With --judge-base-url, how to call it. Default: openai. {API_TYPE_NOTE}",
     ),
     judge_effort: str | None = typer.Option(None, "--judge-effort", help="Judge reasoning effort."),
     evaluation_concurrency: int | None = typer.Option(
@@ -917,7 +925,9 @@ def run(
             fixtures_dir=local.fixtures,
         )
     dataset_slug = slug(resolved.ref)
-    judge = _judge_override(judge_model, judge_provider, judge_base_url, judge_effort)
+    judge = _judge_override(
+        judge_model, judge_provider, judge_base_url, judge_api_type, judge_effort
+    )
     judge_key = _judge_api_key(judge, judge_api_key_env, resuming=resume is not None)
     if route is Driver.SERVER:
         exp_id = _run_on_server(
@@ -990,16 +1000,23 @@ def _env_value(name: str) -> str:
 
 
 def _judge_override(
-    model: str | None, provider: str | None, base_url: str | None, effort: str | None
+    model: str | None,
+    provider: str | None,
+    base_url: str | None,
+    api_type: str | None,
+    effort: str | None,
 ) -> dict | None:
     if provider is not None and base_url is not None:
         raise ApiError("pass --judge-provider or --judge-base-url, not both")
+    if api_type is not None and base_url is None:
+        raise ApiError("--judge-api-type goes with --judge-base-url")
     changes = {
         key: value
         for key, value in {
             "model": model,
             "provider": provider,
             "base_url": base_url,
+            "api_type": api_type,
             "reasoning_effort": effort,
         }.items()
         if value is not None
@@ -1009,7 +1026,9 @@ def _judge_override(
     found = _client().get_if_found("/api/judge-default")
     current = found.json() if found is not None else {}
     if provider is not None or base_url is not None:
-        current = {k: v for k, v in current.items() if k not in ("provider", "base_url")}
+        current = {
+            k: v for k, v in current.items() if k not in ("provider", "base_url", "api_type")
+        }
     return {**current, **changes}
 
 

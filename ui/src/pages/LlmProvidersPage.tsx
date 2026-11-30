@@ -7,6 +7,9 @@ import { useMe } from "../shell/capabilities";
 import { LlmProviderForm } from "./LlmProviderForm";
 import { Select } from "../lib/Select";
 import type { JudgeSettings, LlmProviderInfo } from "../lib/types";
+import { paramRows, paramsOf } from "../lib/judge";
+import type { ParamRow } from "../lib/judge";
+import { JUDGE_MODEL_NOTE } from "../lib/endpoint";
 import { Empty } from "@/components/widgets/Empty";
 import { PageHeader } from "@/components/widgets/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -37,7 +40,9 @@ function DefaultJudge({
   const current = useApi<JudgeSettings>("/judge-default");
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("high");
+  const [effort, setEffort] = useState("");
+  const [maxTokens, setMaxTokens] = useState("");
+  const [params, setParams] = useState<ParamRow[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -48,7 +53,9 @@ function DefaultJudge({
     if (current.data) {
       setProvider(current.data.provider ?? "");
       setModel(current.data.model);
-      setEffort(current.data.reasoning_effort);
+      setEffort(current.data.reasoning_effort ?? "");
+      setMaxTokens(current.data.max_tokens?.toString() ?? "");
+      setParams(paramRows(current.data.params));
     } else
       setStatus(
         current.error instanceof NotFoundError
@@ -61,12 +68,15 @@ function DefaultJudge({
     e.preventDefault();
     setStatus(null);
     try {
-      const saved = await apiJson<JudgeSettings>("/judge-default", "PATCH", {
+      const saved = await apiJson<JudgeSettings>("/judge-default", "PUT", {
         provider,
         model: model.trim(),
-        reasoning_effort: effort.trim(),
+        reasoning_effort: effort.trim() || null,
+        max_tokens: maxTokens.trim() ? Number(maxTokens) : null,
+        params: paramsOf(params),
       });
       setModel(saved.model);
+      setParams(paramRows(saved.params));
       await setApiData("/judge-default", saved);
       setStatus("Saved.");
     } catch (err) {
@@ -74,40 +84,105 @@ function DefaultJudge({
     }
   };
 
+  const setParam = (index: number, row: ParamRow) =>
+    setParams(params.map((p, i) => (i === index ? row : p)));
+  const apiType = providers.find((p) => p.name === provider)?.api_type;
+
   if (!loaded) return <JudgeSkeleton />;
   if (!editable) {
     return (
       <p className="text-sm">
-        {status ?? `${model} on ${provider} (effort ${effort})`}
+        {status ??
+          [
+            `${model} on ${provider}`,
+            effort && `effort ${effort}`,
+            maxTokens && `max tokens ${maxTokens}`,
+            ...params.map((p) => `${p.key} ${p.value}`),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
       </p>
     );
   }
   return (
-    <form className="flex flex-wrap items-center gap-2" onSubmit={save}>
-      <Select
-        ariaLabel="default judge provider"
-        value={provider}
-        onChange={setProvider}
-        placeholder="provider"
-        options={providers.map((p) => ({ value: p.name, label: p.name }))}
-      />
-      <Input
-        className="w-full sm:w-48"
-        placeholder="model"
-        value={model}
-        onChange={(e) => setModel(e.target.value)}
-        required
-      />
-      <Input
-        className="w-28"
-        placeholder="effort"
-        value={effort}
-        onChange={(e) => setEffort(e.target.value)}
-      />
-      <Button type="submit" disabled={!provider}>
-        Save
-      </Button>
-      {status && <span className="row-meta">{status}</span>}
+    <form className="flex max-w-3xl flex-col gap-2" onSubmit={save}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          ariaLabel="default judge provider"
+          value={provider}
+          onChange={setProvider}
+          placeholder="provider"
+          options={providers.map((p) => ({ value: p.name, label: p.name }))}
+        />
+        <Input
+          aria-label="judge model"
+          className="w-full sm:w-64"
+          placeholder="model"
+          value={model}
+          onChange={(e) => setModel(e.target.value)}
+          required
+        />
+        <Input
+          aria-label="judge reasoning effort"
+          className="w-28"
+          placeholder="effort"
+          value={effort}
+          onChange={(e) => setEffort(e.target.value)}
+        />
+        <Input
+          aria-label="judge max tokens"
+          className="w-32"
+          type="number"
+          min={1}
+          placeholder="max tokens"
+          value={maxTokens}
+          onChange={(e) => setMaxTokens(e.target.value)}
+        />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {apiType && `Called as ${apiType}. `}
+        {JUDGE_MODEL_NOTE} Effort and max tokens are sent only when set.
+      </p>
+      {params.map((row, index) => (
+        <div key={index} className="flex flex-wrap items-center gap-2">
+          <Input
+            aria-label={`parameter ${index + 1} name`}
+            className="w-48"
+            placeholder="temperature"
+            value={row.key}
+            onChange={(e) => setParam(index, { ...row, key: e.target.value })}
+          />
+          <Input
+            aria-label={`parameter ${index + 1} value`}
+            className="w-48"
+            placeholder="0"
+            value={row.value}
+            onChange={(e) => setParam(index, { ...row, value: e.target.value })}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setParams(params.filter((_, i) => i !== index))}
+          >
+            remove
+          </Button>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => setParams([...params, { key: "", value: "" }])}
+        >
+          Add parameter
+        </Button>
+        <Button type="submit" size="sm" disabled={!provider}>
+          Save
+        </Button>
+        {status && <span className="row-meta">{status}</span>}
+      </div>
     </form>
   );
 }
@@ -140,7 +215,7 @@ export function LlmProvidersPage() {
     <>
       <PageHeader
         title="LLM providers"
-        description="OpenAI-compatible endpoints the server judges with."
+        description="LLM endpoints the server judges with."
         actions={
           me.is_admin && (
             <Button
@@ -220,7 +295,7 @@ export function LlmProvidersPage() {
               <div key={row.name} className={`row ${ROW_COLUMNS}`}>
                 <span className="row-strong">{row.name}</span>
                 <span className="row-meta truncate font-mono">
-                  {row.base_url}
+                  {row.base_url} · {row.api_type}
                 </span>
                 <Badge variant="secondary">
                   {row.archived

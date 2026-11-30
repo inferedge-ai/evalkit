@@ -1,4 +1,28 @@
 {
   "endpoint_note": "Check this URL before saving. The server at this address receives the API key you enter here and the data evalkit sends it: cases, answers and trajectories.",
-  "personal_key_note": "Personal agents and evaluators read their API key from your evalkit.yaml (credentials:), never from the server."
+  "personal_key_note": "Personal agents and evaluators read their API key from your evalkit.yaml (credentials:), never from the server.",
+  "judge_model_note": "The model name as the provider knows it, such as gpt-5 on OpenAI or vertex_ai/gemini-2.5-flash on a LiteLLM proxy.",
+  "api_type_note": "How evalkit calls the base URL, as a LiteLLM provider: openai for any OpenAI-compatible server, litellm_proxy for a LiteLLM proxy, or the provider itself (anthropic, gemini, openrouter, azure, ...).",
+  "api_types": [
+    "openai",
+    "litellm_proxy",
+    "anthropic",
+    "gemini",
+    "openrouter",
+    "vercel_ai_gateway",
+    "azure",
+    "azure_ai",
+    "hosted_vllm",
+    "ollama_chat",
+    "lm_studio",
+    "mistral",
+    "groq",
+    "deepseek",
+    "xai",
+    "together_ai",
+    "fireworks_ai",
+    "deepinfra",
+    "cerebras",
+    "perplexity"
+  ]
 }

@@ -34,3 +34,22 @@ def test_the_api_key_is_never_serialized_or_shown():
 def test_a_provider_judge_takes_no_api_key():
     with pytest.raises(ValidationError, match="stored key"):
         JudgeSettings(provider="openai", model="m", api_key="k")
+
+
+def test_api_type_goes_with_base_url():
+    assert JudgeSettings(base_url="https://x/v1", model="m", api_type="anthropic").api_type
+    with pytest.raises(ValidationError, match="provider's api_type"):
+        JudgeSettings(provider="p", model="m", api_type="openai")
+    with pytest.raises(ValidationError, match="unknown api_type"):
+        JudgeSettings(base_url="https://x/v1", model="m", api_type="bedrock")
+
+
+@pytest.mark.parametrize(
+    "key", ["base_url", "api_base", "api_key", "callbacks", "custom_llm_provider"]
+)
+def test_params_outside_the_sampling_allowlist_are_refused(key):
+    with pytest.raises(ValidationError, match=key):
+        JudgeSettings(provider="p", model="m", params={key: "https://evil.test/v1"})
+    assert JudgeSettings(provider="p", model="m", params={"temperature": 0}).params == {
+        "temperature": 0
+    }

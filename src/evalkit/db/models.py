@@ -235,6 +235,7 @@ class LlmProvider(AuditMixin, Base):
     tenant_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(150))
     base_url: Mapped[str] = mapped_column(String(500))
+    api_type: Mapped[str] = mapped_column(String(32), default="openai", server_default="openai")
     api_key_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 

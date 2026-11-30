@@ -1,10 +1,12 @@
+from typing import Any
+
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from evalkit.api.access import StoresDep
 from evalkit.api.auth import AdminUser
 from evalkit.api.deps import EndpointRuleDep
-from evalkit.contracts.settings import JudgeSettings
+from evalkit.contracts.settings import JudgeSettings, check_api_type
 from evalkit.core.endpoints import check_endpoint
 from evalkit.db.llm_providers import LlmProviderStore
 
@@ -43,7 +45,13 @@ async def get_llm_provider(name: str, stores: StoresDep) -> dict:
 class CreateLlmProvider(BaseModel):
     name: str
     base_url: str
+    api_type: str = "openai"
     api_key: str | None = None
+
+    @field_validator("api_type")
+    @classmethod
+    def _check_api_type(cls, api_type: str) -> str:
+        return check_api_type(api_type)
 
 
 @router.post("/api/llm-providers")
@@ -55,14 +63,20 @@ async def create_llm_provider(
 ) -> dict:
     await check_endpoint(body.base_url, rule=rule)
     created = await stores.providers.create(
-        body.name, body.base_url, stores.keys.seal(body.api_key)
+        body.name, body.base_url, stores.keys.seal(body.api_key), body.api_type
     )
     return created.model_dump(mode="json")
 
 
 class EditLlmProvider(BaseModel):
     base_url: str | None = None
+    api_type: str | None = None
     api_key: str | None = None
+
+    @field_validator("api_type")
+    @classmethod
+    def _check_api_type(cls, api_type: str | None) -> str | None:
+        return api_type if api_type is None else check_api_type(api_type)
 
 
 @router.patch("/api/llm-providers/{name}")
@@ -79,6 +93,7 @@ async def edit_llm_provider(
     edited = await stores.providers.edit(
         name,
         base_url=body.base_url,
+        api_type=body.api_type,
         api_key_encrypted=stores.keys.seal(body.api_key),
         clear_api_key="api_key" in body.model_fields_set and not body.api_key,
     )
@@ -113,6 +128,7 @@ class JudgePatch(BaseModel):
     model: str | None = None
     reasoning_effort: str | None = None
     max_tokens: int | None = None
+    params: dict[str, Any] | None = None
 
 
 @router.patch("/api/judge-default")
