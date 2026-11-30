@@ -37,6 +37,11 @@
   have no request. Without it, both use the config's
   `allow_private_endpoints`. `get_allow_private_endpoints` now takes the
   signed-in user.
+- **Server:** One pass over an agent's app runs gets 10 minutes. After that
+  the worker stops it, logs "stopped after 600 seconds", keeps the runs it
+  stored and moves the agent's cursor past them, and the next pass carries
+  on. A scheduled trace import that is cut off this way shows as failed on
+  the Import tab, and the next pass starts it again.
 - **Server:** At the start of every pass over a shared harness agent, the
   worker checks the agent's harness URL against the private-address rule of
   the agent's tenant (`allow_private_endpoints`, `trusted_endpoints`). When
@@ -99,7 +104,9 @@
   stores their sessions as app runs. The import shows on the agent's Import
   tab as "by schedule" (`created_by` is null on `GET
   /api/agents/{agent}/imports`). It starts 15 minutes before the previous
-  scheduled import ended, and the first goes back one day. A pass starts no
+  scheduled import ended, and the first goes back one day. One scheduled
+  import reads at most 6 hours of traces, so a long gap is caught up over
+  several passes. A pass starts no
   import while another is running for the agent. Before each import the job
   checks the trace source's URL against the private-address rule of the
   agent's tenant, and the job fails when the URL is refused.

@@ -36,6 +36,7 @@ from evalkit.db.trace_sources import ResolvedTraceSource
 router = APIRouter(prefix="/api/agents", tags=["traces"])
 LOGGER = logging.getLogger(__name__)
 SCHEDULED_IMPORT_OVERLAP = timedelta(minutes=15)
+SCHEDULED_IMPORT_SPAN = timedelta(hours=6)
 
 ImportTasks = dict[int, tuple[str, asyncio.Task]]
 NO_SESSION_MAPPING = (
@@ -113,18 +114,32 @@ async def import_new_traces(
     source = await resolve_import_source(stores, settings.trace_source, rule=rule)
     last = await stores.imports.scheduled_until(record.id)
     since = last - SCHEDULED_IMPORT_OVERLAP if last is not None else cursor
+    until = min(now, since + SCHEDULED_IMPORT_SPAN)
     holder = task_holder(state.holder)
     # A pass starts no import while another is running for the agent.
     try:
         view = await stores.imports.create(
-            record.id, source.id, settings.project, settings.trace_filter, since, now, None, holder
+            record.id,
+            source.id,
+            settings.project,
+            settings.trace_filter,
+            since,
+            until,
+            None,
+            holder,
         )
     except ImportRunning:
         return
     client = build_source_client(
         source, state.cfg.otel.import_page_traces, retry=import_retry(source.provider)
     )
-    await guarded_import(view.id, holder, client, stores.imports, stores.spans, mapping)
+    # A pass that runs out of time is cancelled; its import must not stay
+    # "running", or no later pass could start one until its lease expires.
+    try:
+        await guarded_import(view.id, holder, client, stores.imports, stores.spans, mapping)
+    except asyncio.CancelledError:
+        await stores.imports.finish(view.id, holder, TraceImportStatus.FAILED, IMPORT_STOPPED_ERROR)
+        raise
 
 
 async def interrupt_imports(session_factory, registry: ImportTasks) -> None:

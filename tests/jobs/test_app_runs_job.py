@@ -1,3 +1,5 @@
+import asyncio
+import dataclasses
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -6,8 +8,10 @@ from procrastinate import App, testing
 
 from evalkit.config import WorkerConfig
 from evalkit.db.agents import AgentStore
+from evalkit.db.app_runs import PgAppRunStore
+from evalkit.jobs import app_runs as app_runs_job
 from evalkit.jobs.app import build_job_app
-from evalkit.jobs.app_runs import SERVICES, STORE_TASK, TICK_TASK, AppRunServices, tick
+from evalkit.jobs.app_runs import SERVICES, STORE_TASK, TICK_TASK, AppRunServices, store, tick
 from tests.app_run_world import session_spans
 
 
@@ -89,3 +93,59 @@ async def test_a_tick_defers_only_the_agents_whose_schedule_matches_its_minute(
         world.agent.id,
         world.harness_agent.id,
     ]
+
+
+class StallingStore(PgAppRunStore):
+    stall_at: int | None = None
+    saves = 0
+
+    async def save(self, agent_id, run, rows):
+        self.saves += 1
+        if self.saves == self.stall_at:
+            await asyncio.sleep(3600)
+        return await super().save(agent_id, run, rows)
+
+
+def stall_second_save(world, monkeypatch) -> StallingStore:
+    stalling = StallingStore(world.factory, "default")
+    stalling.stall_at = 2
+    world.deps = dataclasses.replace(world.deps, store=stalling)
+    monkeypatch.setattr(app_runs_job, "PASS_TIMEOUT_SECONDS", 1)
+    return stalling
+
+
+async def test_a_harness_pass_that_runs_out_of_time_keeps_what_it_stored(
+    app_run_world, monkeypatch
+):
+    world = app_run_world
+    for index, minutes in enumerate((30, 20, 10), start=1):
+        world.add_run(f"r{index}", minutes_ago=minutes)
+    stalling = stall_second_save(world, monkeypatch)
+    app, _, context = job_app(world)
+    await store(Context(app, context), "default", world.harness_agent.id)
+    assert [run.harness_run_id for run in await world.runs()] == ["r1"]
+    assert await world.cursor(world.harness_agent.id) == world.harness.runs["r1"]["created_at"]
+    stalling.stall_at = None
+    await store(Context(app, context), "default", world.harness_agent.id)
+    assert [run.harness_run_id for run in await world.runs()] == ["r1", "r2", "r3"]
+
+
+async def test_a_session_pass_that_runs_out_of_time_keeps_what_it_stored(
+    app_run_world, monkeypatch
+):
+    world = app_run_world
+    for index, trace in enumerate("abc", start=1):
+        await world.spans.upsert(world.agent.id, session_spans(f"chat-{index}", trace))
+    world.at = datetime.now(UTC) + timedelta(seconds=60)
+    start = await world.cursor(world.agent.id)
+    stalling = stall_second_save(world, monkeypatch)
+    app, _, context = job_app(world)
+    await store(Context(app, context), "default", world.agent.id)
+    [first] = await world.runs()
+    assert first.harness_run_id == "chat-1"
+    reached = await world.cursor(world.agent.id)
+    assert start < reached < datetime.now(UTC)
+    stalling.stall_at = None
+    await store(Context(app, context), "default", world.agent.id)
+    assert [run.harness_run_id for run in await world.runs()] == ["chat-1", "chat-2", "chat-3"]
+    assert await world.cursor(world.agent.id) > reached
