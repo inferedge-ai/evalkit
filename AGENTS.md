@@ -226,9 +226,10 @@ billing = "billing.migrations:versions"
   branch installed `alembic revision --autogenerate` ignores every table
   evalkit has no model for.
 - Before uninstalling the package, downgrade its branch, which drops its
-  tables and its row in `alembic_version`. evalkit has no command for it: the
-  package calls `downgrade_migrations(db_url, "billing@base")`
-  (`evalkit.db.session`). Otherwise `evalkit serve` and `evalkit worker`
+  tables and its row in `alembic_version`:
+  `evalkit db downgrade --revision billing@base`, or
+  `downgrade_migrations(db_url, "billing@base")` (`evalkit.db.session`) from
+  the package's own code. Otherwise `evalkit serve` and `evalkit worker`
   refuse to start, naming the revision this install does not have, and
   `evalkit db upgrade` cannot fix it; installing the package again does. The
   same error shows when an older evalkit starts on a database a newer one

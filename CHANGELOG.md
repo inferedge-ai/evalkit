@@ -114,6 +114,10 @@
   one. When the database holds a revision this install does not have,
   `evalkit serve` and `evalkit worker` say it was applied by a newer evalkit
   or by a package not installed here.
+- **CLI:** `evalkit db downgrade --config config.yaml --revision <revision>`
+  undoes schema migrations down to a revision, for example `0025`, or
+  `billing@base` to remove the branch of a package before it is uninstalled.
+  It drops the tables and columns those migrations added, with their data.
 
 ### Improvements
 

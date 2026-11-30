@@ -1,6 +1,6 @@
 # Server config: `config.yaml`
 
-`config.yaml` configures one evalkit server. `evalkit serve` and `evalkit db upgrade` read it (`--config`, default `./config.yaml`) and load the `.env` beside it; the environment wins. It is not `evalkit.yaml`, the developer config ([Config](config.md)).
+`config.yaml` configures one evalkit server. `evalkit serve`, `evalkit db upgrade` and `evalkit db downgrade` read it (`--config`, default `./config.yaml`) and load the `.env` beside it; the environment wins. It is not `evalkit.yaml`, the developer config ([Config](config.md)).
 
 Any value can be `env:NAME` (required) or `env:NAME:<default>`. Unknown keys fail the start.
 

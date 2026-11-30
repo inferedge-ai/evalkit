@@ -27,7 +27,7 @@ from evalkit.core.tenant import DEFAULT_TENANT_ID
 from evalkit.db.crypto import SecretBox
 from evalkit.db.llm_providers import LlmProviderStore
 from evalkit.db.rekey import rekey_all
-from evalkit.db.session import make_session_factory, run_migrations
+from evalkit.db.session import downgrade_migrations, make_session_factory, run_migrations
 
 
 def init_sentry(config: Config) -> None:
@@ -63,6 +63,10 @@ def worker(config: Config) -> None:
 
 def db_upgrade(config: Config, revision: str) -> None:
     run_migrations(config.db.url, revision)
+
+
+def db_downgrade(config: Config, revision: str) -> None:
+    downgrade_migrations(config.db.url, revision)
 
 
 async def rekey(config: Config, old_key: str, new_key: str) -> int:
