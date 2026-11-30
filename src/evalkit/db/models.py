@@ -289,6 +289,13 @@ class TraceImport(AuditMixin, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
+class JobTick(Base):
+    __tablename__ = "job_ticks"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    ticked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class Span(Base):
     __tablename__ = "spans"
     __table_args__ = (

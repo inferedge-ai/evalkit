@@ -62,7 +62,6 @@ class ServerRunnerConfig(ConfigModel):
 class WorkerConfig(ConfigModel):
     embedded: bool = True
     concurrency: int = Field(default=2, ge=1)
-    pool_max_size: int = Field(default=2, ge=1)
     delete_jobs: Literal["always", "successful", "never"] = "never"
     job_retention_hours: int = Field(default=168, ge=1)
 

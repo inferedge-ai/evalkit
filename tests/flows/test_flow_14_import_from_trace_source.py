@@ -14,6 +14,7 @@ from evalkit.api.session_pull import ServerSessionPuller
 from evalkit.cli.traces_commands import render_check
 from evalkit.contracts.settings import AgentSettings
 from evalkit.core.app_runs import PassResult, store_app_runs
+from evalkit.core.endpoints import BlockedEndpoint
 from evalkit.core.traces.session_import import SessionPullFailed
 from evalkit.db.crypto import SecretBox
 from evalkit.db.models import Span
@@ -460,6 +461,17 @@ async def scheduled_pass(api) -> PassResult:
     return await store_app_runs(services.deps("default"), agent)
 
 
+async def test_flow_14_a_scheduled_pass_refuses_a_private_trace_source_for_its_tenant(
+    httpx2_mock, api
+):
+    await link_source(api)
+    await api.patch("/api/trace-sources/phx", json={"url": "http://127.0.0.1:6006"})
+    api.app.state.resolve_allow_private_endpoints = lambda tenant_id: tenant_id != "default"
+    with pytest.raises(BlockedEndpoint, match="private address"):
+        await scheduled_pass(api)
+    assert (await api.get(f"/api/agents/{AGENT}/imports")).json() == []
+
+
 def recent_page(numbers: list[int]) -> dict:
     now = datetime.now(UTC)
     return {"data": [phoenix_trace(n, (now - timedelta(minutes=n)).isoformat()) for n in numbers]}
@@ -479,6 +491,10 @@ async def test_flow_14_a_scheduled_pass_imports_new_traces_then_stores_their_ses
     first = await scheduled_pass(api)
     [imported] = (await api.get(f"/api/agents/{AGENT}/imports")).json()
     assert (imported["status"], imported["created_by"], imported["traces"]) == ("done", None, 2)
+    first_span = datetime.fromisoformat(imported["until"]) - datetime.fromisoformat(
+        imported["since"]
+    )
+    assert first_span == timedelta(hours=6)
     assert (first.stored, first.waiting) == (0, 2)
     api.app.state.cfg.otel.settle_seconds = -60
     stores = build_tenant_stores(api.app.state, "default")
@@ -501,6 +517,27 @@ async def test_flow_14_a_scheduled_pass_imports_new_traces_then_stores_their_ses
         "sess-2": True,
         "sess-3": False,
     }
+
+
+async def test_flow_14_a_scheduled_import_cut_off_by_the_pass_budget_is_marked_failed(
+    httpx2_mock, api
+):
+    await link_source(api)
+
+    async def never_answer(request):
+        await asyncio.sleep(3600)
+
+    httpx2_mock.get(TRACES).mock(side_effect=never_answer)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.5):
+            await scheduled_pass(api)
+    [cut_off] = (await api.get(f"/api/agents/{AGENT}/imports")).json()
+    assert cut_off["status"] == "failed"
+    httpx2_mock.get(TRACES).mock(return_value=MockResponse(200, json=recent_page([1])))
+    serve_spans(httpx2_mock)
+    await scheduled_pass(api)
+    newer, _ = (await api.get(f"/api/agents/{AGENT}/imports")).json()
+    assert (newer["status"], newer["since"]) == ("done", cut_off["since"])
 
 
 async def test_flow_14_a_scheduled_pass_starts_no_import_while_one_is_running(httpx2_mock, api):

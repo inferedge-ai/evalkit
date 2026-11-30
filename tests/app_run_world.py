@@ -28,7 +28,7 @@ SETTLE_SECONDS = 10
 FAST_RETRY = dataclasses.replace(HARNESS_RETRY, backoff_factor=0.0)
 
 
-def session_spans(session_id: str, trace: str) -> list[RawSpan]:
+def session_spans(session_id: str, trace: str, turns: int = 3) -> list[RawSpan]:
     return [
         span.model_copy(
             update={
@@ -36,7 +36,7 @@ def session_spans(session_id: str, trace: str) -> list[RawSpan]:
                 "session_id_hint": session_id if span.parent_span_id is None else None,
             }
         )
-        for span in realistic_session(turns=3, chunk=20)
+        for span in realistic_session(turns=turns, chunk=20)
     ]
 
 

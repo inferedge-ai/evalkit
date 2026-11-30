@@ -1,4 +1,5 @@
 import dataclasses
+import json
 from datetime import UTC, datetime
 
 from evalkit.contracts.enums import RunKind, RunStatus, TraceProvider
@@ -235,3 +236,45 @@ async def test_a_pass_handles_more_sessions_than_one_statement_takes_parameters(
     stored = await world.deps.store.stored_run_ids(world.agent.id, many)
     assert stored == {f"chat-{index}" for index in range(1, 6)}
     assert await world.deps.store.eval_run_ids(world.agent.id, many) == set()
+
+
+async def stored_steps(world, run) -> int:
+    document = json.loads(await world.deps.blob_store.get_object(run.trajectory_key))
+    return len(document["steps"])
+
+
+async def test_a_stored_session_that_gets_more_spans_is_stored_again(app_run_world):
+    world = app_run_world
+    await world.spans.upsert(world.agent.id, session_spans("chat-1", "a", turns=2))
+    since = await world.cursor(world.agent.id)
+    assert (await world.run_pass(after_seconds=60)).stored == 1
+    [first] = await world.runs()
+    steps, written = await stored_steps(world, first), first.updated_at
+    assert (await world.gauges(first.id))["gauge_turns"] == 2
+    await world.deps.store.move_cursor(world.agent.id, since)
+    assert (await world.run_pass(after_seconds=120)).stored == 0
+    [unchanged] = await world.runs()
+    assert unchanged.updated_at == written
+    await world.spans.upsert(world.agent.id, session_spans("chat-1", "a", turns=3))
+    assert (await world.run_pass(after_seconds=180)).stored == 1
+    [grown] = await world.runs()
+    assert (grown.id, grown.kind, grown.trajectory_status) == (first.id, "app", "valid")
+    assert await stored_steps(world, grown) > steps
+    assert (await world.gauges(grown.id))["gauge_turns"] == 3
+    assert grown.updated_at > written
+    assert (await world.run_pass(after_seconds=240)).stored == 0
+
+
+async def test_a_grown_session_that_cannot_be_built_again_keeps_its_stored_run(app_run_world):
+    world = app_run_world
+    blob = FlakyBlobStore()
+    world.deps = dataclasses.replace(world.deps, blob_store=blob)
+    await world.spans.upsert(world.agent.id, session_spans("chat-1", "a", turns=2))
+    assert (await world.run_pass(after_seconds=60)).stored == 1
+    blob.refuse = {"chat-1"}
+    await world.spans.upsert(world.agent.id, session_spans("chat-1", "a", turns=3))
+    result = await world.run_pass(after_seconds=120)
+    assert (result.stored, result.failed) == (0, 1)
+    [kept] = await world.runs()
+    assert kept.trajectory_status == "valid"
+    assert (await world.gauges(kept.id))["gauge_turns"] == 2
