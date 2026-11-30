@@ -2,11 +2,13 @@ import asyncio
 import logging
 import os
 import signal
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime
+from typing import Any
 
 import httpx2
+from procrastinate import Blueprint
 from starlette.datastructures import State
 
 from evalkit.api.access import build_tenant_stores
@@ -21,7 +23,7 @@ from evalkit.core.retry import RetryTransport
 from evalkit.db.agents import AgentStore
 from evalkit.db.app_runs import PgAppRunStore
 from evalkit.db.session import verify_schema
-from evalkit.jobs.app import build_job_app
+from evalkit.jobs.app import EVALKIT_QUEUES, build_job_app
 from evalkit.jobs.app_runs import SERVICES, AppRunServices
 
 LOGGER = logging.getLogger(__name__)
@@ -78,11 +80,22 @@ def stop_if_worker_died(task: asyncio.Task) -> None:
     os.kill(os.getpid(), signal.SIGTERM)
 
 
-async def run_worker(state: State) -> None:
+async def run_worker(
+    state: State,
+    *,
+    queues: Sequence[str] = EVALKIT_QUEUES,
+    blueprints: Mapping[str, Blueprint] | None = None,
+    additional_context: Mapping[str, Any] | None = None,
+) -> None:
     await verify_schema(state.cfg.db.url)
     job_app = build_job_app(state.session_factory.kw["bind"].url, state.cfg.worker)
+    for namespace, blueprint in (blueprints or {}).items():
+        job_app.add_tasks_from(blueprint, namespace=namespace)
     async with job_app.open_async():
-        await job_app.run_worker_async(additional_context={SERVICES: app_run_services(state)})
+        await job_app.run_worker_async(
+            queues=list(queues),
+            additional_context={**(additional_context or {}), SERVICES: app_run_services(state)},
+        )
     await state.session_factory.kw["bind"].dispose()
 
 
@@ -95,6 +108,7 @@ async def embedded_worker(state: State) -> AsyncIterator[None]:
     async with job_app.open_async():
         worker = asyncio.create_task(
             job_app.run_worker_async(
+                queues=list(EVALKIT_QUEUES),
                 install_signal_handlers=False,
                 additional_context={SERVICES: app_run_services(state)},
             )
