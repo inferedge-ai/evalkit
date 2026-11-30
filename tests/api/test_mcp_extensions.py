@@ -8,7 +8,7 @@ from starlette.datastructures import State
 
 from evalkit.api.auth import issue_token
 from evalkit.api.mcp.server import McpExtension
-from evalkit.api.mcp.tools import READ_TOOL, expected_errors, fail, tenant_stores
+from evalkit.api.mcp.tools import READ_TOOL, expected_errors, fail, load_tenant_stores
 from evalkit.db.models import TenantSettings
 from evalkit.db.session import ALL_TENANTS, tenant_session
 from evalkit.db.users import UserStore
@@ -41,7 +41,7 @@ def register_notes(mcp: FastMCP, state: State) -> None:
     async def count_agents(workspace: str) -> CountAgentsResponse:
         if not workspace:
             raise fail("invalid_workspace", "name a workspace")
-        stores = tenant_stores(state)
+        stores = load_tenant_stores(state)
         found = await stores.workspaces.get_by_name(workspace)
         agents = await stores.agents.list_agents(workspace=found.name)
         rows = [AgentCount(workspace=found.name, agents=len(agents))]
