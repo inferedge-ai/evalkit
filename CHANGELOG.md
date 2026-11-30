@@ -44,7 +44,10 @@
   the worker stops it, logs "stopped after 600 seconds", keeps the runs it
   stored and moves the agent's cursor past them, and the next pass carries
   on. A scheduled trace import that is cut off this way shows as failed on
-  the Import tab, and the next pass starts it again.
+  the Import tab, and the next pass continues the same import from the
+  progress it recorded, so a range too long for one pass is read over
+  several. A scheduled import that failed for another reason, such as a
+  trace source that is down, is started again from its start, as before.
 - **Server:** At the start of every pass over a shared harness agent, the
   worker checks the agent's harness URL against the private-address rule of
   the agent's tenant (`allow_private_endpoints`, `trusted_endpoints`). When

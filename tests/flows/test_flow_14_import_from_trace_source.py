@@ -519,25 +519,69 @@ async def test_flow_14_a_scheduled_pass_imports_new_traces_then_stores_their_ses
     }
 
 
-async def test_flow_14_a_scheduled_import_cut_off_by_the_pass_budget_is_marked_failed(
-    httpx2_mock, api
-):
-    await link_source(api)
+async def never_answer(request):
+    await asyncio.sleep(3600)
 
-    async def never_answer(request):
-        await asyncio.sleep(3600)
 
-    httpx2_mock.get(TRACES).mock(side_effect=never_answer)
+async def cut_off_pass(api) -> None:
     with pytest.raises(TimeoutError):
         async with asyncio.timeout(0.5):
             await scheduled_pass(api)
-    [cut_off] = (await api.get(f"/api/agents/{AGENT}/imports")).json()
-    assert cut_off["status"] == "failed"
-    httpx2_mock.get(TRACES).mock(return_value=MockResponse(200, json=recent_page([1])))
+
+
+async def test_flow_14_a_scheduled_import_cut_off_by_the_pass_budget_continues_where_it_stopped(
+    httpx2_mock, api
+):
     serve_spans(httpx2_mock)
+    await link_source(api)
+    route = httpx2_mock.get(TRACES).mock(
+        side_effect=[
+            MockResponse(200, json=trace_page([1], cursor="c2")),
+            never_answer,
+            MockResponse(200, json=trace_page([1, 2], cursor="c3")),
+            never_answer,
+            MockResponse(200, json=trace_page([2, 3])),
+        ]
+    )
+    await cut_off_pass(api)
+    [first] = (await api.get(f"/api/agents/{AGENT}/imports")).json()
+    assert (first["status"], first["traces"]) == ("failed", 1)
+    assert first["resume_from"] == "2026-10-01T01:00:00Z"
+    await cut_off_pass(api)
+    [second] = (await api.get(f"/api/agents/{AGENT}/imports")).json()
+    assert (second["id"], second["status"], second["traces"]) == (first["id"], "failed", 2)
+    assert second["resume_from"] == "2026-10-01T02:00:00Z"
     await scheduled_pass(api)
-    newer, _ = (await api.get(f"/api/agents/{AGENT}/imports")).json()
-    assert (newer["status"], newer["since"]) == ("done", cut_off["since"])
+    [done] = (await api.get(f"/api/agents/{AGENT}/imports")).json()
+    assert (done["id"], done["status"], done["traces"]) == (first["id"], "done", 3)
+    assert (done["since"], done["until"]) == (first["since"], first["until"])
+    starts = [call.request.url.params["start_time"] for call in route.calls]
+    assert starts[1:] == ["2026-10-01T01:00:00+00:00", "2026-10-01T02:00:00+00:00"]
+    async with api.app.state.session_factory() as s:
+        sessions = set((await s.scalars(select(Span.session_id))).all())
+    assert sessions == {"sess-1", "sess-2", "sess-3"}
+
+
+async def test_flow_14_a_scheduled_import_that_failed_starts_again_from_its_own_start(
+    httpx2_mock, api
+):
+    serve_spans(httpx2_mock)
+    await link_source(api)
+    httpx2_mock.get(TRACES).mock(
+        side_effect=[
+            MockResponse(200, json=trace_page([1], cursor="c2")),
+            MockResponse(500),
+            MockResponse(200, json=trace_page([1, 2])),
+        ]
+    )
+    with pytest.raises(httpx2.HTTPStatusError):
+        await scheduled_pass(api)
+    [failed] = (await api.get(f"/api/agents/{AGENT}/imports")).json()
+    assert failed["status"] == "failed" and failed["error"].startswith("HTTPStatusError")
+    await scheduled_pass(api)
+    newer, older = (await api.get(f"/api/agents/{AGENT}/imports")).json()
+    assert older["id"] == failed["id"] and newer["id"] != failed["id"]
+    assert (newer["status"], newer["since"], newer["traces"]) == ("done", failed["since"], 2)
 
 
 async def test_flow_14_a_scheduled_pass_starts_no_import_while_one_is_running(httpx2_mock, api):
