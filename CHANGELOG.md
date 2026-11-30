@@ -107,7 +107,12 @@
   the cause is then likely storage and not the runs. The next pass tries
   those runs once more; a run that fails again keeps its error note, gets
   trajectory status `invalid` and is not read again, so runs that always
-  fail cannot hold the runs after them.
+  fail cannot hold the runs after them. This applies only to a run stored
+  with such an error: a run without a trajectory for another reason (its
+  mapping read no steps, the harness answered 404) is still read again
+  whenever a pass lists it. While three harness runs in a row that are
+  younger than 24 hours keep failing, the runs after them wait until those
+  three are 24 hours old.
 - **Tracing:** For an agent with a trace source, the server imports the
   agent's new traces from Phoenix or Langfuse every 5 minutes, before it
   stores their sessions as app runs. The import shows on the agent's Import

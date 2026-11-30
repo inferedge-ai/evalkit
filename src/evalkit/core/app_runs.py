@@ -36,6 +36,7 @@ TOO_MANY_FAILURES = (
     f"{MAX_FAILURES_IN_A_ROW} runs in a row could not be stored; "
     "the next pass tries each of them once more"
 )
+UNSTORED_NOTE = "evalkit could not store this run: "
 HARNESS_GIVE_UP_AFTER = timedelta(hours=24)
 HARNESS_WINDOW = timedelta(hours=6)
 HARNESS_MIN_WINDOW = timedelta(minutes=1)
@@ -71,7 +72,7 @@ class AppSession(BaseModel):
 class SavedRun(BaseModel):
     stored: bool
     replaced_trajectory_key: str | None = None
-    replaced_unread_run: bool = False
+    replaced_unstored_run: bool = False
     older_than_stored: bool = False
 
 
@@ -224,14 +225,15 @@ async def record_unstored_run(
         ended_at=None,
         trajectory=None,
         trajectory_status=TrajectoryStatus.UNAVAILABLE,
-        trajectory_note=f"evalkit could not store this run: {error_text(exc)}",
+        trajectory_note=f"{UNSTORED_NOTE}{error_text(exc)}",
         title=shorten_title(title),
         session_id=session_id,
     )
     saved = await deps.store.save(agent.id, run, [])
     # A run that could not be stored in an earlier pass either is not read a
-    # third time, so runs that always fail cannot hold an agent's passes.
-    if saved.replaced_unread_run:
+    # third time, so runs that always fail cannot hold an agent's passes. A run
+    # that had no trajectory for another reason gets this first failure only.
+    if saved.replaced_unstored_run:
         gave_up = run.model_copy(update={"trajectory_status": TrajectoryStatus.INVALID})
         await deps.store.save(agent.id, gave_up, [])
 
