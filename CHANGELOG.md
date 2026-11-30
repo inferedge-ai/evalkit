@@ -25,6 +25,10 @@
   (`provides.run_listing`) must apply `until` on `GET /runs` and return only
   runs created before it. The server stores no app runs of a harness that
   ignores it once more than 10,000 runs wait to be stored.
+- **Server:** `POST /api/datasets/{ref}/cases/{case_id}/review` now returns
+  `promoted_to` as `{"target": "finance@prod", "cases": ["case-1"]}` instead
+  of the target name, and the new `removed_from` in the same shape, matching
+  the `POST /api/sync` report. Update any client that reads `promoted_to`.
 
 ### Features
 
@@ -103,7 +107,12 @@
   the cause is then likely storage and not the runs. The next pass tries
   those runs once more; a run that fails again keeps its error note, gets
   trajectory status `invalid` and is not read again, so runs that always
-  fail cannot hold the runs after them.
+  fail cannot hold the runs after them. This applies only to a run stored
+  with such an error: a run without a trajectory for another reason (its
+  mapping read no steps, the harness answered 404) is still read again
+  whenever a pass lists it. While three harness runs in a row that are
+  younger than 24 hours keep failing, the runs after them wait until those
+  three are 24 hours old.
 - **Tracing:** For an agent with a trace source, the server imports the
   agent's new traces from Phoenix or Langfuse every 5 minutes, before it
   stores their sessions as app runs. The import shows on the agent's Import
@@ -169,6 +178,50 @@
   while the fields scroll. They used to sit under the last field.
 - **Server:** A replaced attempt of a resumed experiment run stays an eval
   run. The Runs page used to list it under app runs.
+- **Web UI:** A visitor whose browser holds no sign-in sees the landing page,
+  the docs and public pages straight away, and a link to any other page goes
+  straight to sign-in. The web UI no longer shows "Checking session…" or calls
+  `/api/auth/providers` and `/api/auth/me` first; it still checks with the
+  server when the browser holds a sign-in.
+- **Web UI:** While it checks a stored sign-in, the web UI shows a loader with
+  the evalkit logo and a short line in place of a blank page with
+  "Checking session…". If the check fails, it says so under the logo, with
+  the error and a Retry button, in place of the raw error at the top left.
+- **Review:** A case removed from a promotion source by a whole-dataset sync is
+  now removed from the promotion target too, and so is a case whose promoted
+  version gets changes requested in the source. Before, the target kept the
+  approved copy until a newer version was approved. A case that comes back to
+  the source, at a version whose latest review decision is an approval, is
+  promoted again on that sync, under the reviewer who approved it, so
+  reverting a deletion restores the target. A case the target can't take, for
+  example because an overlay dataset is missing there, stays out and is listed
+  in `not_promoted`; the sync still succeeds. The target's sync row records
+  `removed`, `removal_reason` and, for a review decision, its `event_id`.
+  `evalkit sync` and `evalkit review request-changes` print `removed from
+  <target>: <case ids>`; the sync report carries `removed_from` and
+  `promoted_to`. Approving a case that a sync removed at the same moment now
+  answers 409 instead of promoting it.
+- **CLI:** `evalkit sync` of a whole dataset names the cases it removed
+  (`removed` in the `POST /api/sync` report and on the sync row). A sync of one
+  folder names the cases that are no longer under that folder (`missing`, new
+  `under` query parameter) and gives the whole-dataset sync command that
+  removes or moves them. The source column of a dataset's cases now shows the
+  file's path inside the dataset (`tax/case.yaml`), not just its name. Cases
+  synced before keep the old value, and the folder message misses them, until
+  the next sync of the whole dataset; in a promotion target, until a new
+  version of the case is promoted.
+
+### Fixes
+
+- **Server:** Fixed `POST /api/agents` answering 500 when an agent, evaluator,
+  trace source or LLM provider URL had no host (`https:/host`) or a port
+  above 65535. Saving such a URL now answers 400 in every workspace, and so
+  does a scheme other than http or https (`ftp://...` used to pass without
+  `allow_private_endpoints: true`). A trace source or LLM provider already
+  saved with such a URL makes agent edits and experiment starts answer 400,
+  naming the command an admin runs to fix it. Starting, resuming or
+  re-scoring an experiment now also checks the shared remote evaluators its
+  cases name against the private-address rule.
 
 ## 0.9.0
 

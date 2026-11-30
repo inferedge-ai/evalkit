@@ -326,3 +326,26 @@ async def test_an_older_run_of_a_session_listed_again_leaves_the_newer_stored_ru
     saved = await world.deps.store.save(world.harness_agent.id, older, [])
     assert (saved.stored, saved.older_than_stored) == (False, True)
     assert [run.harness_run_id for run in await world.runs()] == ["m2"]
+
+
+async def test_one_failure_storing_a_run_the_harness_answered_404_for_does_not_give_it_up(
+    app_run_world,
+):
+    world = app_run_world
+    blob = FlakyBlobStore()
+    world.deps = dataclasses.replace(world.deps, blob_store=blob)
+    world.add_run("r1", minutes_ago=30, no_trajectory=True)
+    await world.harness_pass()
+    [missing] = await world.runs()
+    assert missing.trajectory_status == "unavailable" and "404" in missing.trajectory_note
+    del world.harness.runs["r1"]["no_trajectory"]
+    blob.refuse = {"r1"}
+    failed = await world.harness_pass()
+    assert (failed.stored, failed.failed) == (0, 1)
+    [unstored] = await world.runs()
+    assert unstored.trajectory_status == "unavailable"
+    assert unstored.trajectory_note.startswith("evalkit could not store this run: OSError")
+    blob.refuse = set()
+    assert (await world.harness_pass()).stored == 1
+    [repaired] = await world.runs()
+    assert (repaired.id, repaired.trajectory_status) == (missing.id, "valid")

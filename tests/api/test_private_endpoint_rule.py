@@ -62,7 +62,7 @@ async def test_a_host_refuses_private_addresses_the_server_allows(api):
 async def test_trusted_endpoints_pass_for_a_tenant_the_host_refuses(api):
     app = api._transport.app  # type: ignore[attr-defined]
     app.dependency_overrides[get_allow_private_endpoints] = allow_listed_tenants
-    app.state.cfg.trusted_endpoints = [FAKE_HARNESS_URL, JUDGE_URL]
+    app.state.cfg.trusted_endpoints = [FAKE_HARNESS_URL, JUDGE_URL, "http://custom.test"]
     started = await api.post("/api/experiments", json=RUN)
     assert started.status_code == 200, started.text
     assert (await wait_for(api, started.json()["id"]))["status"] == "completed"
@@ -103,3 +103,22 @@ async def test_one_rule_per_tenant_decides_for_requests_and_for_the_worker(api, 
     app.state.resolve_allow_private_endpoints = lambda tenant_id: tenant_id == "default"
     allowed = await api.patch("/api/agents/fake@canonical", json={"harness_url": STORED})
     assert allowed.status_code == 200, allowed.text
+
+
+async def test_experiment_routes_refuse_a_shared_evaluator_its_cases_name(api):
+    app = api._transport.app  # type: ignore[attr-defined]
+    app.state.cfg.trusted_endpoints = [FAKE_HARNESS_URL, JUDGE_URL, "http://custom.test"]
+    exp_id = (await api.post("/api/experiments", json=RUN)).json()["id"]
+    await wait_for(api, exp_id)
+    app.dependency_overrides[get_allow_private_endpoints] = allow_listed_tenants
+    app.state.cfg.trusted_endpoints = [FAKE_HARNESS_URL, JUDGE_URL]
+    requests = [
+        ("/api/experiments", RUN),
+        (f"/api/experiments/{exp_id}/evaluate", None),
+        (f"/api/experiments/{exp_id}/resume", None),
+    ]
+    for path, body in requests:
+        refused = await api.post(path, json=body)
+        assert refused.status_code == 400, (path, refused.text)
+        assert refused.json()["detail"].startswith("evaluator "), (path, refused.text)
+    assert (await api.post("/api/agents/fake@canonical/check")).status_code == 200

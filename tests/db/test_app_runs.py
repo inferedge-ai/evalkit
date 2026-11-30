@@ -278,3 +278,36 @@ async def test_a_grown_session_that_cannot_be_built_again_keeps_its_stored_run(a
     [kept] = await world.runs()
     assert kept.trajectory_status == "valid"
     assert (await world.gauges(kept.id))["gauge_turns"] == 2
+
+
+async def test_one_failure_storing_a_run_that_had_no_steps_does_not_give_it_up(
+    app_run_world, session_factory
+):
+    world = app_run_world
+    blob = FlakyBlobStore()
+    world.deps = dataclasses.replace(world.deps, blob_store=blob)
+    mappings = MappingStore(session_factory, "default")
+    good = (await mappings.active(world.agent.id)).document
+    async with session_factory() as s:
+        await activate_document(s, world.agent.id, reference_mapping("gen_ai"), None)
+        await s.commit()
+    await world.spans.upsert(world.agent.id, session_spans("chat-1", "a"))
+    since = await world.cursor(world.agent.id)
+    await world.run_pass(after_seconds=60)
+    [no_steps] = await world.runs()
+    assert "read no LLM or tool steps" in no_steps.trajectory_note
+    async with session_factory() as s:
+        await activate_document(s, world.agent.id, good, None)
+        await s.commit()
+    blob.refuse = {"chat-1"}
+    await world.deps.store.move_cursor(world.agent.id, since)
+    failed = await world.run_pass(after_seconds=120)
+    assert (failed.stored, failed.failed) == (0, 1)
+    [unstored] = await world.runs()
+    assert unstored.trajectory_status == "unavailable"
+    assert unstored.trajectory_note.startswith("evalkit could not store this run: OSError")
+    blob.refuse = set()
+    await world.deps.store.move_cursor(world.agent.id, since)
+    assert (await world.run_pass(after_seconds=180)).stored == 1
+    [repaired] = await world.runs()
+    assert (repaired.id, repaired.trajectory_status) == (no_steps.id, "valid")
