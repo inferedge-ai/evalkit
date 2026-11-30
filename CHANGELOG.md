@@ -142,6 +142,13 @@
   trajectory and gauge readings are replaced. A session with no new spans is
   left as it is.
 
+- **Extending evalkit:** A package built on evalkit can add tools to the MCP
+  server at `/mcp` with `create_app(mcp_extensions=[McpExtension(...)])`: a
+  function that registers the tools, and text appended to the server's
+  instructions. A tool named like one of evalkit's stops the server from
+  starting. A tool gets the caller's stores with `load_tenant_stores`.
+  evalkit's own tools only read; a package's tool may write, and then checks
+  the caller's rights itself.
 - **Extending evalkit:** A package's UI can add sections to the sidebar of the
   run page's trajectory viewer, above Prompts, through `useRunSidebar` in its
   `UiExtensions`. Each item can jump to a step, in the main trajectory or a

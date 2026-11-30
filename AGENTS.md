@@ -97,7 +97,7 @@ Use this vocabulary everywhere — code, specs, PRs, UI copy.
 - `src/evalkit/sdk/` — `run_experiment` / `evaluate_experiment`, task binding, the `@evaluator` decorator and `tracing.register`
 - `src/evalkit/db/` — Postgres and the server's `Store` (`PgStore`): users, workspaces and members, tokens, agents, remote evaluators, trace sources, cases and case versions, datasets and syncs, overlays, fixture blobs, review events and comments, experiments, agent runs, experiment runs, evaluations, SQL scorecard aggregation, spans and mappings + alembic
 - `src/evalkit/jobs/` — the Procrastinate job queue: `jobs/app.py` builds the app, `jobs/app_runs.py` holds the tick and the task that stores an agent's app runs, `jobs/maintenance.py` retries stalled jobs and deletes old ones; the server runs the worker (`api/jobs.py`) unless `worker.embedded` is false, and `evalkit worker` runs it as its own process
-- `src/evalkit/api/` — FastAPI server (`api/otel.py` is the collector, `api/traces.py` sessions and mappings, `api/tokens.py` agent tokens, `api/runs.py` and `api/pull.py` an agent's runs, `api/mcp/` the read-only MCP server at `/mcp`); `src/evalkit/cli/` — typer CLI (local runs, thin HTTP calls for everything else)
+- `src/evalkit/api/` — FastAPI server (`api/otel.py` is the collector, `api/traces.py` sessions and mappings, `api/tokens.py` agent tokens, `api/runs.py` and `api/pull.py` an agent's runs, `api/mcp/` the MCP server at `/mcp`); `src/evalkit/cli/` — typer CLI (local runs, thin HTTP calls for everything else)
 - `docs/user/` — the user pages (Try it locally, Quickstart, Concepts and the web UI's docs pages). The UI imports these files directly, the wheel bundles them, and `evalkit skills install` copies them to `evalkit-docs/` beside the skills, so skills link to `../evalkit-docs/<page>.md`; there is no second copy. Pages link to each other as `page.md`
 - `ui/` — React web UI, bundled into the wheel as `evalkit/bundled/ui` (`paths.ui_root()`); `skills/` — distributable skills
 - `mkdocs.yml`, `docs/site/` — the GitHub Pages site: MkDocs Material over `docs/user/`, hooks, theme and overrides; `mike` versions it
@@ -197,6 +197,39 @@ judge the user brings, the server refuses the experiment when it is created,
 before any agent call. Built-ins and the run's own Python evaluators are not
 affected.
 `tests/api/test_extension_evaluators.py` shows one end to end.
+
+**MCP tools.** `create_app(..., mcp_extensions=[McpExtension(register, instructions)])`
+adds tools to the MCP server at `/mcp` (`McpExtension` is in `evalkit.api.mcp.server`).
+
+- `register(mcp, state)` is called once at startup, after evalkit's own tools, and
+  declares tools on the FastMCP server with `@mcp.tool`. `state` is the app's
+  state. A tool named like one already registered stops the server from starting.
+- `instructions` is appended to the server's instructions, after a blank line.
+  Use it to say what the tools are for, as evalkit's "Tools by category" does,
+  in a few lines: every extension's text is added, and some clients cut long
+  instructions short.
+- From `evalkit.api.mcp.tools`: `load_tenant_stores(state)` returns the stores of the
+  caller's tenant, read from their token; `READ_TOOL` holds the registration
+  arguments of a read-only tool (`@mcp.tool(description=..., **READ_TOOL)`);
+  `fail(code, detail)` builds the error a tool raises, which the caller reads as
+  `<code>: <detail>`; and `@expected_errors`, under `@mcp.tool`, turns an
+  `HTTPException` and evalkit's unknown-agent, unknown-experiment and
+  unknown-workspace errors into such errors.
+- A tool may also write. Register it without `READ_TOOL`, with annotations
+  that say what it does (`read_only_hint=False`, and `destructive_hint` when it
+  deletes or overwrites), and check the caller's rights in the tool, for
+  example with `can_write`: evalkit's own tools only read, so nothing checks
+  write access for it.
+- `READ_TOOL` also marks the tool as always loaded (`anthropic/alwaysLoad`), so
+  a client that honours it puts the tool's name, description and schema in the
+  context of every session connected to `/mcp`. Add few tools and keep their
+  descriptions short.
+- Every caller of `/mcp` is signed in, and a signed-in user may read everything
+  in their tenant (`can_read` in `core/access.py`), which is what evalkit's own
+  tools return. A tool reads only the caller's tenant through `load_tenant_stores`;
+  one that should show less than that checks it itself. `register` gets the
+  whole app state, as a route added with `include_router` does.
+- `tests/api/test_mcp_extensions.py` shows one end to end.
 
 **Datasets.** A route of the other package writes a dataset with `import_cases`
 (`core/importer.py`) and `source=SyncSource.EXTENSION`, as evalkit's sync route
@@ -378,6 +411,8 @@ await run_worker(
   `auth.oidc.ui_resources`, `SIGNED_IN`, `get_config`,
   `get_allow_private_endpoints`, `resolve_allow_private_endpoints`,
   `extension_evaluators`, `PythonEvaluator`,
+  `mcp_extensions`, `McpExtension`, `load_tenant_stores`, `READ_TOOL`, `fail`,
+  `expected_errors`,
   `EvaluatorJudge.ask`, `import_cases`, `DatasetReadme`, `parse_dataset_readme`,
   `DatasetAbout` (`@/evals/DatasetAbout`), `SyncSource.EXTENSION`, `StoresDep`,
   `workspace_ref`, `require`, `ensure_active`, `load_actor`, `can_write`,

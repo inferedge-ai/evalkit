@@ -543,7 +543,7 @@ discussion. The same actions are available on the case page in the web UI.
 
 ## From an MCP client
 
-The server is also a read-only MCP server at `{{origin}}/mcp`, for answering
+The server is also an MCP server at `{{origin}}/mcp`, for answering
 questions from a coding agent or chat client without the CLI: an agent's runs
 in a window, why a run failed, usage by day, user or tool, a run's
 trajectory and files, and experiments with per-case scores. It cannot change
