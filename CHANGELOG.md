@@ -148,6 +148,44 @@
   trajectory and gauge readings are replaced. A session with no new spans is
   left as it is.
 
+- **Extending evalkit:** A package built on evalkit can add tools to the MCP
+  server at `/mcp` with `create_app(mcp_extensions=[McpExtension(...)])`: a
+  function that registers the tools, and text appended to the server's
+  instructions. A tool named like one of evalkit's stops the server from
+  starting. A tool gets the caller's stores with `load_tenant_stores`.
+  evalkit's own tools only read; a package's tool may write, and then checks
+  the caller's rights itself.
+- **Extending evalkit:** A package's UI can add sections to the sidebar of the
+  run page's trajectory viewer, above Prompts, through `useRunSidebar` in its
+  `UiExtensions`. Each item can jump to a step, in the main trajectory or a
+  subagent's, or link to a page, never both: `tsc -b` refuses an item with
+  `stepId` and `to`. When the thinking, tool calls or system filter hides the
+  step, the jump turns that filter back on and leaves the others as they are.
+  An item whose step the run does not have is plain text. `TrajectoryViewer`
+  takes the same sections as `sections`.
+
+- **Extending evalkit:** A package built on evalkit can keep tables of its own
+  in the same database. It declares its alembic revisions in the entry point
+  group `evalkit.migrations`; `evalkit db upgrade` then applies them with
+  evalkit's own, and `evalkit serve` and `evalkit worker` refuse to start until
+  they are applied. These commands fail with an error that names the entry
+  point when its folder does not exist or its first revision has no branch
+  label, and with an error that names the revision id when two revisions share
+  one or when a package's revision id does not start with its branch label. When the database holds a revision this install does not have,
+  `evalkit serve` and `evalkit worker` say it was applied by a newer evalkit
+  or by a package not installed here.
+  A package can also run jobs of its own on evalkit's job queue. It puts its
+  tasks on a queue of its own (`blueprint.task(queue="billing")`) and starts a
+  worker for it with `run_worker` (`evalkit.api.jobs`), which takes `queues`,
+  `blueprints` and `additional_context`. evalkit's workers, the one in
+  `evalkit serve` and `evalkit worker`, listen only to the queues in
+  `EVALKIT_QUEUES` (`evalkit.jobs.app`), so they leave the package's jobs
+  waiting for its worker.
+- **CLI:** `evalkit db downgrade --config config.yaml --revision <revision>`
+  undoes schema migrations down to a revision, for example `0025`, or
+  `billing@base` to remove the branch of a package before it is uninstalled.
+  It drops the tables and columns those migrations added, with their data.
+
 ### Improvements
 
 - **Evaluators:** The judge calls its model through LiteLLM, so it works with
@@ -163,6 +201,10 @@
   takes `--judge-api-type`.
 - **Web UI:** The LLM provider form has presets and an API type. The default
   judge form takes effort, max tokens and parameters.
+- **Web UI:** Jumping to a step in a run's trajectory, from a prompt, an error
+  or a sidebar section, now outlines the whole step for a moment and
+  stops with the step's header in view. The highlight used to show only in the
+  margin left of the step, and the filter bar covered the header.
 - **Web UI:** The agent, evaluator, LLM provider and workspace forms show
   their errors above the Cancel and Save buttons, where they stay in view
   while the fields scroll. They used to sit under the last field.

@@ -97,7 +97,7 @@ Use this vocabulary everywhere — code, specs, PRs, UI copy.
 - `src/evalkit/sdk/` — `run_experiment` / `evaluate_experiment`, task binding, the `@evaluator` decorator and `tracing.register`
 - `src/evalkit/db/` — Postgres and the server's `Store` (`PgStore`): users, workspaces and members, tokens, agents, remote evaluators, trace sources, cases and case versions, datasets and syncs, overlays, fixture blobs, review events and comments, experiments, agent runs, experiment runs, evaluations, SQL scorecard aggregation, spans and mappings + alembic
 - `src/evalkit/jobs/` — the Procrastinate job queue: `jobs/app.py` builds the app, `jobs/app_runs.py` holds the tick and the task that stores an agent's app runs, `jobs/maintenance.py` retries stalled jobs and deletes old ones; the server runs the worker (`api/jobs.py`) unless `worker.embedded` is false, and `evalkit worker` runs it as its own process
-- `src/evalkit/api/` — FastAPI server (`api/otel.py` is the collector, `api/traces.py` sessions and mappings, `api/tokens.py` agent tokens, `api/runs.py` and `api/pull.py` an agent's runs, `api/mcp/` the read-only MCP server at `/mcp`); `src/evalkit/cli/` — typer CLI (local runs, thin HTTP calls for everything else)
+- `src/evalkit/api/` — FastAPI server (`api/otel.py` is the collector, `api/traces.py` sessions and mappings, `api/tokens.py` agent tokens, `api/runs.py` and `api/pull.py` an agent's runs, `api/mcp/` the MCP server at `/mcp`); `src/evalkit/cli/` — typer CLI (local runs, thin HTTP calls for everything else)
 - `docs/user/` — the user pages (Try it locally, Quickstart, Concepts and the web UI's docs pages). The UI imports these files directly, the wheel bundles them, and `evalkit skills install` copies them to `evalkit-docs/` beside the skills, so skills link to `../evalkit-docs/<page>.md`; there is no second copy. Pages link to each other as `page.md`
 - `ui/` — React web UI, bundled into the wheel as `evalkit/bundled/ui` (`paths.ui_root()`); `skills/` — distributable skills
 - `mkdocs.yml`, `docs/site/` — the GitHub Pages site: MkDocs Material over `docs/user/`, hooks, theme and overrides; `mike` versions it
@@ -198,6 +198,39 @@ before any agent call. Built-ins and the run's own Python evaluators are not
 affected.
 `tests/api/test_extension_evaluators.py` shows one end to end.
 
+**MCP tools.** `create_app(..., mcp_extensions=[McpExtension(register, instructions)])`
+adds tools to the MCP server at `/mcp` (`McpExtension` is in `evalkit.api.mcp.server`).
+
+- `register(mcp, state)` is called once at startup, after evalkit's own tools, and
+  declares tools on the FastMCP server with `@mcp.tool`. `state` is the app's
+  state. A tool named like one already registered stops the server from starting.
+- `instructions` is appended to the server's instructions, after a blank line.
+  Use it to say what the tools are for, as evalkit's "Tools by category" does,
+  in a few lines: every extension's text is added, and some clients cut long
+  instructions short.
+- From `evalkit.api.mcp.tools`: `load_tenant_stores(state)` returns the stores of the
+  caller's tenant, read from their token; `READ_TOOL` holds the registration
+  arguments of a read-only tool (`@mcp.tool(description=..., **READ_TOOL)`);
+  `fail(code, detail)` builds the error a tool raises, which the caller reads as
+  `<code>: <detail>`; and `@expected_errors`, under `@mcp.tool`, turns an
+  `HTTPException` and evalkit's unknown-agent, unknown-experiment and
+  unknown-workspace errors into such errors.
+- A tool may also write. Register it without `READ_TOOL`, with annotations
+  that say what it does (`read_only_hint=False`, and `destructive_hint` when it
+  deletes or overwrites), and check the caller's rights in the tool, for
+  example with `can_write`: evalkit's own tools only read, so nothing checks
+  write access for it.
+- `READ_TOOL` also marks the tool as always loaded (`anthropic/alwaysLoad`), so
+  a client that honours it puts the tool's name, description and schema in the
+  context of every session connected to `/mcp`. Add few tools and keep their
+  descriptions short.
+- Every caller of `/mcp` is signed in, and a signed-in user may read everything
+  in their tenant (`can_read` in `core/access.py`), which is what evalkit's own
+  tools return. A tool reads only the caller's tenant through `load_tenant_stores`;
+  one that should show less than that checks it itself. `register` gets the
+  whole app state, as a route added with `include_router` does.
+- `tests/api/test_mcp_extensions.py` shows one end to end.
+
 **Datasets.** A route of the other package writes a dataset with `import_cases`
 (`core/importer.py`) and `source=SyncSource.EXTENSION`, as evalkit's sync route
 does (`api/imports.py`). `import_cases` does no access checks, so the route does
@@ -208,6 +241,79 @@ promotion into it answer 409, and case review does not apply, so its cases are
 never promoted either. The reverse holds too: an extension cannot replace a
 dataset whose latest sync is a user's. Both are checked inside the sync
 transaction (`check_writer` in `db/cases.py`), under a lock on the dataset row.
+
+**Tables.** A package that needs tables of its own keeps them in the same
+database, as its own alembic branch. It declares the folder of its revisions in
+the entry point group `evalkit.migrations`, as `package:folder`:
+
+```toml
+[project.entry-points."evalkit.migrations"]
+billing = "billing.migrations:versions"
+```
+
+- The first revision has `down_revision = None` and a branch label of the
+  package's own (`branch_labels = ("billing",)`). A revision that needs one of
+  evalkit's tables names the evalkit revision that creates it in `depends_on`.
+- Every command that reads the revisions (`evalkit db upgrade`,
+  `evalkit serve`, `evalkit worker`) fails with an error that names the entry
+  point when its folder does not exist or its first revision has no branch
+  label, and with an error that names the revision id when two revisions
+  share one.
+- With the package installed, `evalkit db upgrade` applies its branch with
+  evalkit's own, and `evalkit serve` and `evalkit worker` refuse to start until
+  it is applied. `alembic_version` holds one row per branch.
+- Prefix the package's tables with its name, and start every revision id with
+  the branch label (`billing_0001` under `branch_labels = ("billing",)`); a
+  revision whose id does not is refused, since it could clash with a revision
+  evalkit adds later. evalkit's
+  migrations never touch a table they did not create, and with a package's
+  branch installed `alembic revision --autogenerate` ignores every table
+  evalkit has no model for.
+- Before uninstalling the package, downgrade its branch, which drops its
+  tables and its row in `alembic_version`:
+  `evalkit db downgrade --revision billing@base`, or
+  `downgrade_migrations(db_url, "billing@base")` (`evalkit.db.session`) from
+  the package's own code. Otherwise `evalkit serve` and `evalkit worker`
+  refuse to start, naming the revision this install does not have, and
+  `evalkit db upgrade` cannot fix it; installing the package again does. The
+  same error shows when an older evalkit starts on a database a newer one
+  migrated.
+
+**Jobs.** evalkit's tasks are on the queues in `EVALKIT_QUEUES`
+(`evalkit.jobs.app`), and both of its workers, the one inside `evalkit serve`
+and `evalkit worker`, listen to those queues only. A package puts its tasks on
+a queue of its own (`blueprint.task(queue="billing")`) and runs a worker that
+listens to it, with `run_worker` from `evalkit.api.jobs`:
+
+```python
+await run_worker(
+    create_app(cfg).state,
+    queues=("billing",),
+    blueprints={"billing": blueprint},
+    additional_context={"ledger": ledger},
+)
+```
+
+- `blueprints` maps a namespace to a Procrastinate blueprint; the task above
+  is then named `billing:<name>`. A task reads `additional_context` from its
+  job context, beside evalkit's services under `SERVICES`
+  (`evalkit.jobs.app_runs`), which `run_worker` always adds
+  (`app_run_services(state)`).
+- With `queues=("billing",)` the worker runs beside evalkit's own, which
+  leaves the `billing` jobs waiting for it, whether `worker.embedded` is true
+  or false. With `queues=(*EVALKIT_QUEUES, "billing")` it replaces evalkit's
+  worker: set `worker.embedded: false` and do not run `evalkit worker`.
+- A task with no `queue` lands on Procrastinate's default queue, which is
+  evalkit's: a worker without the package's tasks takes the job and marks it
+  failed.
+- Only a worker that has the package's blueprint defers its periodic tasks,
+  whatever queues it listens to.
+- evalkit's maintenance tasks cover every queue: a job whose worker died goes
+  back to waiting on its own queue, up to five times, and finished jobs are
+  deleted after `worker.job_retention_hours`.
+- A package that needs more than this builds the app itself with
+  `build_job_app`, adds blueprints with `add_tasks_from` and passes
+  `queues` to `run_worker_async`.
 
 **UI pages.** The UI takes extra pages and nav items from
 `ui/src/extensions/index.tsx`, which exports `extensions` of type
@@ -283,15 +389,37 @@ transaction (`check_writer` in `db/cases.py`), under a lock on the dataset row.
   non-admins; the page and its endpoints must check admin themselves.
 - Every `nav` item and every Settings page the person can see is a page in
   ⌘K search.
+- `useRunSidebar`, optional, is a React hook the agent run page
+  (`/runs/:agent/:runId`) calls with `{agent, runId}`. The
+  `RunSidebarSection`s it returns (a title and items) are listed in the
+  trajectory viewer's sidebar, above Prompts. An item with a `stepId` jumps to
+  that step when clicked, in the trajectory its `tab` names (`"main"`, the
+  default, or a subagent's trajectory id); one with `to` links to that page;
+  any other is plain text, as is one whose step or trajectory the run does not
+  have. An item is a `RunSidebarItem`, which takes `stepId` or `to`, never
+  both. When the viewer's thinking, tool calls or system filter hides the
+  step, the jump turns that filter back on and leaves the others as they are.
+  The hook's argument is a `RunRef`. A page
+  of the package can show a run the same way with `TrajectoryViewer` from
+  `@/runs/TrajectoryViewer` (`doc`, an `AtifTrajectory` from `@/lib/types`,
+  and `sections`).
 - Keep the folder path, the `extensions` export, `UiExtensions`,
+  `useRunSidebar`, `RunRef`, `RunSidebarSection`, `RunSidebarItem`,
+  `TrajectoryViewer`'s `doc` and `sections`, `AtifTrajectory`,
   `PageHeader`, `Empty`, `SignInLink`, `useOptionalMe`, `useTheme`,
   `Lockup`, `/favicon.svg`, `/login`'s `next` and `prompt`, `getApiToken`,
   `auth.oidc.ui_resources`, `SIGNED_IN`, `get_config`,
   `get_allow_private_endpoints`, `resolve_allow_private_endpoints`,
-  `run_worker`, `extension_evaluators`, `PythonEvaluator`,
+  `extension_evaluators`, `PythonEvaluator`,
+  `mcp_extensions`, `McpExtension`, `load_tenant_stores`, `READ_TOOL`, `fail`,
+  `expected_errors`,
   `EvaluatorJudge.ask`, `import_cases`, `DatasetReadme`, `parse_dataset_readme`,
   `DatasetAbout` (`@/evals/DatasetAbout`), `SyncSource.EXTENSION`, `StoresDep`,
-  `workspace_ref`, `require`, `ensure_active`, `load_actor` and `can_write`
+  `workspace_ref`, `require`, `ensure_active`, `load_actor`, `can_write`,
+  the `evalkit.migrations` entry point group, the ids of evalkit's own
+  revisions (packages name them in `depends_on`), `downgrade_migrations`,
+  `build_job_app`, `EVALKIT_QUEUES`, `run_worker` (and its `queues`,
+  `blueprints` and `additional_context`), `app_run_services` and `SERVICES`
   stable: other packages build against them.
 
 **AG Grid Enterprise.** evalkit's tables are AG Grid Community grids

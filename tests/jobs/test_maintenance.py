@@ -3,11 +3,18 @@ from types import SimpleNamespace
 
 from procrastinate import testing
 from procrastinate.jobs import Status
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
 from evalkit.config import WorkerConfig
 from evalkit.jobs.app import build_job_app, pool_size
 from evalkit.jobs.maintenance import MAX_STALLED_ATTEMPTS, retry_stalled_jobs
+from tests.jobs.package_jobs import (
+    PACKAGE_QUEUE,
+    PACKAGE_TASK,
+    defer_package_job,
+    read_package_jobs,
+)
 
 URL = make_url("postgresql+psycopg://localhost/unused")
 
@@ -53,6 +60,22 @@ async def test_the_check_leaves_itself_and_the_jobs_of_its_own_worker_alone():
     manager = FakeJobManager([stalled_job(99, worker_id=7), stalled_job(5, worker_id=7)])
     await retry_stalled_jobs(check_context(manager), 1)
     assert manager.retried == [] and manager.finished == []
+
+
+async def test_a_stalled_job_on_another_queue_goes_back_to_its_own_queue(db_url):
+    await defer_package_job(db_url, 5)
+    engine = create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE procrastinate_jobs SET status = 'doing' WHERE task_name = :name"),
+            {"name": PACKAGE_TASK},
+        )
+    engine.dispose()
+    app = build_job_app(make_url(db_url), WorkerConfig())
+    async with app.open_async():
+        check = SimpleNamespace(app=app, job=SimpleNamespace(id=0, worker_id=None))
+        assert await retry_stalled_jobs(check, 1) == 1
+    assert read_package_jobs(db_url) == [(PACKAGE_QUEUE, "todo")]
 
 
 def test_the_job_app_keeps_finished_jobs_and_schedules_its_maintenance():

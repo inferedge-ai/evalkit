@@ -89,7 +89,7 @@ harness_app = typer.Typer(no_args_is_help=True, help="Verify a client's Harness 
 users_app = typer.Typer(no_args_is_help=True, help="Manage server users (admin only).")
 skills_app = typer.Typer(no_args_is_help=True, help="Install the bundled agent skills.")
 contracts_app = typer.Typer(no_args_is_help=True, help="Export the bundled API contracts.")
-db_app = typer.Typer(no_args_is_help=True, help="Server database schema upgrades (server only).")
+db_app = typer.Typer(no_args_is_help=True, help="Server database schema migrations (server only).")
 review_app = typer.Typer(no_args_is_help=True, help="Request, give and read case reviews.")
 experiments_app = typer.Typer(no_args_is_help=True, help="List experiments.")
 app.add_typer(datasets_app, name="datasets")
@@ -1702,6 +1702,28 @@ def db_upgrade(
         )
     server_commands.db_upgrade(_server_config(config), revision)
     typer.echo(f"migrations applied up to {revision}")
+
+
+@db_app.command("downgrade")
+def db_downgrade(
+    config: Path = typer.Option(Path("config.yaml"), "--config", help="Path to config.yaml."),
+    revision: str = typer.Option(
+        ...,
+        "--revision",
+        help="Go back to this revision, e.g. 0025, or <branch>@base to remove a package's branch.",
+    ),
+):
+    """Undo schema migrations down to a revision. Drops the tables and columns the
+    undone migrations added, with their data: back up the database first.
+
+    Example: evalkit db downgrade --config /etc/evalkit/config.yaml --revision billing@base
+    """
+    if server_commands is None:
+        raise ApiError(
+            "`evalkit db downgrade` needs the server extra — pip install 'evalkit-py[server]'"
+        )
+    server_commands.db_downgrade(_server_config(config), revision)
+    typer.echo(f"migrations undone down to {revision}")
 
 
 @db_app.command("rekey")
