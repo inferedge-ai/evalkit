@@ -52,3 +52,37 @@ def test_upgrade_creates_the_job_queue_tables(fresh_db_url):
     tables = set(inspect(engine).get_table_names())
     engine.dispose()
     assert "procrastinate_jobs" in tables
+
+
+INDEX = (
+    "SELECT d.indexdef, i.indisvalid FROM pg_indexes d "
+    "JOIN pg_class c ON c.relname = d.indexname JOIN pg_index i ON i.indexrelid = c.oid "
+    "WHERE d.indexname = 'ix_spans_agent_received'"
+)
+
+
+def test_0024_runs_again_after_its_index_build_was_interrupted(fresh_db_url):
+    run_migrations(fresh_db_url, "0023")
+    _exec(
+        fresh_db_url,
+        [
+            "CREATE INDEX ix_spans_agent_received ON spans (agent_id)",
+            "UPDATE pg_index SET indisvalid = false "
+            "WHERE indexrelid = 'ix_spans_agent_received'::regclass",
+        ],
+    )
+    assert _rows(fresh_db_url, "SELECT version_num FROM alembic_version") == [("0023",)]
+    assert [valid for _, valid in _rows(fresh_db_url, INDEX)] == [False]
+    run_migrations(fresh_db_url, "0024")
+    [(definition, valid)] = _rows(fresh_db_url, INDEX)
+    assert valid and "(agent_id, received_at)" in definition
+    downgrade_migrations(fresh_db_url, "0023")
+    assert _rows(fresh_db_url, INDEX) == []
+    _exec(fresh_db_url, ["CREATE INDEX ix_spans_agent_received ON spans (agent_id, received_at)"])
+    run_migrations(fresh_db_url, "0024")
+    assert [valid for _, valid in _rows(fresh_db_url, INDEX)] == [True]
+    assert _rows(
+        fresh_db_url,
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_name = 'agents' AND column_name = 'app_runs_stored_until'",
+    ) == [(1,)]

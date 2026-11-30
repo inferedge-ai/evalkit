@@ -3,6 +3,7 @@ from itertools import batched
 
 from pydantic import BaseModel
 from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.contracts.enums import RunKind, TrajectorySource, TrajectoryStatus
@@ -63,6 +64,28 @@ async def agents_with_app_runs(
             )
             for tenant_id, agent_id, config in rows.all()
         ]
+
+
+APP_RUNS_TICK = "app-runs"
+
+
+async def read_last_tick(session_factory: async_sessionmaker[AsyncSession]) -> datetime | None:
+    async with tenant_session(session_factory, ALL_TENANTS) as session:
+        return await session.scalar(
+            select(models.JobTick.ticked_at).where(models.JobTick.name == APP_RUNS_TICK)
+        )
+
+
+async def save_last_tick(session_factory: async_sessionmaker[AsyncSession], at: datetime) -> None:
+    statement = insert(models.JobTick).values(name=APP_RUNS_TICK, ticked_at=at)
+    async with tenant_session(session_factory, ALL_TENANTS) as session:
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["name"],
+                set_={"ticked_at": func.greatest(models.JobTick.ticked_at, at)},
+            )
+        )
+        await session.commit()
 
 
 class PgAppRunStore:
@@ -162,6 +185,21 @@ class PgAppRunStore:
                 stored.update(found.all())
         return stored
 
+    async def stored_run_times(self, agent_id: int, run_ids: list[str]) -> dict[str, datetime]:
+        times: dict[str, datetime] = {}
+        async with self._session() as session:
+            for batch in batched(run_ids, RUN_IDS_PER_QUERY):
+                rows = await session.execute(
+                    select(models.AgentRun.harness_run_id, models.AgentRun.updated_at).where(
+                        models.AgentRun.agent_id == agent_id,
+                        models.AgentRun.kind == RunKind.APP.value,
+                        models.AgentRun.trajectory_status == TrajectoryStatus.VALID.value,
+                        models.AgentRun.harness_run_id.in_(batch),
+                    )
+                )
+                times.update((run_id, updated) for run_id, updated in rows.all())
+        return times
+
     async def stored_session_times(
         self, agent_id: int, session_ids: list[str]
     ) -> dict[str, datetime]:
@@ -207,6 +245,7 @@ class PgAppRunStore:
                 )
                 for column, value in run.model_dump().items():
                     setattr(earlier, column, value)
+                earlier.updated_at = func.now()
                 await session.execute(
                     delete(models.Evaluation).where(models.Evaluation.agent_run_id == earlier.id)
                 )
@@ -225,7 +264,13 @@ class PgAppRunStore:
     async def _run_to_replace(
         self, session: AsyncSession, agent_id: int, run: AgentRunRecord
     ) -> models.AgentRun | None:
-        same_run = and_(models.AgentRun.harness_run_id == run.harness_run_id, is_unread_app_run())
+        same_run = and_(
+            models.AgentRun.harness_run_id == run.harness_run_id,
+            models.AgentRun.kind == RunKind.APP.value,
+            models.AgentRun.trajectory_status.in_(
+                [TrajectoryStatus.UNAVAILABLE.value, TrajectoryStatus.VALID.value]
+            ),
+        )
         earlier_run_of_session = and_(
             models.AgentRun.session_id == run.session_id,
             models.AgentRun.session_id.is_not(None),
