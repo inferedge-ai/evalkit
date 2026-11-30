@@ -978,6 +978,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#stored-app-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stored app runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checking" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1072,6 +1083,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#stored-app-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stored app runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checking" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1149,7 +1171,7 @@
 </tr>
 <tr>
 <td><code>GET /runs</code></td>
-<td>list the agent's sessions on the Runs page and for <code>evalkit runs list</code>/<code>runs pull</code>, including ones evalkit did not start; optional <code>since</code>/<code>until</code> filter by creation time</td>
+<td>list the agent's sessions on the Runs page and for <code>evalkit runs list</code>/<code>runs pull</code>, including ones evalkit did not start; <code>since</code>/<code>until</code> filter by creation time, which a shared agent's harness must apply</td>
 <td><code>provides.run_listing</code></td>
 <td>the Runs page is empty for this agent</td>
 </tr>
@@ -1185,6 +1207,21 @@
 <p>A harness that already emits OpenTelemetry traces can skip the trajectory endpoint: create the agent with <code>--trajectory-source otel --mapping FILE</code> and export spans to the collector with the run id it returned from <code>POST /runs</code> in the attribute the mapping's <code>session_id</code> rule names (<code>session.id</code> for OpenInference, <code>gen_ai.conversation.id</code> for GenAI). Everything else stays: server runs, <code>evalkit run</code>, the Workspace tab. The harness declares <code>provides.trajectory: false</code>. See <a href="../tracing/">Tracing</a>. If the harness's spans go to its own trace store instead, name it on the agent (<code>--trace-source</code>, <code>--project</code>): evalkit imports each run's session from there, and the run id must be the session id in that store.</p>
 <p>The session evalkit polls is the <code>run_id</code> that <code>POST /runs</code> returns; there is no separate session field. A queue-backed agent whose worker opens its own session can return that session id as <code>run_id</code>, or stamp the <code>run_id</code> it returned on the job's spans in the mapping's session id attribute. Either way the ids must also work with the other <code>/runs/{id}</code> endpoints.</p>
 <p>Moving to <a href="../sdk-runs/">SDK runs</a> instead only makes sense to stop hosting the harness. A code-driven agent loses server-started runs and the Workspace tab, and <code>run_experiment</code> refuses an agent with a <code>harness_url</code>: keep one agent name and run it with <code>evalkit run</code>, rather than adding a second entry for <code>run_experiment</code>.</p>
+<h2 id="stored-app-runs">Stored app runs<a class="headerlink" href="#stored-app-runs" title="Permanent link">&para;</a></h2>
+<p>The server stores the <a href="../concepts/#app-run">app runs</a> of a shared agent whose harness lists its runs (<code>provides.run_listing</code>).</p>
+<ul>
+<li>On the agent's schedule, every 5 minutes by default, it calls <code>GET /runs</code> for 6 hours of runs at a time, with <code>since</code> set to where its last pass stopped and <code>until</code> 6 hours later, then <code>GET /runs/{id}</code> for each run it has not stored. A harness must apply <code>until</code> and return only runs created before it: when a listing of more than 10,000 runs holds one created at or after <code>until</code>, the pass stops, stores nothing and logs "the harness ignores until". When a 6-hour listing holds more than 10,000 runs the server halves the time range and asks again, down to one minute.</li>
+<li>A run whose status is <code>completed</code>, <code>failed</code> or <code>cancelled</code> is stored: its trajectory as ATIF and its gauge readings. The run's page shows the readings under the header.</li>
+<li>A run that is still <code>queued</code> or <code>running</code> is looked at again by the next pass, for up to 24 hours after it was created.</li>
+<li>Runs that share a <code>session_id</code> are one stored app run. When the session gets a newer run, the stored one is replaced.</li>
+<li>A harness that keeps one run id per session and sets no <code>session_id</code> is stored once: later messages do not update it.</li>
+<li>Runs evalkit started for an experiment are not stored again.</li>
+<li>A pass stores at most the agent's "Runs per pass" (100 by default, 1,000 at most, <code>--app-runs-per-pass</code>) and makes one request at a time. One pass gets 10 minutes; a pass that needs longer is stopped, keeps the runs it stored, and the next one carries on. It retries a <code>429</code> or a <code>5xx</code>, waiting the time in <code>Retry-After</code> when the harness sends it. When the harness cannot be reached, or <code>GET /runs</code> keeps failing, the pass stops and the next one carries on from the same run.</li>
+<li>When the harness keeps answering an error other than 404 for one run, the server stores the other runs and asks for that one again on each pass. Once the run is 24 hours old, it is stored without a trajectory, with the error as the reason. Three such runs in a row stop the pass, and the next one starts from the same place and asks for them again. So while three runs in a row that are younger than 24 hours keep failing, the runs created after them are not stored; they are stored once the three are 24 hours old.</li>
+<li>A run stored without a trajectory because of an error is asked for again by the next pass that lists it, and does not count towards that pass's three in a row. When it fails again in a pass that stored at least one other run, it keeps its error note, its trajectory status becomes <code>invalid</code>, and no later pass reads it. When the pass stored nothing, for example while blob storage is down, the run stays as it is and the next pass starts from it again.</li>
+<li>A list item needs a <code>created_at</code>; one without is not stored.</li>
+<li>A run whose trajectory the harness answers 404 for is stored without one, and read again whenever a pass lists it.</li>
+</ul>
 <h2 id="checking">Checking<a class="headerlink" href="#checking" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>harness<span class="w"> </span>check<span class="w"> </span>ouragent@dev
 </code></pre></div>
