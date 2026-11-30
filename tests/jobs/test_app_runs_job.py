@@ -8,7 +8,7 @@ from procrastinate import App, testing
 
 from evalkit.config import WorkerConfig
 from evalkit.db.agents import AgentStore
-from evalkit.db.app_runs import PgAppRunStore
+from evalkit.db.app_runs import PgAppRunStore, read_last_tick
 from evalkit.jobs import app_runs as app_runs_job
 from evalkit.jobs.app import build_job_app
 from evalkit.jobs.app_runs import SERVICES, STORE_TASK, TICK_TASK, AppRunServices, store, tick
@@ -80,11 +80,11 @@ async def test_a_tick_defers_only_the_agents_whose_schedule_matches_its_minute(
         settings=world.harness_agent.settings.model_copy(update={"app_runs_cron": "0 * * * *"}),
     )
     app, connector, context = job_app(world)
+    four_past = int(datetime(2026, 11, 25, 10, 4, tzinfo=UTC).timestamp())
     five_past = int(datetime(2026, 11, 25, 10, 5, tzinfo=UTC).timestamp())
-    six_past = int(datetime(2026, 11, 25, 10, 6, tzinfo=UTC).timestamp())
     on_the_hour = int(datetime(2026, 11, 25, 11, 0, tzinfo=UTC).timestamp())
     async with app.open_async():
-        await tick(Context(app, context), six_past)
+        await tick(Context(app, context), four_past)
         assert waiting(connector) == []
         await tick(Context(app, context), five_past)
         assert [args["agent_id"] for _, args in waiting(connector)] == [world.agent.id]
@@ -93,6 +93,38 @@ async def test_a_tick_defers_only_the_agents_whose_schedule_matches_its_minute(
         world.agent.id,
         world.harness_agent.id,
     ]
+
+
+async def test_a_late_tick_makes_up_for_the_minutes_no_tick_ran(app_run_world, session_factory):
+    world = app_run_world
+    await AgentStore(session_factory, "default").edit(
+        world.harness_agent.ref,
+        settings=world.harness_agent.settings.model_copy(update={"app_runs_cron": "0 * * * *"}),
+    )
+    app, connector, context = job_app(world)
+    before_the_hour = int(datetime(2026, 11, 25, 10, 58, tzinfo=UTC).timestamp())
+    three_past = int(datetime(2026, 11, 25, 11, 3, tzinfo=UTC).timestamp())
+    four_past = int(datetime(2026, 11, 25, 11, 4, tzinfo=UTC).timestamp())
+    days_later = int(datetime(2026, 11, 28, 11, 30, tzinfo=UTC).timestamp())
+    async with app.open_async():
+        await tick(Context(app, context), before_the_hour)
+        assert waiting(connector) == []
+        await tick(Context(app, context), three_past)
+        both = [world.agent.id, world.harness_agent.id]
+        assert [args["agent_id"] for _, args in waiting(connector)] == both
+        connector.jobs.clear()
+        await tick(Context(app, context), four_past)
+        assert waiting(connector) == []
+        await tick(Context(app, context), before_the_hour)
+        assert waiting(connector) == []
+        assert await read_last_tick(session_factory) == datetime.fromtimestamp(four_past, UTC)
+        await tick(Context(app, context), days_later)
+        assert [args["agent_id"] for _, args in waiting(connector)] == both
+
+
+def test_the_tick_is_taken_before_waiting_passes(app_run_world):
+    app, _, _ = job_app(app_run_world)
+    assert app.tasks[TICK_TASK].priority > app.tasks[STORE_TASK].priority
 
 
 class StallingStore(PgAppRunStore):

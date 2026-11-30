@@ -4,8 +4,8 @@
 
 ### Before you upgrade
 
-- **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024,
-  0025 and 0026). It now also creates the job queue's tables
+- **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024
+  to 0027). It now also creates the job queue's tables
   (`procrastinate_*`), which need Postgres 13 or later. Migration 0024
   first builds an index on `spans (agent_id, received_at)` without blocking
   writes; when that build is interrupted, run `evalkit db upgrade` again and
@@ -72,6 +72,12 @@
   The worker needs the server's config and environment and no port; it stops
   at start when the schema is behind, and on `SIGTERM` it lets running jobs
   finish. Several may run at once.
+- **Server:** A scheduled pass is no longer skipped when the worker was busy
+  or down at its minute. The worker checks the schedules every minute, ahead
+  of waiting passes, and starts a pass for every agent whose schedule matched
+  any minute since its last check, going back 24 hours at most. An agent gets
+  one pass however many of its minutes were missed. The time of the last
+  check is kept in the new `job_ticks` table (migration 0027).
 - **Server:** Each agent has its own schedule and start time for storing app
   runs. The agent form has "App runs schedule" (a cron expression of five
   fields, in UTC, `*/5 * * * *` by default), "Store app runs since" (one day

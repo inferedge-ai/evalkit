@@ -359,6 +359,7 @@ The server stores the [app runs](concepts.md#app-run) of every agent that sends 
 - It stores each [settled](concepts.md#trace-span-session) session that is not an eval run: the trajectory as ATIF, and the run's gauge readings (tokens, cost, duration, tool calls, errored tool calls, subagents, turns).
 - The run's page shows the readings under the header. `GET /api/agents/{agent}/runs/{run_id}/evaluations` returns them.
 - The first pass for an agent goes back one day.
+- When the worker was busy or down at a scheduled minute, the pass runs as soon as the worker checks the schedules again: one pass per agent, for schedules missed in the last 24 hours.
 - The agent's form sets both: "App runs schedule" is a cron expression of five fields, in UTC, and "Store app runs since" is where the first pass starts. On the CLI they are `--app-runs-cron` and `--app-runs-since` of `evalkit agents create` and `evalkit agents edit`. `evalkit agents show` prints how far the agent's app runs are stored. Setting an earlier "Store app runs since" later makes the next pass go back to it.
 - A session that gets more spans after it was stored is stored again once it has settled: the next pass replaces its trajectory and gauge readings. A session with no new spans is left as it is.
 - One pass gets 10 minutes. A pass that needs longer is stopped: the sessions it stored stay stored and the next pass carries on. A scheduled import it cut off shows as failed on the Import tab and is started again by the next pass.

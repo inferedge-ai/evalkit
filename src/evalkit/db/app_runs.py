@@ -3,6 +3,7 @@ from itertools import batched
 
 from pydantic import BaseModel
 from sqlalchemy import ColumnElement, and_, delete, func, not_, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.contracts.enums import RunKind, TrajectorySource, TrajectoryStatus
@@ -63,6 +64,28 @@ async def agents_with_app_runs(
             )
             for tenant_id, agent_id, config in rows.all()
         ]
+
+
+APP_RUNS_TICK = "app-runs"
+
+
+async def read_last_tick(session_factory: async_sessionmaker[AsyncSession]) -> datetime | None:
+    async with tenant_session(session_factory, ALL_TENANTS) as session:
+        return await session.scalar(
+            select(models.JobTick.ticked_at).where(models.JobTick.name == APP_RUNS_TICK)
+        )
+
+
+async def save_last_tick(session_factory: async_sessionmaker[AsyncSession], at: datetime) -> None:
+    statement = insert(models.JobTick).values(name=APP_RUNS_TICK, ticked_at=at)
+    async with tenant_session(session_factory, ALL_TENANTS) as session:
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["name"],
+                set_={"ticked_at": func.greatest(models.JobTick.ticked_at, at)},
+            )
+        )
+        await session.commit()
 
 
 class PgAppRunStore:
