@@ -36,6 +36,7 @@ class NotAProviderJudge(ValueError):
 class LlmProviderView(BaseModel):
     name: str
     base_url: str
+    api_type: str
     has_api_key: bool
     archived: bool
 
@@ -44,6 +45,7 @@ def _view(row: models.LlmProvider) -> LlmProviderView:
     return LlmProviderView(
         name=row.name,
         base_url=row.base_url,
+        api_type=row.api_type,
         has_api_key=row.api_key_encrypted is not None,
         archived=row.archived_at is not None,
     )
@@ -92,7 +94,7 @@ class LlmProviderStore:
             raise LlmProviderExists(f"LLM provider exists with that name or base URL: {taken}")
 
     async def create(
-        self, name: str, base_url: str, api_key_encrypted: bytes | None
+        self, name: str, base_url: str, api_key_encrypted: bytes | None, api_type: str = "openai"
     ) -> LlmProviderView:
         async with self._session() as session:
             await lock_name(session, f"llm-provider:{self._tenant_id}", name)
@@ -101,6 +103,7 @@ class LlmProviderStore:
                 tenant_id=self._tenant_id,
                 name=name,
                 base_url=base_url,
+                api_type=api_type,
                 api_key_encrypted=api_key_encrypted,
             )
             session.add(row)
@@ -112,11 +115,14 @@ class LlmProviderStore:
         name: str,
         *,
         base_url: str | None = None,
+        api_type: str | None = None,
         api_key_encrypted: bytes | None = None,
         clear_api_key: bool = False,
     ) -> LlmProviderView:
         async with self._session() as session:
             row = await self._row(session, name)
+            if api_type is not None:
+                row.api_type = api_type
             if base_url is not None and base_url != row.base_url:
                 row.base_url = base_url
                 row.api_key_encrypted = None
@@ -169,7 +175,7 @@ class LlmProviderStore:
             )
         return _view(row) if row is not None else None
 
-    async def active_endpoint(self, name: str) -> tuple[str, bytes | None] | None:
+    async def active_endpoint(self, name: str) -> tuple[str, bytes | None, str] | None:
         async with self._session() as session:
             row = await session.scalar(
                 select(models.LlmProvider).where(
@@ -178,7 +184,7 @@ class LlmProviderStore:
                     models.LlmProvider.archived_at.is_(None),
                 )
             )
-        return (row.base_url, row.api_key_encrypted) if row is not None else None
+        return (row.base_url, row.api_key_encrypted, row.api_type) if row is not None else None
 
     async def default_judge(self) -> JudgeSettings | None:
         async with self._session() as session:

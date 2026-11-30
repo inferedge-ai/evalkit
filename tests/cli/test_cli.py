@@ -1517,12 +1517,14 @@ def test_run_judge_flags_start_from_the_server_default(
         "fake",
         "--judge-base-url",
         "http://judge.test",
+        "--judge-api-type",
+        "litellm_proxy",
         "--judge-api-key-env",
         "CLI_JUDGE_KEY",
     )
     byok = latest_experiment("finance@admin")
     judge = byok.config.judge
-    assert judge is not None and judge.api_key is None
+    assert judge is not None and judge.api_key is None and judge.api_type == "litellm_proxy"
     rescore = runner.invoke(cli_app, ["evaluate", str(byok.id)])
     assert rescore.exit_code == 1 and "--judge-api-key-env" in rescore.output
     assert api_get(f"/api/experiments/{byok.id}")["status"] == "completed"

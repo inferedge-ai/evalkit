@@ -75,6 +75,7 @@ async def test_llm_providers_and_the_default_judge(session_factory):
     assert created.has_api_key and created.model_dump().keys() == {
         "name",
         "base_url",
+        "api_type",
         "has_api_key",
         "archived",
     }
@@ -89,7 +90,7 @@ async def test_llm_providers_and_the_default_judge(session_factory):
     judge = JudgeSettings(provider="openai", model="gpt-5")
     await store.set_default_judge(judge)
     assert await store.default_judge() == judge
-    assert await store.active_endpoint("openai") == ("https://api.openai.com/v1", sealed)
+    assert await store.active_endpoint("openai") == ("https://api.openai.com/v1", sealed, "openai")
     with pytest.raises(ProviderInUse):
         await store.archive("openai")
     moved = await store.edit("openai", base_url="https://moved/v1")

@@ -80,14 +80,16 @@ export function cliCommand(req: LaunchRequest): string {
   if ("case_ids" in req.selection)
     parts.push(...req.selection.case_ids.map((id) => `--case-id ${quote(id)}`));
   if (req.model) parts.push(`--model ${quote(req.model)}`);
-  if (req.judge)
+  if (req.judge) {
     parts.push(
       `--judge-model ${quote(req.judge.model)}`,
       req.judge.provider
         ? `--judge-provider ${quote(req.judge.provider)}`
         : `--judge-base-url ${quote(req.judge.base_url ?? "")}`,
-      `--judge-effort ${quote(req.judge.reasoning_effort)}`,
     );
+    if (req.judge.reasoning_effort)
+      parts.push(`--judge-effort ${quote(req.judge.reasoning_effort)}`);
+  }
   if (req.evaluation_concurrency)
     parts.push(`--evaluation-concurrency ${req.evaluation_concurrency}`);
   return parts.join(" ");

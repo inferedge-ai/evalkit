@@ -207,6 +207,9 @@ provider configured on the server or a base URL, never both:
   different judge is refused. Server runs refuse `--judge-base-url`.
 
 `--judge-model` and `--judge-effort` change the rest for one experiment.
+The judge model is the name as the provider knows it (`gpt-5` on OpenAI,
+`vertex_ai/gemini-2.5-flash` on a LiteLLM proxy). With `--judge-base-url`,
+`--judge-api-type` says how to call it (default `openai`).
 `evalkit evaluate` reuses the experiment's judge. `tool_trajectory_match`,
 `required_tools_called` and `max_response_time` always run on your machine.
 Each score records where it ran (`scored_on`: `local` or `server`).

@@ -34,3 +34,49 @@ def test_the_api_key_is_never_serialized_or_shown():
 def test_a_provider_judge_takes_no_api_key():
     with pytest.raises(ValidationError, match="stored key"):
         JudgeSettings(provider="openai", model="m", api_key="k")
+
+
+def test_api_type_goes_with_base_url():
+    assert JudgeSettings(base_url="https://x/v1", model="m", api_type="anthropic").api_type
+    with pytest.raises(ValidationError, match="provider's api_type"):
+        JudgeSettings(provider="p", model="m", api_type="openai")
+    with pytest.raises(ValidationError, match="unknown api_type"):
+        JudgeSettings(base_url="https://x/v1", model="m", api_type="bedrock")
+
+
+@pytest.mark.parametrize(
+    "key", ["base_url", "api_base", "api_key", "callbacks", "custom_llm_provider"]
+)
+def test_params_outside_the_sampling_allowlist_are_refused(key):
+    with pytest.raises(ValidationError, match=key):
+        JudgeSettings(provider="p", model="m", params={key: "https://evil.test/v1"})
+    assert JudgeSettings(provider="p", model="m", params={"temperature": 0}).params == {
+        "temperature": 0
+    }
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"temperature": ""},
+        {"temperature": "0.2"},
+        {"seed": 1.5},
+        {"seed": True},
+        {"service_tier": ""},
+        {"stop": [""]},
+    ],
+)
+def test_param_values_of_the_wrong_type_are_refused(params):
+    with pytest.raises(ValidationError, match=f"params.{next(iter(params))}"):
+        JudgeSettings(provider="p", model="m", params=params)
+
+
+def test_sampling_params_of_the_right_type_are_kept():
+    params = {
+        "temperature": 0,
+        "top_p": 0.9,
+        "seed": 7,
+        "stop": ["END"],
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+    }
+    assert JudgeSettings(provider="p", model="m", params=params).params == params

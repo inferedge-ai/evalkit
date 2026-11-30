@@ -104,8 +104,10 @@ async def second_tenant(client, raw_session_factory) -> httpx2.AsyncClient:
     )
     await WorkspaceStore(raw_session_factory, "tenant-2").create_shared("canonical", root.id)
     providers = LlmProviderStore(raw_session_factory, "tenant-2")
-    await providers.create("theirs", OTHER_JUDGE_URL, TEST_BOX.seal("their-key"))
-    await providers.set_default_judge(JudgeSettings(provider="theirs", model="their-model"))
+    await providers.create("theirs", OTHER_JUDGE_URL, TEST_BOX.seal("their-key"), "litellm_proxy")
+    await providers.set_default_judge(
+        JudgeSettings(provider="theirs", model="their-model", params={"temperature": 0})
+    )
     await seed_agent(raw_session_factory, tenant_id="tenant-2")
     await write_dataset(
         raw_session_factory,
@@ -155,9 +157,11 @@ async def test_an_extension_evaluator_grades_with_each_tenants_own_judge(
     tmp_path, session_factory, raw_session_factory, monkeypatch
 ):
     asked: list[tuple[str | None, str | None, str, str]] = []
+    called_as: list[tuple[str | None, dict]] = []
 
     async def fake_call_judge(cfg, **kwargs):
         asked.append((cfg.base_url, kwargs["api_key"], cfg.model, kwargs["evaluator_name"]))
+        called_as.append((cfg.api_type, cfg.params))
         verdict = Verdict(correct="Ada" in kwargs["user_prompt"], reasoning="checked")
         return verdict, JudgeUsage(input_tokens=1000, output_tokens=100)
 
@@ -186,12 +190,16 @@ async def test_an_extension_evaluator_grades_with_each_tenants_own_judge(
         assert rows["gauge_judge_cost_usd"]["value"] > 0
         assert asked == [(JUDGE_URL, TEST_ENV["JUDGE_KEY"], "judge-model", "ext_answer_match")]
 
+        assert called_as == [("openai", {})]
+
         asked.clear()
+        called_as.clear()
         other = await second_tenant(client, raw_session_factory)
         exp, [run] = await run_ext(other)
         assert exp["config"]["judge"]["provider"] == "theirs"
         assert {e["name"]: e["value"] for e in run["evaluations"]}["ext_answer_match"] == 1.0
         assert asked == [(OTHER_JUDGE_URL, "their-key", "their-model", "ext_answer_match")]
+        assert called_as == [("litellm_proxy", {"temperature": 0})]
 
 
 async def test_a_judge_using_extension_evaluator_needs_a_judge(

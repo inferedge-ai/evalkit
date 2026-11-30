@@ -147,8 +147,7 @@ def test_init_server_creates_and_migrates_the_database(tmp_path, pg_server_url):
     assert judge == {
         "provider": "test-llm",
         "model": "m",
-        "reasoning_effort": "high",
-        "max_tokens": 32768,
+        "params": {},
     }
 
     cfg = _server_config(kit / "config.yaml")

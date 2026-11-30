@@ -42,9 +42,11 @@ export interface UserRow {
 export interface JudgeSettings {
   provider?: string | null;
   base_url?: string | null;
+  api_type?: string | null;
   model: string;
-  reasoning_effort: string;
-  max_tokens: number;
+  reasoning_effort?: string | null;
+  max_tokens?: number | null;
+  params?: Record<string, unknown>;
 }
 
 export interface AgentSettings {
@@ -77,6 +79,7 @@ export interface RemoteEvaluatorInfo {
 export interface LlmProviderInfo {
   name: string;
   base_url: string;
+  api_type: string;
   has_api_key: boolean;
   archived: boolean;
 }

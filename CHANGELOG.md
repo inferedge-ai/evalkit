@@ -5,7 +5,7 @@
 ### Before you upgrade
 
 - **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024
-  to 0027). It now also creates the job queue's tables
+  to 0028). It now also creates the job queue's tables
   (`procrastinate_*`), which need Postgres 13 or later. Migration 0024
   first builds an index on `spans (agent_id, received_at)` without blocking
   writes; when that build is interrupted, run `evalkit db upgrade` again and
@@ -29,6 +29,22 @@
   `promoted_to` as `{"target": "finance@prod", "cases": ["case-1"]}` instead
   of the target name, and the new `removed_from` in the same shape, matching
   the `POST /api/sync` report. Update any client that reads `promoted_to`.
+- **Server:** Migration 0028 adds an API type to LLM providers, `openai` for
+  existing ones.
+- **Server:** Migration 0028 also means an older server can no longer read
+  the default judge or experiments saved by this one (they carry `api_type`
+  and `params`), so roll back the database with the server.
+- **Evaluators:** A judge's `reasoning_effort` and `max_tokens` are now unset
+  by default and sent only when set (they were `high` and `32768`), and
+  `evalkit judge-default set` replaces the whole default judge, so set the
+  options you want again. `PATCH /api/judge-default` is removed; use `PUT`.
+- **SDK:** To re-score an experiment that brought its own judge before this
+  release, pass the judge it stored, with `reasoning_effort="high"` and
+  `max_tokens=32768`, to `evaluate_experiment`; a judge without them is
+  refused as a different judge.
+- **Extending evalkit:** A package that builds `JudgeSettings(provider=...,
+  model=...)` itself now gets no effort and no max tokens; set them if it
+  relied on the old defaults.
 
 ### Features
 
@@ -182,6 +198,23 @@
 
 ### Improvements
 
+- **Evaluators:** The judge calls its model through LiteLLM, so it works with
+  OpenAI, Anthropic, Gemini, OpenRouter, Azure or a LiteLLM proxy, and no
+  longer fails with a 400 on OpenAI's gpt-5 and gpt-4.1 models. Each LLM
+  provider has an API type (`evalkit llm-providers create … --api-type`,
+  default `openai`); the judge model is sent to it as it is. A provider with
+  no stored key gets the placeholder key `none`. `litellm` is a new
+  dependency; the CLI and server set `LITELLM_LOCAL_MODEL_COST_MAP=True` so
+  it uses its bundled cost map, and `LITELLM_MODE=PRODUCTION` so it reads no
+  `.env` file. The judge makes one request per call (no retries), does not
+  follow redirects, and a refused call's error gives the endpoint's status and
+  message.
+- **Evaluators:** `evalkit judge-default set --param key=value` passes
+  sampling parameters such as `temperature` to the judge; a value of the wrong
+  type answers 422. A judge you bring takes `--judge-api-type`, and none of
+  the default judge's effort, max tokens or parameters.
+- **Web UI:** The LLM provider form has presets and an API type. The default
+  judge form takes effort, max tokens and parameters.
 - **Web UI:** Jumping to a step in a run's trajectory, from a prompt, an error
   or a sidebar section, now outlines the whole step for a moment and
   stops with the step's header in view. The highlight used to show only in the

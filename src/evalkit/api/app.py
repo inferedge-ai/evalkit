@@ -56,6 +56,7 @@ from evalkit.core.agents import UnknownAgent
 from evalkit.core.blob import BlobStore
 from evalkit.core.endpoints import BlockedEndpoint
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
+from evalkit.core.judge import configure_litellm
 from evalkit.core.promotion import MissingTargetDataset, SourceCaseChanged
 from evalkit.core.python_eval import PythonEvaluator
 from evalkit.core.remote_evaluators import UnknownEvaluator
@@ -220,6 +221,7 @@ def create_app(
     resolve_allow_private_endpoints: PrivateEndpointResolver | None = None,
 ) -> FastAPI:
     check_trusted_endpoints(cfg.trusted_endpoints)
+    configure_litellm()
     resolved_blob_store = blob_store if blob_store is not None else Obstore(cfg.blob.url)
     session_factory = (
         session_factory

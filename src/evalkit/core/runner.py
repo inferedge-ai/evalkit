@@ -768,12 +768,9 @@ def resolve_judge(
         return judge, judge_key(deps, judge, cases)
     if deps.server_evaluators is not None or not needs_judge(cases, deps.extension_evaluators):
         return judge, None
-    base_url, api_key = deps.credentials.provider_judge(judge.provider)
-    resolved = JudgeSettings(
-        base_url=base_url,
-        model=judge.model,
-        reasoning_effort=judge.reasoning_effort,
-        max_tokens=judge.max_tokens,
+    base_url, api_key, api_type = deps.credentials.provider_judge(judge.provider)
+    resolved = judge.model_copy(
+        update={"provider": None, "base_url": base_url, "api_type": api_type}
     )
     return resolved, api_key
 

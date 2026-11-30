@@ -24,7 +24,7 @@ async def server_keys(
         await check_endpoint(agent.harness_url, rule=rule, owner=f"agent {agent.ref}")
     if judge_provider is not None:
         await check_endpoint(
-            keys.provider_judge(judge_provider)[0],
+            keys.provider_judge(judge_provider).base_url,
             rule=rule,
             owner=f"LLM provider {judge_provider} (an admin fixes it with "
             f"evalkit llm-providers edit {judge_provider} --base-url <url>)",
@@ -47,8 +47,10 @@ async def server_keys(
             warnings.append(
                 f"evaluator {evaluator.ref} has no API key; calling it without x-api-key"
             )
-    if judge_provider is not None and keys.provider_judge(judge_provider)[1] is None:
-        warnings.append(f"LLM provider {judge_provider} has no API key; judging without one")
+    if judge_provider is not None and keys.provider_judge(judge_provider).api_key is None:
+        warnings.append(
+            f"LLM provider {judge_provider} has no API key; judging with the placeholder key 'none'"
+        )
     for warning in warnings:
         LOGGER.warning("%s", warning)
     return keys, warnings

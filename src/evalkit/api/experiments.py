@@ -553,9 +553,11 @@ async def score_on_server(
             )
         provider = await require_provider_judge(stores.providers, judge)
         keys = StoredKeys({}, await stores.keys.provider_judges(provider))
-        base_url, api_key = keys.provider_judge(provider)
+        base_url, api_key, api_type = keys.provider_judge(provider)
         deps = with_keys(deps, keys)
-        resolved = judge.model_copy(update={"provider": None, "base_url": base_url})
+        resolved = judge.model_copy(
+            update={"provider": None, "base_url": base_url, "api_type": api_type}
+        )
     run = await stores.store.run_to_score(exp_id, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"run {run_id} has nothing to score")
