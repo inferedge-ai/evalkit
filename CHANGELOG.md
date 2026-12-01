@@ -268,6 +268,11 @@
 
 ### Fixes
 
+- **Tracing:** Fixed saving a Phoenix agent with a trace filter, and every
+  import for it, timing out on a large Phoenix project (502 `trace source ...
+  did not answer`). The check of the filter asked Phoenix to run it over the
+  whole project; it now asks for the last hour only.
+
 - **Server:** Fixed `POST /api/agents` answering 500 when an agent, evaluator,
   trace source or LLM provider URL had no host (`https:/host`) or a port
   above 65535. Saving such a URL now answers 400 in every workspace, and so
