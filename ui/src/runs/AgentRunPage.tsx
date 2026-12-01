@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
+import { extensions } from "../extensions";
 import { trajectoryBounds } from "../lib/atif";
+import type { RunSidebarSection } from "../lib/extensions";
 import { useApi } from "../lib/query";
-import { TimeSpan } from "../evals/bits";
+import { GaugeReadings, TimeSpan } from "../evals/bits";
 import { experimentCaseLink, runTitle } from "../lib/runs";
-import type { AtifTrajectory, RunList } from "../lib/types";
+import type { AtifTrajectory, EvaluationRow, RunList } from "../lib/types";
 import { CopyText, Tabs } from "../lib/ui";
 import { RunTabs, type RunTab } from "./RunTabs";
 import { splitRef } from "../lib/workspace";
@@ -14,10 +16,14 @@ import { PageHeader } from "@/components/widgets/PageHeader";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
+const NO_SECTIONS: RunSidebarSection[] = [];
+const useRunSidebar = extensions.useRunSidebar ?? (() => NO_SECTIONS);
+
 export function AgentRunPage() {
   const { agent = "", runId = "" } = useParams();
   useFollowWorkspace(splitRef(agent).workspace);
   const [tab, setTab] = useState<RunTab>("trajectory");
+  const sections = useRunSidebar({ agent, runId });
   // Trajectories are the largest payloads; drop them when the page closes.
   const loaded = useApi<AtifTrajectory>(
     `/agents/${encodeURIComponent(agent)}/runs/${encodeURIComponent(runId)}/trajectory`,
@@ -31,6 +37,9 @@ export function AgentRunPage() {
   const runs = useApi<RunList>(
     `/agents/${encodeURIComponent(agent)}/runs?query=${encodeURIComponent(runId)}&limit=20`,
   ).data?.runs;
+  const evaluations = useApi<EvaluationRow[]>(
+    `/agents/${encodeURIComponent(agent)}/runs/${encodeURIComponent(runId)}/evaluations`,
+  ).data;
   const title = runs ? runTitle(runs, runId) : null;
   const caseLink = runs ? experimentCaseLink(runs, runId) : null;
 
@@ -70,6 +79,7 @@ export function AgentRunPage() {
           )}
           {!title && !trajectory && !error && <Skeleton className="h-4 w-64" />}
         </div>
+        {evaluations && <GaugeReadings rows={evaluations} />}
         <Tabs<RunTab>
           tabs={[
             { id: "trajectory", label: "Trajectory" },
@@ -87,6 +97,7 @@ export function AgentRunPage() {
             error={error}
             agent={agent}
             runId={runId}
+            sections={sections}
           />
         </div>
       </div>

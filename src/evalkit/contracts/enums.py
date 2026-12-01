@@ -29,6 +29,11 @@ class EvaluationSource(StrEnum):
     EXTENSION = "extension"
 
 
+class RunKind(StrEnum):
+    EVAL = "eval"
+    APP = "app"
+
+
 class ScoredOn(StrEnum):
     LOCAL = "local"
     SERVER = "server"
@@ -61,6 +66,11 @@ class SyncSource(StrEnum):
     GIT = "git"
     PROMOTION = "promotion"
     EXTENSION = "extension"
+
+
+class RemovalReason(StrEnum):
+    CHANGES_REQUESTED = "changes_requested"
+    REMOVED_FROM_SOURCE = "removed_from_source"
 
 
 class ExperimentStatus(StrEnum):

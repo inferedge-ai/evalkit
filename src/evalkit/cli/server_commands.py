@@ -6,6 +6,7 @@ module only when the server extra is present and points users at it otherwise.
 """
 
 import asyncio
+import logging
 
 import psycopg
 import sentry_sdk
@@ -18,6 +19,7 @@ from sqlalchemy.engine import make_url
 
 from evalkit import version
 from evalkit.api.app import create_app
+from evalkit.api.jobs import run_worker
 from evalkit.cli.client import ApiError
 from evalkit.config import Config
 from evalkit.contracts.settings import JudgeSettings
@@ -25,7 +27,7 @@ from evalkit.core.tenant import DEFAULT_TENANT_ID
 from evalkit.db.crypto import SecretBox
 from evalkit.db.llm_providers import LlmProviderStore
 from evalkit.db.rekey import rekey_all
-from evalkit.db.session import make_session_factory, run_migrations
+from evalkit.db.session import downgrade_migrations, make_session_factory, run_migrations
 
 
 def init_sentry(config: Config) -> None:
@@ -45,13 +47,26 @@ def init_sentry(config: Config) -> None:
     )
 
 
+WORKER_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
 def serve(config: Config, host: str, port: int) -> None:
     init_sentry(config)
     uvicorn.run(create_app(config), host=host, port=port)
 
 
+def worker(config: Config) -> None:
+    init_sentry(config)
+    logging.basicConfig(level=logging.INFO, format=WORKER_LOG_FORMAT, force=True)
+    asyncio.run(run_worker(create_app(config).state))
+
+
 def db_upgrade(config: Config, revision: str) -> None:
     run_migrations(config.db.url, revision)
+
+
+def db_downgrade(config: Config, revision: str) -> None:
+    downgrade_migrations(config.db.url, revision)
 
 
 async def rekey(config: Config, old_key: str, new_key: str) -> int:

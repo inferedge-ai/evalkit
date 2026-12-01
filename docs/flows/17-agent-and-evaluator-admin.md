@@ -47,12 +47,13 @@ their keys in `evalkit.yaml`.
   server's `encryption_key`. Shared agents, shared remote evaluators, LLM
   providers and trace sources have one. It is write-only: reads show
   `has_api_key`.
-- **LLM provider:** an OpenAI-compatible endpoint evalkit may call: a name, a
-  base URL and a stored key. Today only judges use providers. The server calls
+- **LLM provider:** an endpoint evalkit may call: a name, a base URL, an API
+  type (the LiteLLM provider to call it as, `openai` by default) and a stored
+  key. Today only judges use providers. The server calls
   it for server runs, and for local and SDK runs whose judge is served by an LLM provider configured on the server.
-- **Default judge:** the judge (LLM provider, model, effort, limits) an
-  experiment uses when it does not set its own. Set by an admin; it names the
-  provider by its name.
+- **Default judge:** the judge (LLM provider, model, effort, max tokens,
+  sampling parameters) an experiment uses when it does not set its own. Set by
+  an admin; it names the provider by its name.
 - **Credentials map:** a `credentials:` section in `evalkit.yaml`, used by local
   runs and SDK runs. It maps an agent or evaluator reference to `env:NAME`, and
   the CLI's credential registry looks keys up in it. A judge's key is never
@@ -146,12 +147,13 @@ sequenceDiagram
     and URL.
   - Flow 14 uses them via `--source`.
 - **LLM providers and the default judge:** admin only.
-  - **`llm-providers create <name> --base-url URL [--api-key-env NAME]`**,
-    **`edit <name> [--base-url URL] [--api-key-env NAME | --clear-api-key]`**,
-    **`list|show|archive|restore`**.
+  - **`llm-providers create <name> --base-url URL [--api-type T] [--api-key-env NAME]`**,
+    **`edit <name> [--base-url URL] [--api-type T] [--api-key-env NAME | --clear-api-key]`**,
+    **`list|show|archive|restore`**. The API type defaults to `openai`.
   - **`judge-default show`** and **`judge-default set --provider <name> --model M
-    [--effort E] [--max-tokens N] [--concurrency N]`**. `GET /api/judge-default`
-    returns 404 until one is set.
+    [--effort E] [--max-tokens N] [--param key=value ...]`**. `set` replaces the
+    whole default judge: an option left out is not sent to the model.
+    `GET /api/judge-default` returns 404 until one is set.
   - A judge names an active LLM provider by name; server runs refuse a judge
     with a base URL.
   - Changing a provider's base URL is allowed even when it is the default
@@ -204,6 +206,12 @@ sequenceDiagram
   personal ones.
 - **An API key for a personal agent or evaluator:** 400 `personal agents and
   evaluators read their key from evalkit.yaml`.
+- **A URL with no host, a scheme other than http or https, or a port outside
+  1 to 65535:** 400 `<url> has no host; a URL looks like https://host/path`
+  (or the scheme or port message), in every workspace. A trace source or LLM
+  provider whose stored URL fails it names itself and the edit command, e.g.
+  `trace source phx (an admin fixes it with evalkit trace-sources edit phx
+  --url <url>): https:/phx has no host; ...`.
 - **An endpoint on a private or unresolvable address:** 400 `<url> resolves to
   a private address; the operator can allow it with allow_private_endpoints:
   true or trusted_endpoints`.

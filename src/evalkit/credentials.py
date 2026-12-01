@@ -1,6 +1,6 @@
 import re
 from collections.abc import Mapping
-from typing import Literal, Protocol
+from typing import Literal, NamedTuple, Protocol
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
@@ -39,10 +39,16 @@ class CredentialsConfig(BaseModel):
         return value
 
 
+class ProviderJudge(NamedTuple):
+    base_url: str
+    api_key: str | None
+    api_type: str
+
+
 class KeySource(Protocol):
     def key_for(self, kind: Kind, ref: str, url: str | None = None) -> str | None: ...
 
-    def provider_judge(self, name: str) -> tuple[str, str | None]: ...
+    def provider_judge(self, name: str) -> ProviderJudge: ...
 
 
 class CredentialRegistry:
@@ -74,7 +80,7 @@ class CredentialRegistry:
             raise MissingCredential(f"credentials.{kind}s[{ref!r}] needs env var {name}")
         return self._env[name]
 
-    def provider_judge(self, name: str) -> tuple[str, str | None]:
+    def provider_judge(self, name: str) -> ProviderJudge:
         raise ProviderJudgeIsServerSide(name)
 
 

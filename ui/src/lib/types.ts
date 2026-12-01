@@ -42,9 +42,11 @@ export interface UserRow {
 export interface JudgeSettings {
   provider?: string | null;
   base_url?: string | null;
+  api_type?: string | null;
   model: string;
-  reasoning_effort: string;
-  max_tokens: number;
+  reasoning_effort?: string | null;
+  max_tokens?: number | null;
+  params?: Record<string, unknown>;
 }
 
 export interface AgentSettings {
@@ -59,6 +61,9 @@ export interface AgentSettings {
   trace_filter: string | null;
   import_settle_seconds: number;
   import_wait_seconds: number;
+  // A cron expression of five fields, in UTC.
+  app_runs_cron: string;
+  app_runs_per_pass: number;
 }
 
 export interface RemoteEvaluatorInfo {
@@ -74,6 +79,7 @@ export interface RemoteEvaluatorInfo {
 export interface LlmProviderInfo {
   name: string;
   base_url: string;
+  api_type: string;
   has_api_key: boolean;
   archived: boolean;
 }
@@ -361,6 +367,8 @@ export interface AgentInfo {
   archived: boolean;
   // A key is stored on the server (shared agents only); its value is never returned.
   has_api_key: boolean;
+  // Up to when the server has stored this agent's app runs.
+  app_runs_stored_until: string | null;
 }
 
 // ── Traces (mirrors db/mappings.py and core/traces/sessions.py) ──────────

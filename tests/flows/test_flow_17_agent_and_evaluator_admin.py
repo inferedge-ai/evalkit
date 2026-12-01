@@ -158,7 +158,7 @@ def test_flow_17_remote_evaluators_and_the_experiment_snapshot(live):
                 "workspace": DEV,
                 "name": "compliance",
                 "kind": "score",
-                "settings": {"endpoint": "x"},
+                "settings": {"endpoint": "http://x"},
             },
         )
         .status_code
@@ -168,7 +168,12 @@ def test_flow_17_remote_evaluators_and_the_experiment_snapshot(live):
     assert (
         alice.post(
             "/api/evaluators",
-            json={"workspace": DEV, "name": "x", "kind": "score", "settings": {"endpoint": "x"}},
+            json={
+                "workspace": DEV,
+                "name": "x",
+                "kind": "score",
+                "settings": {"endpoint": "http://x"},
+            },
         ).status_code
         == 403
     )
@@ -288,14 +293,37 @@ def test_flow_17_key_commands_store_keys_and_providers(live):
         "openai",
         "--base-url",
         "http://o/v1",
+        "--api-type",
+        "litellm_proxy",
         "--api-key-env",
         "OPENAI_KEY",
     )
     assert provider.exit_code == 0, provider.output
+    assert "api type  litellm_proxy" in live.run("llm-providers", "show", "openai").output
     listed = live.run("llm-providers", "list").output
     assert "openai" in listed and "key set" in listed and "sk" not in listed.split()
-    judge = live.run("judge-default", "set", "--provider", "openai", "--model", "gpt-5")
+    judge = live.run(
+        "judge-default",
+        "set",
+        "--provider",
+        "openai",
+        "--model",
+        "gpt-5",
+        "--effort",
+        "low",
+        "--param",
+        "temperature=0",
+        "--param",
+        "service_tier=flex",
+    )
     assert judge.exit_code == 0, judge.output
     shown = live.run("judge-default", "show").output
-    assert "openai" in shown and "gpt-5" in shown
+    assert "gpt-5" in shown and "low" in shown
+    assert '{"temperature": 0, "service_tier": "flex"}' in shown
+    reset = live.run("judge-default", "set", "--provider", "openai", "--model", "gpt-5")
+    assert reset.exit_code == 0, reset.output
+    shown = live.run("judge-default", "show").output
+    assert "low" not in shown and "temperature" not in shown
+    bad = live.run("judge-default", "set", "--provider", "openai", "--model", "m", "--param", "x")
+    assert bad.exit_code == 1 and "key=value" in bad.output
     assert live.run("llm-providers", "archive", "openai").exit_code == 1

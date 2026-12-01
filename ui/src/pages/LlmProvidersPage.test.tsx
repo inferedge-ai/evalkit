@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Route } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { queryClient } from "../lib/query";
@@ -52,7 +52,7 @@ test("reopening the page shows the server's current default judge", async () => 
 
   await waitFor(() =>
     expect(
-      (screen.getByPlaceholderText("model") as HTMLInputElement).value,
+      (screen.getByLabelText("judge model") as HTMLInputElement).value,
     ).toBe("new-model"),
   );
 });
@@ -71,4 +71,68 @@ test("without providers, an admin is told how to add one", async () => {
   expect(await screen.findByText("No LLM providers")).toBeInTheDocument();
   expect(screen.getByText(/Add one with New provider/)).toBeInTheDocument();
   expect(screen.getByText("evalkit llm-providers create")).toBeInTheDocument();
+});
+
+test("saving replaces the default judge, leaving unset fields out of the model call", async () => {
+  queryClient.clear();
+  const sent: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/auth/providers"))
+        return Response.json({ password: "all", oidc: null });
+      if (url.endsWith("/api/judge-default") && init?.method === "PUT") {
+        sent.push(JSON.parse(String(init.body)));
+        return Response.json(JSON.parse(String(init.body)));
+      }
+      if (url.endsWith("/api/judge-default"))
+        return Response.json({ ...judge("gpt-5"), params: {} });
+      if (url.includes("/api/llm-providers"))
+        return Response.json([
+          {
+            name: "openai",
+            base_url: "https://api.openai.com/v1",
+            api_type: "openai",
+            has_api_key: true,
+            archived: false,
+          },
+        ]);
+      return Response.json([]);
+    }),
+  );
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MeContext.Provider value={admin}>
+        <LlmProvidersPage />
+      </MeContext.Provider>
+    </QueryClientProvider>,
+  );
+
+  const effort = (await screen.findByLabelText(
+    "judge reasoning effort",
+  )) as HTMLInputElement;
+  await waitFor(() => expect(effort.value).toBe("high"));
+  expect(screen.getByText(/Called as openai./)).toBeInTheDocument();
+  fireEvent.change(effort, { target: { value: "" } });
+  fireEvent.click(screen.getByText("Add parameter"));
+  fireEvent.change(screen.getByLabelText("parameter 1 name"), {
+    target: { value: "temperature" },
+  });
+  fireEvent.change(screen.getByLabelText("parameter 1 value"), {
+    target: { value: "0" },
+  });
+  fireEvent.click(screen.getByText("Save"));
+
+  await waitFor(() =>
+    expect(sent).toEqual([
+      {
+        provider: "openai",
+        model: "gpt-5",
+        reasoning_effort: null,
+        max_tokens: null,
+        params: { temperature: 0 },
+      },
+    ]),
+  );
 });

@@ -56,16 +56,24 @@ async def test_a_local_run_scores_judge_builtins_on_the_server_with_the_stored_k
     served, monkeypatch
 ):
     client, env = served
-    seen: list[tuple[str | None, str | None]] = []
+    seen: list[tuple[str | None, str | None, str | None, tuple]] = []
     stubbed = rubrics.call_judge
 
     async def recording(cfg, **kwargs):
-        seen.append((cfg.base_url, kwargs["api_key"]))
+        seen.append(
+            (cfg.base_url, kwargs["api_key"], cfg.api_type, tuple(sorted(cfg.params.items())))
+        )
         return await stubbed(cfg, **kwargs)
 
     monkeypatch.setattr(rubrics, "call_judge", recording)
-    exp = await _local_run(env, PROVIDER)
-    assert seen and set(seen) == {(JUDGE_URL, TEST_ENV["JUDGE_KEY"])}
+    edited = await client.patch("/api/llm-providers/judge", json={"api_type": "litellm_proxy"})
+    assert edited.status_code == 200, edited.text
+    exp = await _local_run(
+        env, PROVIDER.model_copy(update={"params": {"temperature": 0, "seed": 7}})
+    )
+    assert seen and set(seen) == {
+        (JUDGE_URL, TEST_ENV["JUDGE_KEY"], "litellm_proxy", (("seed", 7), ("temperature", 0)))
+    }
     run = (await env.details(exp.id))[0]
     rows = {e.name: e for e in run.evaluations}
     assert rows["answer_rubric_score"].scored_on is ScoredOn.SERVER

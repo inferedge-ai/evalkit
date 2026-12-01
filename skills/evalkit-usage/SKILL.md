@@ -59,7 +59,9 @@ and how case review works.
    configured on the server, the command opens your browser at your identity
    provider and stores its tokens, which refresh themselves; on a machine
    without a browser, `evalkit login --url <url> --no-browser` prints a URL
-   and a code to enter on any device. Without single sign-on (or with
+   and a code to enter on any device, if the identity provider lets the CLI
+   use the device authorization grant; if the command says it doesn't, use a
+   machine client of your own (item 3). Without single sign-on (or with
    `--username`) it asks for a password and stores an evalkit token that
    expires after the TTL the deployer configured (default 30 days). When a
    command says `your login has expired`, log in again. `evalkit whoami`
@@ -205,12 +207,18 @@ provider configured on the server or a base URL, never both:
   different judge is refused. Server runs refuse `--judge-base-url`.
 
 `--judge-model` and `--judge-effort` change the rest for one experiment.
+The judge model is the name as the provider knows it (`gpt-5` on OpenAI,
+`vertex_ai/gemini-2.5-flash` on a LiteLLM proxy). With `--judge-base-url`,
+`--judge-api-type` says how to call it (default `openai`).
 `evalkit evaluate` reuses the experiment's judge. `tool_trajectory_match`,
 `required_tools_called` and `max_response_time` always run on your machine.
 Each score records where it ran (`scored_on`: `local` or `server`).
 
 Inside a dataset directory, subfolders become tags (`finance/statement-analysis/x.yaml`
-gets the tag `statement-analysis`). `evalkit run finance --tag statement-analysis`
+gets the tag `statement-analysis`). `evalkit sync finance` removes cases no longer
+on disk and names them. `evalkit sync finance/statement-analysis` never removes:
+it names the cases that are no longer under that folder, deleted or moved, and
+gives the whole-dataset sync command that removes or moves them. `evalkit run finance --tag statement-analysis`
 runs the cases carrying that tag; repeat `--tag` to run the cases carrying any
 of several tags. Local runs require the CLI and server versions to match.
 
@@ -504,9 +512,17 @@ it. Nothing else reaches the target:
 - `evalkit sync --workspace prod` and review decisions on `prod` datasets are
   refused with a 409 that names the source. Comments are still allowed; the
   case page on the target links to the same case in the source.
-- Removing a case from the source, or requesting changes on a newer version,
-  leaves the target untouched. The target keeps the last approved version
-  until a newer one is approved.
+- A whole-dataset sync that removes a case from the source also removes it
+  from the target. A reviewer who requests changes on the version the target
+  holds also removes it from the target. Both print `removed from
+  finance@prod: <case id>`, and the target's sync row records `removed` and
+  `removal_reason` (`removed_from_source` or `changes_requested`). Approving a
+  fixed version promotes it again. A case that comes back to the source at a
+  version whose latest decision is an approval goes back to the target on
+  that sync.
+- Requesting changes in the source on a version newer than the one the
+  target holds leaves the target untouched. The target keeps its approved
+  version until a newer one is approved in the source.
 - Approving the same content again changes nothing in the target except the
   overlays, which are refreshed.
 - The target dataset must exist first: `evalkit datasets create finance@prod`
@@ -530,7 +546,7 @@ discussion. The same actions are available on the case page in the web UI.
 
 ## From an MCP client
 
-The server is also a read-only MCP server at `{{origin}}/mcp`, for answering
+The server is also an MCP server at `{{origin}}/mcp`, for answering
 questions from a coding agent or chat client without the CLI: an agent's runs
 in a window, why a run failed, usage by day, user or tool, a run's
 trajectory and files, and experiments with per-case scores. It cannot change
