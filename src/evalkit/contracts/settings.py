@@ -1,8 +1,45 @@
-from typing import Any
+from typing import Annotated, Any
 
 from jsonschema.exceptions import SchemaError
 from jsonschema.validators import validator_for
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+from evalkit.contracts.notes import API_TYPES
+
+NonEmptyText = Annotated[str, StringConstraints(min_length=1)]
+
+
+class JudgeParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    seed: int | None = None
+    stop: NonEmptyText | list[NonEmptyText] | None = None
+    frequency_penalty: float | None = None
+    presence_penalty: float | None = None
+    logit_bias: dict[str, float] | None = None
+    service_tier: NonEmptyText | None = None
+    verbosity: NonEmptyText | None = None
+    thinking: dict[str, Any] | None = None
+    api_version: NonEmptyText | None = None
+
+
+JUDGE_PARAMS = frozenset(JudgeParams.model_fields)
+
+
+def check_api_type(api_type: str) -> str:
+    if api_type not in API_TYPES:
+        raise ValueError(f"unknown api_type {api_type!r}; one of {', '.join(sorted(API_TYPES))}")
+    return api_type
 
 
 class JudgeSettings(BaseModel):
@@ -15,12 +52,22 @@ class JudgeSettings(BaseModel):
 
     Attributes:
         provider: The name of an LLM provider configured on the server.
-        base_url: An OpenAI-compatible endpoint that supports structured output.
+        base_url: The endpoint the judge calls. It must support structured output.
         api_key: The key for `base_url`. Sent only to `base_url`; never stored on the
             evalkit server or shown.
-        model: The model name at that endpoint.
-        reasoning_effort: Passed to the model as `reasoning_effort`.
-        max_tokens: The most tokens one judge reply may use.
+        api_type: How to call `base_url`, as a LiteLLM provider: `openai` (the default,
+            any OpenAI-compatible server), `litellm_proxy`, `anthropic`, `gemini`,
+            `openrouter`, `azure`, `hosted_vllm`, `ollama_chat` and others. Only with
+            `base_url`; a provider judge uses its provider's API type.
+        model: The model name as the endpoint knows it, for example `gpt-5` on OpenAI
+            or `vertex_ai/gemini-2.5-flash` on a LiteLLM proxy.
+        reasoning_effort: Passed to the model as `reasoning_effort`; sent only when set,
+            and dropped for models that do not take it.
+        max_tokens: The most tokens one judge reply may use; sent only when set.
+        params: Other sampling parameters passed to the model as they are, for example
+            `{"temperature": 0}`. Only `temperature`, `top_p`, `top_k`, `seed`, `stop`,
+            `frequency_penalty`, `presence_penalty`, `logit_bias`, `service_tier`,
+            `verbosity`, `thinking` and `api_version` are accepted.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -28,9 +75,28 @@ class JudgeSettings(BaseModel):
     provider: str | None = None
     base_url: str | None = None
     api_key: str | None = Field(default=None, exclude=True, repr=False)
+    api_type: str | None = None
     model: str
-    reasoning_effort: str = "high"
-    max_tokens: int = Field(32768, ge=1)
+    reasoning_effort: str | None = None
+    max_tokens: int | None = Field(None, ge=1)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("api_type")
+    @classmethod
+    def _check_api_type(cls, api_type: str | None) -> str | None:
+        return api_type if api_type is None else check_api_type(api_type)
+
+    @field_validator("params")
+    @classmethod
+    def _check_params(cls, params: dict[str, Any]) -> dict[str, Any]:
+        refused = sorted(set(params) - JUDGE_PARAMS)
+        if refused:
+            raise ValueError(
+                f"judge params not accepted: {', '.join(refused)}; "
+                f"accepted: {', '.join(sorted(JUDGE_PARAMS))}"
+            )
+        JudgeParams.model_validate(params)
+        return params
 
     @model_validator(mode="after")
     def _check_one_endpoint(self) -> "JudgeSettings":
@@ -40,6 +106,10 @@ class JudgeSettings(BaseModel):
             raise ValueError(
                 "a provider judge uses the server's stored key; api_key goes with base_url"
             )
+        if self.provider is not None and self.api_type is not None:
+            raise ValueError(
+                "a provider judge uses its provider's api_type; api_type goes with base_url"
+            )
         return self
 
     @model_validator(mode="before")
@@ -48,6 +118,10 @@ class JudgeSettings(BaseModel):
         if isinstance(data, dict) and "concurrency" in data:
             return {k: v for k, v in data.items() if k != "concurrency"}
         return data
+
+
+DEFAULT_APP_RUNS_CRON = "*/5 * * * *"
+MAX_APP_RUNS_PER_PASS = 1000
 
 
 class AgentSettings(BaseModel):
@@ -65,6 +139,8 @@ class AgentSettings(BaseModel):
     trace_filter: str | None = None
     import_settle_seconds: int = Field(default=15, ge=0)
     import_wait_seconds: int = Field(default=120, ge=0)
+    app_runs_cron: str = DEFAULT_APP_RUNS_CRON
+    app_runs_per_pass: int = Field(default=100, ge=1, le=MAX_APP_RUNS_PER_PASS)
 
     @model_validator(mode="after")
     def _check_trace_source(self) -> "AgentSettings":

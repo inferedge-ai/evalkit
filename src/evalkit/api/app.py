@@ -5,7 +5,7 @@ import os
 import signal
 import socket
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -45,15 +45,19 @@ from evalkit.api import (
 )
 from evalkit.api.auth import SIGNED_IN, bootstrap_admin
 from evalkit.api.auth import router as auth_router
+from evalkit.api.deps import PrivateEndpointResolver
+from evalkit.api.jobs import embedded_worker
 from evalkit.api.limits import BodyLimitMiddleware
 from evalkit.api.mcp.auth import MCP_PATH
-from evalkit.api.mcp.server import mcp_running, mount_mcp
+from evalkit.api.mcp.server import McpExtension, mcp_running, mount_mcp
 from evalkit.api.oidc import OidcState
 from evalkit.config import Config, check_trusted_endpoints
 from evalkit.core.agents import UnknownAgent
 from evalkit.core.blob import BlobStore
 from evalkit.core.endpoints import BlockedEndpoint
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
+from evalkit.core.judge import configure_litellm
+from evalkit.core.promotion import MissingTargetDataset, SourceCaseChanged
 from evalkit.core.python_eval import PythonEvaluator
 from evalkit.core.remote_evaluators import UnknownEvaluator
 from evalkit.core.runner import (
@@ -213,8 +217,11 @@ def create_app(
     oidc_transport: httpx2.AsyncBaseTransport | None = None,
     resolve_tenant: TenantResolver = default_resolve_tenant,
     extension_evaluators: Mapping[str, PythonEvaluator] | None = None,
+    mcp_extensions: Sequence[McpExtension] = (),
+    resolve_allow_private_endpoints: PrivateEndpointResolver | None = None,
 ) -> FastAPI:
     check_trusted_endpoints(cfg.trusted_endpoints)
+    configure_litellm()
     resolved_blob_store = blob_store if blob_store is not None else Obstore(cfg.blob.url)
     session_factory = (
         session_factory
@@ -272,7 +279,7 @@ def create_app(
             app.state.oidc_retry.add_done_callback(log_retry_failure)
         reaper = asyncio.create_task(reap_forever(app.state.session_factory))
         reaper.add_done_callback(stop_if_reaper_died)
-        async with mcp_running(mcp_app):
+        async with mcp_running(mcp_app), embedded_worker(app.state):
             yield
         reaper.cancel()
         await asyncio.gather(reaper, return_exceptions=True)
@@ -292,6 +299,7 @@ def create_app(
     app.add_exception_handler(StarletteHTTPException, otel.log_rejection)
     app.state.cfg = cfg
     app.state.resolve_tenant = resolve_tenant
+    app.state.resolve_allow_private_endpoints = resolve_allow_private_endpoints
     app.state.runner_deps = resolved_deps
     app.state.holder = holder or pod_holder()
     app.state.session_factory = session_factory
@@ -320,6 +328,8 @@ def create_app(
 
     @app.exception_handler(WrittenByExtension)
     @app.exception_handler(WrittenByUsers)
+    @app.exception_handler(SourceCaseChanged)
+    @app.exception_handler(MissingTargetDataset)
     async def other_writer(request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
 
@@ -418,7 +428,7 @@ def create_app(
     app.include_router(traces.router, dependencies=SIGNED_IN)
     app.include_router(trace_imports.router, dependencies=SIGNED_IN)
     app.include_router(otel.router)
-    mcp_app = mount_mcp(app)
+    mcp_app = mount_mcp(app, mcp_extensions)
 
     if ui_dist is None and ui_root().is_dir():
         ui_dist = ui_root()

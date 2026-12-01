@@ -1,6 +1,137 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
+
+_Released 2026-12-01._ The server now stores app runs on a schedule, for
+agents that send traces and for shared harness agents, through a new job
+queue. The judge calls its model through LiteLLM, so it works with more
+providers, and packages that extend evalkit can add MCP tools, run-page
+sidebar sections, tables and jobs of their own.
+
+### Before you upgrade
+
+- **CLI:** Run `evalkit update --server <url>` once the server is on 0.10.0;
+  a 0.9 CLI refuses every other command against it.
+- **Server:** Stop the server, then run `evalkit db upgrade` (migrations 0024
+  to 0028). It also creates the job queue's tables (`procrastinate_*`), which
+  need Postgres 13 or later. Migration 0024 builds an index on
+  `spans (agent_id, received_at)` without blocking writes; if that build is
+  interrupted, run `evalkit db upgrade` again. It then moves every evaluation
+  from its experiment run to that run's agent run, holding exclusive locks on
+  `agents`, `agent_runs` and `evaluations` while it does, so a server left
+  running cannot read or write them.
+- **Server:** After migration 0028 an older server can no longer read the
+  default judge or experiments saved by this one, so roll back the database
+  with the server. Existing LLM providers get the API type `openai`.
+- **Server:** `evalkit serve` now runs a job worker in its own process and
+  opens 5 more Postgres connections for it at the defaults
+  (`worker.concurrency + 3`). Finished jobs stay in `procrastinate_jobs` for
+  7 days (`worker.delete_jobs`, `worker.job_retention_hours`).
+- **Server:** A harness of a shared agent that lists its runs
+  (`provides.run_listing`) must apply `until` on `GET /runs` and return only
+  runs created before it. The server stores no app runs of a harness that
+  ignores it once more than 10,000 runs wait to be stored.
+- **Server:** `POST /api/datasets/{ref}/cases/{case_id}/review` returns
+  `promoted_to` as `{"target": "finance@prod", "cases": ["case-1"]}` instead
+  of the target name, plus `removed_from` in the same shape. Update any
+  client that reads `promoted_to`.
+- **Evaluators:** A judge's `reasoning_effort` and `max_tokens` are now unset
+  by default and sent only when set (they were `high` and `32768`), and
+  `evalkit judge-default set` replaces the whole default judge, so set the
+  options you want again. `PATCH /api/judge-default` is removed; use `PUT`.
+- **SDK:** To re-score an experiment that brought its own judge before this
+  release, pass the judge it stored, with `reasoning_effort="high"` and
+  `max_tokens=32768`, to `evaluate_experiment`; a judge without them is
+  refused as a different judge.
+- **Packaging:** `evalkit-py[server]` installs Procrastinate 3.12
+  (`>=3.12,<3.13`), and `litellm` is a new dependency.
+- **Extending evalkit:** A package that builds `JudgeSettings(provider=...,
+  model=...)` itself now gets no effort and no max tokens; set them if it
+  relied on the old defaults. `get_allow_private_endpoints` now takes the
+  signed-in user.
+
+### Features
+
+- **Tracing:** The server stores the app runs of every agent whose
+  trajectories come from traces. Every 5 minutes it stores each settled
+  session that is not an eval run, with its trajectory as ATIF and its gauge
+  readings, and stores it again when more spans arrive. The run page shows
+  the readings, and `GET /api/agents/{agent}/runs/{run_id}/evaluations`
+  returns them. For an agent with a trace source, the server first imports
+  its new traces from Phoenix or Langfuse; these imports show on the Import
+  tab as "by schedule".
+- **Server:** The server stores the app runs of every shared agent whose
+  harness serves its own trajectories. It lists the harness's new runs
+  (`GET /runs`), reads each one's status and stores those with a final
+  status, one per harness session. Runs still running are read again for up
+  to 24 hours.
+- **Server:** Each agent has its own schedule for storing app runs: "App runs
+  schedule" (cron, UTC, `*/5 * * * *` by default), "Store app runs since"
+  (one day ago by default) and, for a shared harness agent, "Runs per pass"
+  (100 by default, 1,000 at most). They are on the agent form,
+  `evalkit agents create` / `edit` (`--app-runs-cron`, `--app-runs-since`,
+  `--app-runs-per-pass`) and the agents API. Setting "Store app runs since"
+  earlier makes the next pass go back to it, for example to fill in
+  trajectories after fixing a mapping.
+- **Server:** `evalkit worker --config config.yaml` runs the job worker as
+  its own process; set `worker.embedded: false` so that `evalkit serve` runs
+  none.
+- **CLI:** `evalkit db downgrade --config config.yaml --revision <revision>`
+  undoes schema migrations down to a revision, dropping the tables and
+  columns they added, with their data.
+- **Extending evalkit:** A package built on evalkit can add tools to the MCP
+  server at `/mcp` (`create_app(mcp_extensions=[McpExtension(...)])`), add
+  sections to the trajectory viewer's sidebar on the run page
+  (`useRunSidebar`), keep tables of its own in evalkit's database (entry
+  point group `evalkit.migrations`), and run jobs on evalkit's job queue
+  (`run_worker` with `queues`, `blueprints` and `additional_context`).
+- **Extending evalkit:** `create_app` takes `resolve_allow_private_endpoints`,
+  a function from a tenant id to whether that tenant may use private
+  addresses. Both requests and the job worker use it.
+
+### Improvements
+
+- **Evaluators:** The judge calls its model through LiteLLM, so it works with
+  OpenAI, Anthropic, Gemini, OpenRouter, Azure or a LiteLLM proxy, and no
+  longer fails with a 400 on OpenAI's gpt-5 and gpt-4.1 models. Each LLM
+  provider has an API type (`evalkit llm-providers create … --api-type`,
+  default `openai`). `evalkit judge-default set --param key=value` passes
+  sampling parameters such as `temperature`, and a judge you bring takes
+  `--judge-api-type`. The web UI's LLM provider form has presets and an API
+  type, and the default judge form takes effort, max tokens and parameters.
+- **Review:** A case removed from a promotion source by a whole-dataset sync,
+  or whose promoted version gets changes requested there, is now removed from
+  the promotion target too. A case that comes back at an approved version is
+  promoted again. `evalkit sync` and `evalkit review request-changes` print
+  `removed from <target>: <case ids>`.
+- **CLI:** `evalkit sync` of a whole dataset names the cases it removed. A
+  sync of one folder names the cases no longer under it and gives the
+  whole-dataset command that removes or moves them. A case's source column
+  shows its path inside the dataset (`tax/case.yaml`).
+- **Sign-in:** When the identity provider doesn't let the CLI use the device
+  authorization grant, `evalkit login --no-browser` says so and names the
+  machine client variables (`EVALKIT_SERVER_URL`, `EVALKIT_OIDC_CLIENT_ID`,
+  `EVALKIT_OIDC_CLIENT_SECRET`) to use instead.
+- **Web UI:** A signed-out visitor sees the landing page, docs and public
+  pages straight away, without "Checking session…". Checking a stored sign-in
+  shows a loader with the evalkit logo, and a failed check shows the error
+  with a Retry button.
+- **Web UI:** Jumping to a step in a trajectory outlines the whole step and
+  keeps its header in view. Agent, evaluator, LLM provider and workspace
+  forms show their errors above the Save button.
+
+### Fixes
+
+- **Tracing:** Fixed saving a Phoenix agent with a trace filter, and every
+  import for it, timing out on a large Phoenix project (502 `trace source ...
+  did not answer`). The filter check now runs over the last hour only, not
+  the whole project.
+- **Server:** Fixed `POST /api/agents` answering 500 for a URL with no host
+  or a port above 65535; such URLs, and schemes other than http and https,
+  now answer 400. Starting, resuming or re-scoring an experiment now also
+  checks its shared remote evaluators against the private-address rule.
+- **Server:** Fixed the replaced attempt of a resumed experiment run showing
+  under app runs on the Runs page.
 
 ## 0.9.0
 

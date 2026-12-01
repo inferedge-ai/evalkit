@@ -15,7 +15,7 @@ Each endpoint lets evalkit do one thing. Every Harness API has the first three; 
 | `GET /runs/{id}`                                      | wait for the run and read its answer, structured output, model and artifact list      | part of every Harness API | —                                                                                                              |
 | `GET /runs/{id}/trajectory`                           | read the trajectory (ATIF): the run view, trajectory evaluators and token/cost gauges | `provides.trajectory`     | trajectory evaluators skip, unless the agent's trajectory source is `otel` and the trajectory comes from spans |
 | `GET /runs/{id}/files`, `GET /runs/{id}/files/{path}` | read the workspace: the run's Workspace tab, downloads and artifact copies            | `provides.workspace`      | no Workspace tab; artifacts the run reports are not copied                                                     |
-| `GET /runs`                                           | list the agent's sessions on the Runs page and for `evalkit runs list`/`runs pull`, including ones evalkit did not start; optional `since`/`until` filter by creation time | `provides.run_listing`    | the Runs page is empty for this agent                                                                          |
+| `GET /runs`                                           | list the agent's sessions on the Runs page and for `evalkit runs list`/`runs pull`, including ones evalkit did not start; `since`/`until` filter by creation time, which a shared agent's harness must apply | `provides.run_listing`    | the Runs page is empty for this agent                                                                          |
 | `POST /runs/{id}/stop`                                | cancel a run that hit its time limit                                                  | `accepts.stop`            | timed-out runs keep running on the harness                                                                     |
 
 `POST /runs` takes JSON, or multipart when the case has fixture files and the harness accepts `files` but not `file_urls`. Run status moves through `queued`, `running`, then one of `completed`, `failed`, `cancelled`.
@@ -52,6 +52,22 @@ A harness that already emits OpenTelemetry traces can skip the trajectory endpoi
 The session evalkit polls is the `run_id` that `POST /runs` returns; there is no separate session field. A queue-backed agent whose worker opens its own session can return that session id as `run_id`, or stamp the `run_id` it returned on the job's spans in the mapping's session id attribute. Either way the ids must also work with the other `/runs/{id}` endpoints.
 
 Moving to [SDK runs](sdk-runs.md) instead only makes sense to stop hosting the harness. A code-driven agent loses server-started runs and the Workspace tab, and `run_experiment` refuses an agent with a `harness_url`: keep one agent name and run it with `evalkit run`, rather than adding a second entry for `run_experiment`.
+
+## Stored app runs
+
+The server stores the [app runs](concepts.md#app-run) of a shared agent whose harness lists its runs (`provides.run_listing`).
+
+- On the agent's schedule, every 5 minutes by default, it calls `GET /runs` for 6 hours of runs at a time, with `since` set to where its last pass stopped and `until` 6 hours later, then `GET /runs/{id}` for each run it has not stored. A harness must apply `until` and return only runs created before it: when a listing of more than 10,000 runs holds one created at or after `until`, the pass stops, stores nothing and logs "the harness ignores until". When a 6-hour listing holds more than 10,000 runs the server halves the time range and asks again, down to one minute.
+- A run whose status is `completed`, `failed` or `cancelled` is stored: its trajectory as ATIF and its gauge readings. The run's page shows the readings under the header.
+- A run that is still `queued` or `running` is looked at again by the next pass, for up to 24 hours after it was created.
+- Runs that share a `session_id` are one stored app run. When the session gets a newer run, the stored one is replaced.
+- A harness that keeps one run id per session and sets no `session_id` is stored once: later messages do not update it.
+- Runs evalkit started for an experiment are not stored again.
+- A pass stores at most the agent's "Runs per pass" (100 by default, 1,000 at most, `--app-runs-per-pass`) and makes one request at a time. One pass gets 10 minutes; a pass that needs longer is stopped, keeps the runs it stored, and the next one carries on. It retries a `429` or a `5xx`, waiting the time in `Retry-After` when the harness sends it. When the harness cannot be reached, or `GET /runs` keeps failing, the pass stops and the next one carries on from the same run.
+- When the harness keeps answering an error other than 404 for one run, the server stores the other runs and asks for that one again on each pass. Once the run is 24 hours old, it is stored without a trajectory, with the error as the reason. Three such runs in a row stop the pass, and the next one starts from the same place and asks for them again. So while three runs in a row that are younger than 24 hours keep failing, the runs created after them are not stored; they are stored once the three are 24 hours old.
+- A run stored without a trajectory because of an error is asked for again by the next pass that lists it, and does not count towards that pass's three in a row. When it fails again in a pass that stored at least one other run, it keeps its error note, its trajectory status becomes `invalid`, and no later pass reads it. When the pass stored nothing, for example while blob storage is down, the run stays as it is and the next pass starts from it again.
+- A list item needs a `created_at`; one without is not stored.
+- A run whose trajectory the harness answers 404 for is stored without one, and read again whenever a pass lists it.
 
 ## Checking
 

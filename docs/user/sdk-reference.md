@@ -314,9 +314,11 @@ class Judge:
     provider: str | None = None
     base_url: str | None = None
     api_key: str | None = None
+    api_type: str | None = None
     model: str
-    reasoning_effort: str = 'high'
-    max_tokens: int = 32768
+    reasoning_effort: str | None = None
+    max_tokens: int | None = None
+    params: dict[str, Any]
 ```
 
 The LLM judge an experiment uses; exported from `evalkit.sdk` as `Judge`.
@@ -329,11 +331,13 @@ own judge: those evaluators run on your machine, with `api_key`.
 **Attributes**
 
 - `provider` (`str | None`): The name of an LLM provider configured on the server.
-- `base_url` (`str | None`): An OpenAI-compatible endpoint that supports structured output.
+- `base_url` (`str | None`): The endpoint the judge calls. It must support structured output.
 - `api_key` (`str | None`): The key for `base_url`. Sent only to `base_url`; never stored on the evalkit server or shown.
-- `model` (`str`): The model name at that endpoint.
-- `reasoning_effort` (`str`): Passed to the model as `reasoning_effort`.
-- `max_tokens` (`int`): The most tokens one judge reply may use.
+- `api_type` (`str | None`): How to call `base_url`, as a LiteLLM provider: `openai` (the default, any OpenAI-compatible server), `litellm_proxy`, `anthropic`, `gemini`, `openrouter`, `azure`, `hosted_vllm`, `ollama_chat` and others. Only with `base_url`; a provider judge uses its provider's API type.
+- `model` (`str`): The model name as the endpoint knows it, for example `gpt-5` on OpenAI or `vertex_ai/gemini-2.5-flash` on a LiteLLM proxy.
+- `reasoning_effort` (`str | None`): Passed to the model as `reasoning_effort`; sent only when set, and dropped for models that do not take it.
+- `max_tokens` (`int | None`): The most tokens one judge reply may use; sent only when set.
+- `params` (`dict[str, Any]`): Other sampling parameters passed to the model as they are, for example `{"temperature": 0}`. Only `temperature`, `top_p`, `top_k`, `seed`, `stop`, `frequency_penalty`, `presence_penalty`, `logit_bias`, `service_tier`, `verbosity`, `thinking` and `api_version` are accepted.
 
 ### ExperimentResult
 

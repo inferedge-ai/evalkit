@@ -42,24 +42,23 @@ from evalkit.core.errors import error_text
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
 from evalkit.core.runner import (
     ACTIVE,
-    REFETCHABLE,
     ExperimentRequest,
     InvalidCaseInputs,
     NeedsServerJudge,
     NoJudge,
     NothingRunnable,
     RunnerDeps,
-    build_context,
     custom_eval_case,
     harness_capabilities,
+    list_custom_evaluators,
     prepare_experiment,
     rescore_experiment,
     run_experiment,
     score_builtin,
     score_extension_evaluator,
-    stored_trajectory_doc,
 )
 from evalkit.core.scorecard import assemble_report
+from evalkit.core.scoring import REFETCHABLE, build_context, stored_trajectory_doc
 from evalkit.core.server_evaluators import (
     NEEDS_SERVER_JUDGE,
     ServerEvaluationRequest,
@@ -285,9 +284,8 @@ async def create_experiment(
         can_use_agent(actor, agent_ws),
         f"only the owner of @{agent.workspace} can run {agent.ref}",
     )
-    dataset_ws = await workspace_ref(
-        stores, (await dataset_by_ref(session, stores.tenant_id, body.dataset)).workspace
-    )
+    dataset = await dataset_by_ref(session, stores.tenant_id, body.dataset)
+    dataset_ws = await workspace_ref(stores, dataset.workspace)
     ensure_active(agent_ws)
     ensure_active(dataset_ws)
     if dataset_ws.is_shared and agent_ws.is_shared:
@@ -326,7 +324,14 @@ async def create_experiment(
     run_deps = stores.deps
     if server_driven:
         provider = await require_provider_judge(providers, judge) if judge is not None else None
-        keys, warnings = await server_keys(stores, agent, provider, rule=rule)
+        selected = await stores.store.cases_for(dataset.ref, body.selection, agent=agent.ref)
+        keys, warnings = await server_keys(
+            stores,
+            agent,
+            provider,
+            rule=rule,
+            evaluators_called=list_custom_evaluators(selected),
+        )
         api_key = keys.key_for("agent", agent.ref)
         run_deps = _scoring(request, with_keys(stores.deps, keys), body.evaluation_concurrency)
     holder = task_holder(pod) if server_driven else str(body.holder)
@@ -548,9 +553,11 @@ async def score_on_server(
             )
         provider = await require_provider_judge(stores.providers, judge)
         keys = StoredKeys({}, await stores.keys.provider_judges(provider))
-        base_url, api_key = keys.provider_judge(provider)
+        base_url, api_key, api_type = keys.provider_judge(provider)
         deps = with_keys(deps, keys)
-        resolved = judge.model_copy(update={"provider": None, "base_url": base_url})
+        resolved = judge.model_copy(
+            update={"provider": None, "base_url": base_url, "api_type": api_type}
+        )
     run = await stores.store.run_to_score(exp_id, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"run {run_id} has nothing to score")
@@ -560,7 +567,13 @@ async def score_on_server(
             status_code=400, detail=f"case {run.case.case_id} does not name the evaluator {name}"
         )
     ctx, view = await build_context(
-        deps, agent, load_cost_map(deps.cfg.cost_map), run, resolved, api_key
+        deps.blob_store,
+        agent,
+        load_cost_map(deps.cfg.cost_map),
+        run.agent_run,
+        run.case,
+        resolved,
+        api_key,
     )
     if extension is not None and custom_config is not None:
         rows = await score_extension_evaluator(
@@ -625,7 +638,13 @@ async def evaluate(
         if exp.config.judge is not None
         else None
     )
-    keys, warnings = await server_keys(stores, agent, provider, rule=rule)
+    keys, warnings = await server_keys(
+        stores,
+        agent,
+        provider,
+        rule=rule,
+        evaluators_called=list_custom_evaluators(await stores.store.pinned_cases(exp_id)),
+    )
     holder = task_holder(pod)
     exp = await stores.store.transition(exp_id, ExperimentStatus.EVALUATING, holder)
     _track(
@@ -673,7 +692,13 @@ async def resume(
         if exp.config.judge is not None
         else None
     )
-    keys, warnings = await server_keys(stores, agent, provider, rule=rule)
+    keys, warnings = await server_keys(
+        stores,
+        agent,
+        provider,
+        rule=rule,
+        evaluators_called=list_custom_evaluators(await stores.store.pinned_cases(exp_id)),
+    )
     holder = task_holder(pod)
     exp = await stores.store.transition(exp_id, ExperimentStatus.RUNNING, holder)
     _track(

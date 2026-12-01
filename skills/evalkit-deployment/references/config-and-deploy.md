@@ -71,6 +71,47 @@ load.
 once the app is up). Use it for load-balancer / Kubernetes liveness and
 readiness probes rather than `/` (which returns the SPA `index.html`).
 
+## The job worker
+
+The server stores agents' app runs with a job worker that keeps its jobs in
+Postgres (the `procrastinate_*` tables). By default `evalkit serve` runs the
+worker inside its own process, so the one container above is a whole
+deployment.
+
+To keep jobs away from API requests, run the worker as its own process:
+
+1. Set `worker.embedded: false` in `config.yaml`. `evalkit serve` then runs no
+   worker.
+2. Start a second container from the same image, with the same config file and
+   environment, and this command. It serves no port.
+
+```yaml
+  worker:
+    image: ${EVALKIT_IMAGE}
+    command: ["evalkit", "worker", "--config", "/etc/evalkit/config.yaml"]
+    volumes:
+      - ./config.yaml:/etc/evalkit/config.yaml:ro
+      - blob-data:/data/evalkit
+    environment:
+      EVALKIT_DATABASE_URL: postgresql+psycopg://evalkit:${POSTGRES_PASSWORD}@postgres/evalkit
+      EVALKIT_ENCRYPTION_KEY: ${EVALKIT_ENCRYPTION_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+```
+
+- The worker never migrates. It stops at start when the schema is behind, with
+  the message to run `evalkit db upgrade`; start it after the server or the
+  migration job.
+- On `SIGTERM` it takes no new job and lets running ones finish, so give the
+  container a stop grace period of a minute or more.
+- Several workers may run at once: each job goes to one of them.
+- Each worker holds `worker.concurrency + 3` Postgres connections, plus the
+  server's own pool for the work its jobs do. Count both against `max_connections`.
+- Finished jobs stay in `procrastinate_jobs` for `worker.job_retention_hours`
+  (7 days), so `select task_name, status, args from procrastinate_jobs` shows
+  what ran.
+
 ## Migrations on start
 
 `db.migrate_on_start: true` makes the server run `evalkit db upgrade` itself
@@ -84,8 +125,10 @@ find the schema current.
 - Leave it off when a separate step runs migrations, for example a Helm
   pre-upgrade hook, or when you want to back up and run a migration by hand.
   A release whose notes call for a maintenance window needs that window whatever this setting says.
-- There is no downgrade. Back up the database before you pull a new image
-  with this on, the same as before a manual `db upgrade`.
+- Nothing downgrades on its own. Back up the database before you pull a new
+  image with this on, the same as before a manual `db upgrade`.
+  `evalkit db downgrade --revision <revision>` undoes migrations by hand, and
+  drops the tables and columns they added with their data.
 
 ## Self-managed Postgres
 
@@ -225,8 +268,8 @@ the CLI or the UI:
 |---|---|---|
 | Agent | `evalkit agents create <name> --workspace dev --harness-url … --api-key-env VAR` | admin or writer; the key is stored encrypted and never shown (`agents show` prints `api key  set\|not set`); omit `--harness-url` for a code-driven agent; `--trajectory-source otel` needs `--mapping`; run settings such as `--max-concurrent-runs` (min'd with the harness's own limit), `--run-timeout`, `--stop-grace` are flags; `evalkit agents edit` changes them |
 | Remote evaluator | `evalkit evaluators create <name> --workspace dev --endpoint … --kind score --api-key-env VAR` | admin or writer; `--kind gauge` for measurements; runs use the evaluators in the agent's workspace |
-| LLM provider | `evalkit llm-providers create <name> --base-url … --api-key-env VAR` | admin only; a judge names a provider by its name. The server calls it for server runs, and for local and SDK runs that do not bring their own judge key |
-| Default judge | `evalkit judge-default set --provider <name> --model M [--effort E] [--max-tokens N]` | admin only; `evalkit judge-default show` prints it. Use a reproducibility-tested model |
+| LLM provider | `evalkit llm-providers create <name> --base-url … [--api-type T] --api-key-env VAR` | admin only; `--api-type` is how the base URL is called, as a LiteLLM provider: `openai` (default, any OpenAI-compatible server), `litellm_proxy`, `anthropic`, `gemini`, `openrouter`, `azure`, …; a judge names a provider by its name. The server calls it for server runs, and for local and SDK runs that do not bring their own judge key |
+| Default judge | `evalkit judge-default set --provider <name> --model M [--effort E] [--max-tokens N] [--param key=value ...]` | admin only; `evalkit judge-default show` prints it. The model is the name as the provider knows it. Options left out are not sent. Use a reproducibility-tested model |
 | Trace source | `evalkit trace-sources create <name> --url … --api-key-env VAR` | admin only to create; any user can import from it (see below) |
 | Shared workspace | `evalkit workspaces create <name>` | admin only |
 | Writer / reviewer | `evalkit workspaces members add <ws> <user> --role writer\|reviewer` | admin only |

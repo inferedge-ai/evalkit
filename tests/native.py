@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import JSONResponse
 
 from evalkit.api.app import create_app
+from evalkit.api.mcp.server import McpExtension
 from evalkit.config import (
     AuthConfig,
     BlobConfig,
@@ -18,6 +19,7 @@ from evalkit.config import (
     CostMapConfig,
     DbConfig,
     ServerConfig,
+    WorkerConfig,
 )
 from evalkit.contracts.cases import Case
 from evalkit.contracts.enums import DatasetKind, SyncSource
@@ -42,7 +44,7 @@ from evalkit.db.review import ReviewLog
 from evalkit.db.store import PgStore
 from evalkit.db.users import UserStore
 from evalkit.db.workspaces import WorkspaceStore
-from evalkit.store.base import CaseFile, Experiment, RunDetail, Selection
+from evalkit.store.base import CaseFile, Experiment, RunDetail, Selection, SyncResult
 from tests.fake_agents import JUDGE_URL, TEST_ENCRYPTION_KEY, TEST_ENV, fake_credentials
 from tests.fake_blob import DictBlobStore
 from tests.fake_harness import FakeHarness
@@ -79,6 +81,7 @@ def make_cfg(tmp_path) -> Config:
         blob=BlobConfig(url=f"file://{tmp_path}/blob"),
         cost_map=CostMapConfig(source=str(cost_map_path)),
         auth=AuthConfig(),
+        worker=WorkerConfig(embedded=False),
         encryption_key=TEST_ENCRYPTION_KEY,
         allow_private_endpoints=True,
     )
@@ -155,9 +158,9 @@ async def sync_cases(
     full: bool = False,
     kind: DatasetKind = DatasetKind.SUITE,
     actor: str = "admin",
-) -> None:
+) -> SyncResult:
     ws = await WorkspaceStore(env.session_factory, "default").get_by_name(workspace)
-    await env.store.sync(
+    return await env.store.sync(
         workspace=ws,
         dataset=dataset,
         kind=kind,
@@ -284,6 +287,7 @@ async def serve(
     *,
     user: str = "admin",
     extension_evaluators: Mapping[str, PythonEvaluator] | None = None,
+    mcp_extensions: Sequence[McpExtension] = (),
 ) -> AsyncIterator[httpx2.AsyncClient]:
     app = create_app(
         env.deps.cfg,  # type: ignore[arg-type]
@@ -293,6 +297,7 @@ async def serve(
         check_schema=False,
         holder=HOLDER,
         extension_evaluators=extension_evaluators,
+        mcp_extensions=mcp_extensions,
     )
     async with app.router.lifespan_context(app):
         transport = httpx2.ASGITransport(app=app)

@@ -45,11 +45,13 @@ from evalkit.client.sync import (
     always_from_disk,
     git_revision,
     resolve_path,
+    resolve_subfolder,
     sync_dataset,
 )
 from evalkit.config import DEFAULT_PORT, Config, LocalConfig, MissingEnvError, load_config
 from evalkit.contracts.cases import REGISTRY_FILENAME, CaseEvaluators, is_case_yaml
 from evalkit.contracts.enums import SyncSource
+from evalkit.contracts.notes import API_TYPE_NOTE, JUDGE_MODEL_NOTE
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.agents import AgentDefinition, Driver, driver, explicit, server_may_drive
 from evalkit.core.capabilities import sdk_capabilities
@@ -57,6 +59,7 @@ from evalkit.core.dataset_readme import README_FILENAME, parse_dataset_readme_fi
 from evalkit.core.fixtures import load_registries
 from evalkit.core.harness import HarnessClient
 from evalkit.core.importer import load_files
+from evalkit.core.judge import configure_litellm
 from evalkit.core.lint import fixture_findings
 from evalkit.core.lint import lint as lint_cases
 from evalkit.core.review import CaseState
@@ -87,7 +90,7 @@ harness_app = typer.Typer(no_args_is_help=True, help="Verify a client's Harness 
 users_app = typer.Typer(no_args_is_help=True, help="Manage server users (admin only).")
 skills_app = typer.Typer(no_args_is_help=True, help="Install the bundled agent skills.")
 contracts_app = typer.Typer(no_args_is_help=True, help="Export the bundled API contracts.")
-db_app = typer.Typer(no_args_is_help=True, help="Server database schema upgrades (server only).")
+db_app = typer.Typer(no_args_is_help=True, help="Server database schema migrations (server only).")
 review_app = typer.Typer(no_args_is_help=True, help="Request, give and read case reviews.")
 experiments_app = typer.Typer(no_args_is_help=True, help="List experiments.")
 app.add_typer(datasets_app, name="datasets")
@@ -115,6 +118,7 @@ def main(
     """evalkit — self-hosted agent evals. Runs execute here against your local agent;
     results land on the server."""
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    configure_litellm()
 
 
 def _active_connection() -> connection.Connection:
@@ -493,6 +497,10 @@ def lint(
         raise typer.Exit(code=1)
 
 
+def _echo_removed_from(target: str, removed: list[str]) -> None:
+    typer.echo(f"removed from {target}: " + ", ".join(removed))
+
+
 def _sync_and_report(
     dataset_dir: Path,
     *,
@@ -526,6 +534,30 @@ def _sync_and_report(
         f"overlays_applied={report['overlays_applied']}"
         + (" readme=updated" if report.get("readme_changed") else "")
     )
+    if report.get("removed"):
+        typer.echo(
+            f"removed {len(report['removed'])} case(s) no longer on disk: "
+            + ", ".join(report["removed"])
+        )
+    if report.get("missing"):
+        folder = resolve_subfolder(dataset_dir, subpath)
+        whole = f"evalkit sync {name}" + (
+            "" if workspace == _connection().username else f" --workspace {workspace}"
+        )
+        typer.echo(
+            f"{len(report['missing'])} case(s) are no longer under {folder}/: "
+            + ", ".join(report["missing"])
+            + f". Sync the whole dataset ({whole}) to remove or move them."
+        )
+    if report.get("removed_from"):
+        _echo_removed_from(report["removed_from"]["target"], report["removed_from"]["cases"])
+    if report.get("promoted_to"):
+        typer.echo(
+            f"approved before, back in {report['promoted_to']['target']}: "
+            + ", ".join(report["promoted_to"]["cases"])
+        )
+    for item in report.get("not_promoted") or []:
+        typer.echo(f"approved before, not back in the target: {item['case']} ({item['reason']})")
     review = report.get("review") or {}
     if review.get("now_unreviewed"):
         typer.echo(
@@ -818,7 +850,9 @@ def run(
     model: str = typer.Option(None, "--model", help="Model override (if the harness accepts it)."),
     resume: int = typer.Option(None, "--resume", help="Resume an experiment by id."),
     judge_model: str | None = typer.Option(
-        None, "--judge-model", help="Judge model for this experiment; default: the server's."
+        None,
+        "--judge-model",
+        help=f"Judge model for this experiment; default: the server's. {JUDGE_MODEL_NOTE}",
     ),
     judge_provider: str | None = typer.Option(
         None,
@@ -835,6 +869,11 @@ def run(
         None,
         "--judge-api-key-env",
         help="The env var holding the key for --judge-base-url. Never stored.",
+    ),
+    judge_api_type: str | None = typer.Option(
+        None,
+        "--judge-api-type",
+        help=f"With --judge-base-url, how to call it. Default: openai. {API_TYPE_NOTE}",
     ),
     judge_effort: str | None = typer.Option(None, "--judge-effort", help="Judge reasoning effort."),
     evaluation_concurrency: int | None = typer.Option(
@@ -888,7 +927,9 @@ def run(
             fixtures_dir=local.fixtures,
         )
     dataset_slug = slug(resolved.ref)
-    judge = _judge_override(judge_model, judge_provider, judge_base_url, judge_effort)
+    judge = _judge_override(
+        judge_model, judge_provider, judge_base_url, judge_api_type, judge_effort
+    )
     judge_key = _judge_api_key(judge, judge_api_key_env, resuming=resume is not None)
     if route is Driver.SERVER:
         exp_id = _run_on_server(
@@ -960,17 +1001,34 @@ def _env_value(name: str) -> str:
     return os.environ[name]
 
 
+ENDPOINT_JUDGE_SETTINGS = (
+    "provider",
+    "base_url",
+    "api_type",
+    "reasoning_effort",
+    "max_tokens",
+    "params",
+)
+
+
 def _judge_override(
-    model: str | None, provider: str | None, base_url: str | None, effort: str | None
+    model: str | None,
+    provider: str | None,
+    base_url: str | None,
+    api_type: str | None,
+    effort: str | None,
 ) -> dict | None:
     if provider is not None and base_url is not None:
         raise ApiError("pass --judge-provider or --judge-base-url, not both")
+    if api_type is not None and base_url is None:
+        raise ApiError("--judge-api-type goes with --judge-base-url")
     changes = {
         key: value
         for key, value in {
             "model": model,
             "provider": provider,
             "base_url": base_url,
+            "api_type": api_type,
             "reasoning_effort": effort,
         }.items()
         if value is not None
@@ -980,7 +1038,7 @@ def _judge_override(
     found = _client().get_if_found("/api/judge-default")
     current = found.json() if found is not None else {}
     if provider is not None or base_url is not None:
-        current = {k: v for k, v in current.items() if k not in ("provider", "base_url")}
+        current = {k: v for k, v in current.items() if k not in ENDPOINT_JUDGE_SETTINGS}
     return {**current, **changes}
 
 
@@ -1623,6 +1681,22 @@ def serve(
     server_commands.serve(cfg, host, port or cfg.server.port)
 
 
+@app.command()
+def worker(
+    config: Path = typer.Option(Path("config.yaml"), "--config", help="Path to config.yaml."),
+):
+    """Run the evalkit job worker as its own process: it stores agents' app runs on
+    their schedules. Set worker.embedded: false in the server's config so that
+    `evalkit serve` runs no worker of its own. It needs the same config and
+    environment as the server, and the schema `evalkit db upgrade` applies.
+
+    Example: evalkit worker --config /etc/evalkit/config.yaml
+    """
+    if server_commands is None:
+        raise ApiError("`evalkit worker` needs the server extra — pip install 'evalkit-py[server]'")
+    server_commands.worker(_server_config(config))
+
+
 @db_app.command("upgrade")
 def db_upgrade(
     config: Path = typer.Option(Path("config.yaml"), "--config", help="Path to config.yaml."),
@@ -1638,6 +1712,28 @@ def db_upgrade(
         )
     server_commands.db_upgrade(_server_config(config), revision)
     typer.echo(f"migrations applied up to {revision}")
+
+
+@db_app.command("downgrade")
+def db_downgrade(
+    config: Path = typer.Option(Path("config.yaml"), "--config", help="Path to config.yaml."),
+    revision: str = typer.Option(
+        ...,
+        "--revision",
+        help="Go back to this revision, e.g. 0025, or <branch>@base to remove a package's branch.",
+    ),
+):
+    """Undo schema migrations down to a revision. Drops the tables and columns the
+    undone migrations added, with their data: back up the database first.
+
+    Example: evalkit db downgrade --config /etc/evalkit/config.yaml --revision billing@base
+    """
+    if server_commands is None:
+        raise ApiError(
+            "`evalkit db downgrade` needs the server extra — pip install 'evalkit-py[server]'"
+        )
+    server_commands.db_downgrade(_server_config(config), revision)
+    typer.echo(f"migrations undone down to {revision}")
 
 
 @db_app.command("rekey")
@@ -1721,6 +1817,8 @@ def _post_decision(dataset: str, case_id: str, action: str, comment: str | None)
     body = {"action": action, "comment": comment}
     result = _client().post(f"{_case_path(dataset, case_id)}/review", json=body).json()
     typer.echo(f"{case_id}: {result['state']}")
+    if result.get("removed_from"):
+        _echo_removed_from(result["removed_from"]["target"], result["removed_from"]["cases"])
     _echo_link(_case_url(dataset, case_id))
 
 

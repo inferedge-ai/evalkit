@@ -1,7 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.core.agents import AgentDefinition
-from evalkit.credentials import Kind
+from evalkit.credentials import Kind, ProviderJudge
 from evalkit.db.agents import AgentStore
 from evalkit.db.crypto import SecretBox
 from evalkit.db.evaluators import RemoteEvaluatorStore
@@ -13,7 +13,7 @@ class StoredKeys:
     def __init__(
         self,
         keys: dict[tuple[Kind, str], tuple[str, str]],
-        providers: dict[str, tuple[str, str | None]] | None = None,
+        providers: dict[str, ProviderJudge] | None = None,
     ):
         self._keys = keys
         self._providers = providers or {}
@@ -25,7 +25,7 @@ class StoredKeys:
         key, stored_url = stored
         return key if url is None or url == stored_url else None
 
-    def provider_judge(self, name: str) -> tuple[str, str | None]:
+    def provider_judge(self, name: str) -> ProviderJudge:
         if name not in self._providers:
             raise UnknownLlmProvider(name)
         return self._providers[name]
@@ -35,7 +35,7 @@ class NoKeysLoaded:
     def key_for(self, kind: Kind, ref: str, url: str | None = None) -> str | None:
         raise RuntimeError("server keys are loaded per experiment with KeyLoader.load")
 
-    def provider_judge(self, name: str) -> tuple[str, str | None]:
+    def provider_judge(self, name: str) -> ProviderJudge:
         raise RuntimeError("server keys are loaded per experiment with KeyLoader.load")
 
 
@@ -69,14 +69,18 @@ class KeyLoader:
         sealed = await self._agents.sealed_key(agent.ref)
         return self._open(sealed) if sealed is not None else None
 
-    async def provider_judges(self, name: str | None) -> dict[str, tuple[str, str | None]]:
+    async def provider_judges(self, name: str | None) -> dict[str, ProviderJudge]:
         if name is None:
             return {}
         endpoint = await self._providers.active_endpoint(name)
         if endpoint is None:
             return {}
-        base_url, sealed = endpoint
-        return {name: (base_url, self._open(sealed) if sealed is not None else None)}
+        base_url, sealed, api_type = endpoint
+        return {
+            name: ProviderJudge(
+                base_url, self._open(sealed) if sealed is not None else None, api_type
+            )
+        }
 
     async def load(self, agent: AgentDefinition, judge_provider: str | None) -> StoredKeys:
         keys: dict[tuple[Kind, str], tuple[str, str]] = {}
