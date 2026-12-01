@@ -1050,6 +1050,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#stored-app-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stored app runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checking-a-session" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1396,6 +1407,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#stored-app-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stored app runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checking-a-session" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1732,6 +1754,22 @@ agent keeps its own store and you would rather not add an exporter.</p>
 </tbody>
 </table>
 <p>The trajectory drops messages with any other role, along with their tool calls. <code>evalkit traces check</code> warns on its <code>llm</code> line and names the unknown roles it found.</p>
+<h2 id="stored-app-runs">Stored app runs<a class="headerlink" href="#stored-app-runs" title="Permanent link">&para;</a></h2>
+<p>The server stores the <a href="../concepts/#app-run">app runs</a> of every agent that sends traces.</p>
+<ul>
+<li>On the agent's schedule, every 5 minutes by default, it looks at the sessions that received spans since its last pass.</li>
+<li>It stores each <a href="../concepts/#trace-span-session">settled</a> session that is not an eval run: the trajectory as ATIF, and the run's gauge readings (tokens, cost, duration, tool calls, errored tool calls, subagents, turns).</li>
+<li>The run's page shows the readings under the header. <code>GET /api/agents/{agent}/runs/{run_id}/evaluations</code> returns them.</li>
+<li>The first pass for an agent goes back one day.</li>
+<li>When the worker was busy or down at a scheduled minute, the pass runs as soon as the worker checks the schedules again: one pass per agent, for schedules missed in the last 24 hours.</li>
+<li>The agent's form sets both: "App runs schedule" is a cron expression of five fields, in UTC, and "Store app runs since" is where the first pass starts. On the CLI they are <code>--app-runs-cron</code> and <code>--app-runs-since</code> of <code>evalkit agents create</code> and <code>evalkit agents edit</code>. <code>evalkit agents show</code> prints how far the agent's app runs are stored. Setting an earlier "Store app runs since" later makes the next pass go back to it.</li>
+<li>A session that gets more spans after it was stored is stored again once it has settled: the next pass replaces its trajectory and gauge readings. A session with no new spans is left as it is.</li>
+<li>One pass gets 10 minutes. A pass that needs longer is stopped: the sessions it stored stay stored and the next pass carries on. A scheduled import it cut off shows as failed on the Import tab, and the next pass continues that import from where it stopped.</li>
+<li>When the server fails to store one run, it stores that run without a trajectory, with the error as the reason, and carries on with the others. After three failures in a row it stops and tries again on the next pass. A run that fails again in a later pass that stored at least one other run keeps its error note, gets trajectory status <code>invalid</code> and is not read again. A pass that stored nothing, for example while blob storage is down, gives up no run and the next pass tries them all again.</li>
+<li>A session that cannot be read as a trajectory is stored without one, with the reason: most often the agent's mapping does not fit its spans. Fix the mapping, then set "Store app runs since" to an earlier time: the next pass reads those sessions again and fills in their trajectories and gauges.</li>
+<li>For an agent with a <a href="#importing-history-from-a-trace-source">trace source</a>, each pass first imports the agent's new traces from it, then stores their sessions. The import shows on the agent's Import tab as "by schedule". It starts 15 minutes before the previous scheduled import ended, so traces that reached the trace source late are picked up; the first one goes back one day. One scheduled import reads at most 6 hours of traces, so a long gap is caught up over several passes. A pass starts no import while another one is running for the agent. The agent needs an active mapping with a session id.</li>
+</ul>
+<p>A shared agent that serves its own trajectories through the Harness API has its app runs stored too: see <a href="../harness-api/#stored-app-runs">Stored app runs of a harness agent</a>.</p>
 <h2 id="checking-a-session">Checking a session<a class="headerlink" href="#checking-a-session" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>traces<span class="w"> </span>check<span class="w"> </span>myagent-sdk<span class="w"> </span>&lt;session<span class="w"> </span>id&gt;
 </code></pre></div>

@@ -1079,7 +1079,7 @@
 
 
 <h1 id="mcp">MCP<a class="headerlink" href="#mcp" title="Permanent link">&para;</a></h1>
-<p>The server is also an MCP server at <code>http://localhost:8020/mcp</code> (streamable HTTP). An agent connected to it can read every agent's runs and trajectories, and every experiment's scores. It cannot change anything.</p>
+<p>The server is also an MCP server at <code>http://localhost:8020/mcp</code> (streamable HTTP). An agent connected to it can read every agent's runs and trajectories, and every experiment's scores. The tools below only read: none of them changes anything.</p>
 <h2 id="connect">Connect<a class="headerlink" href="#connect" title="Permanent link">&para;</a></h2>
 <p>With an evalkit login token (<code>evalkit login</code> stores it in <code>~/.evalkit/config.toml</code>):</p>
 <div class="highlight"><pre><span></span><code>claude<span class="w"> </span>mcp<span class="w"> </span>add<span class="w"> </span>--transport<span class="w"> </span>http<span class="w"> </span>evalkit<span class="w"> </span>http://localhost:8020/mcp<span class="w"> </span>--header<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$EVALKIT_TOKEN</span><span class="s2">"</span>

@@ -1083,7 +1083,7 @@
 
 
 <h1 id="server-config-configyaml">Server config: <code>config.yaml</code><a class="headerlink" href="#server-config-configyaml" title="Permanent link">&para;</a></h1>
-<p><code>config.yaml</code> configures one evalkit server. <code>evalkit serve</code> and <code>evalkit db upgrade</code> read it (<code>--config</code>, default <code>./config.yaml</code>) and load the <code>.env</code> beside it; the environment wins. It is not <code>evalkit.yaml</code>, the developer config (<a href="../config/">Config</a>).</p>
+<p><code>config.yaml</code> configures one evalkit server. <code>evalkit serve</code>, <code>evalkit db upgrade</code> and <code>evalkit db downgrade</code> read it (<code>--config</code>, default <code>./config.yaml</code>) and load the <code>.env</code> beside it; the environment wins. It is not <code>evalkit.yaml</code>, the developer config (<a href="../config/">Config</a>).</p>
 <p>Any value can be <code>env:NAME</code> (required) or <code>env:NAME:&lt;default&gt;</code>. Unknown keys fail the start.</p>
 <p><code>evalkit init-server</code> writes one for a single machine, with a smaller database pool than the defaults below.</p>
 <h2 id="database-pool-and-scoring">Database pool and scoring<a class="headerlink" href="#database-pool-and-scoring" title="Permanent link">&para;</a></h2>
@@ -1126,6 +1126,7 @@
 <ul>
 <li>One server holds at most <code>pool_size + max_overflow</code> connections.</li>
 <li>Keep <code>(pool_size + max_overflow) × servers</code> well under Postgres <code>max_connections</code> (<code>100</code> on a stock Postgres), with room for migrations and <code>psql</code>. Ten servers at the defaults need 300 and fail with <code>FATAL: sorry, too many clients already</code>.</li>
+<li>The job worker inside each server opens its own connections: <code>worker.concurrency + 3</code>. That is 5 at the default; count them too.</li>
 <li>Keep <code>evaluation_concurrency</code> under <code>pool_size</code>: each run being scored holds a connection while it saves.</li>
 <li>The CLI and the SDK retry a <code>503</code>. A server run does not; if one fails for lack of a connection, <code>evalkit evaluate &lt;experiment&gt;</code> finishes it.</li>
 </ul>
@@ -1173,6 +1174,26 @@
 <td><code>runner.evaluation_concurrency</code></td>
 <td><code>16</code></td>
 <td>See <a href="#database-pool-and-scoring">Database pool and scoring</a>.</td>
+</tr>
+<tr>
+<td><code>worker.embedded</code></td>
+<td><code>true</code></td>
+<td>The server runs the job worker that <a href="../tracing/#stored-app-runs">stores app runs</a>. Set it to <code>false</code> and run <code>evalkit worker --config config.yaml</code> as its own process to keep jobs away from API requests. With <code>false</code> and no such process, no job runs.</td>
+</tr>
+<tr>
+<td><code>worker.concurrency</code></td>
+<td><code>2</code></td>
+<td>Jobs one worker runs at once. The worker opens this many Postgres connections plus 3. See <a href="#database-pool-and-scoring">Database pool and scoring</a>.</td>
+</tr>
+<tr>
+<td><code>worker.delete_jobs</code></td>
+<td><code>never</code></td>
+<td>Which finished jobs the worker deletes from <code>procrastinate_jobs</code> at once: <code>never</code>, <code>successful</code> or <code>always</code>. Kept jobs show what ran and when.</td>
+</tr>
+<tr>
+<td><code>worker.job_retention_hours</code></td>
+<td><code>168</code></td>
+<td>A daily job deletes finished jobs older than this.</td>
 </tr>
 <tr>
 <td><code>cost_map.source</code></td>
