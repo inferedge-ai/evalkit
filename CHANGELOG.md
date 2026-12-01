@@ -2,7 +2,7 @@
 
 ## 0.10.0
 
-_Released 2026-11-30._ The server now stores app runs on a schedule, for
+_Released 2026-12-01._ The server now stores app runs on a schedule, for
 agents that send traces and for shared harness agents, through a new job
 queue. The judge calls its model through LiteLLM, so it works with more
 providers, and packages that extend evalkit can add MCP tools, run-page
