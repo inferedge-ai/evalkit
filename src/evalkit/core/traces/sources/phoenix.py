@@ -17,7 +17,8 @@ from evalkit.core.traces.sources.base import (
 OPENINFERENCE_KIND = "openinference.span.kind"
 TRACE_FILTER_MIN_VERSION = (20, 12)
 # Without a start time Phoenix runs the filter over the whole project, which on a
-# large one takes minutes.
+# large one takes minutes. Phoenix still refuses a bad filter when no trace falls
+# in the window, so an empty window is enough.
 FILTER_PROBE_WINDOW = timedelta(hours=1)
 
 
