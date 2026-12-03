@@ -75,17 +75,19 @@ async def test_flow_08_cases_an_sdk_run_is_running_show_as_running(env):
     async with httpx2.AsyncClient(
         base_url=srv.base_url, headers={"Authorization": f"Bearer {token}"}
     ) as client:
-        for _ in range(500):
-            started = [m for line in lines if (m := re.match(r"experiment (\d+)", line))]
-            if started:
-                exp = (await client.get(f"/api/experiments/{started[0].group(1)}")).json()
-                states = sorted(exp["case_states"].values())
-                if "running" in states:
-                    break
-            await asyncio.sleep(0.02)
-        assert states == ["pending", "running"]
-        gate.set()
-        result = await sdk_run
+        try:
+            for _ in range(500):
+                started = [m for line in lines if (m := re.match(r"experiment (\d+)", line))]
+                if started:
+                    exp = (await client.get(f"/api/experiments/{started[0].group(1)}")).json()
+                    states = sorted(exp["case_states"].values())
+                    if "running" in states:
+                        break
+                await asyncio.sleep(0.02)
+            assert states == ["pending", "running"]
+        finally:
+            gate.set()
+            result = await sdk_run
         exp = (await client.get(f"/api/experiments/{result.experiment_id}")).json()
     assert "running" not in exp["case_states"].values()
 

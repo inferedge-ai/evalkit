@@ -418,7 +418,7 @@ async def _record_one(
     client: HarnessClient,
     caps: Capabilities,
     driven: DrivenRun,
-    holder: str | None,
+    holder: str,
 ) -> str | None:
     agent = client.agent
     used = await deps.store.harness_run_id_used(exp.id, driven.harness_run_id)

@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -231,7 +231,12 @@ async def _compare_and_set(
         )
         .execution_options(synchronize_session=False)
     )
-    return result.rowcount == 1  # type: ignore[attr-defined]
+    if result.rowcount != 1:  # type: ignore[attr-defined]
+        return False
+    await session.execute(
+        delete(models.ExperimentRunStart).where(models.ExperimentRunStart.experiment_id == exp_id)
+    )
+    return True
 
 
 async def _has_pending_runs(session: AsyncSession, exp_id: int) -> bool:

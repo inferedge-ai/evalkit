@@ -299,22 +299,20 @@ DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE = (
 
 
 @pytest.mark.parametrize(
-    ("repetitions", "runs", "running", "state"),
+    ("repetitions", "runs", "state"),
     [
-        (2, [], False, "pending"),
-        (2, [], True, "running"),
-        (2, [LIVE], False, "pending"),
-        (3, [DONE], False, "ran"),
-        (3, [DONE], True, "running"),
-        (2, [DONE, LIVE], False, "ran"),
-        (2, [DONE, FAILED_WITH_OUTPUT], False, "ran"),
-        (2, [DONE, FAILED_NO_OUTPUT], False, "evaluated"),
-        (2, [FAILED_NO_OUTPUT, FAILED_NO_OUTPUT], False, "evaluated"),
-        (2, [DONE, DONE], False, "evaluated"),
+        (2, [], "pending"),
+        (2, [LIVE], "pending"),
+        (3, [DONE], "ran"),
+        (2, [DONE, LIVE], "ran"),
+        (2, [DONE, FAILED_WITH_OUTPUT], "ran"),
+        (2, [DONE, FAILED_NO_OUTPUT], "evaluated"),
+        (2, [FAILED_NO_OUTPUT, FAILED_NO_OUTPUT], "evaluated"),
+        (2, [DONE, DONE], "evaluated"),
     ],
 )
-def test_case_state_table(repetitions, runs, running, state):
-    assert case_state(repetitions, runs, running) == state
+def test_case_state_table(repetitions, runs, state):
+    assert case_state(repetitions, runs) == state
 
 
 async def test_list_scores_uses_the_scorecard_bucket_rules(session_factory, experiments):

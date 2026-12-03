@@ -102,23 +102,27 @@ async def test_canonical_agent_rejects_capabilities_and_unknown_names(api):
 
 async def test_a_started_run_shows_its_case_running_until_its_result_lands(api):
     client, _ = api
-    exp_id = (await create(client)).json()["id"]
+    exp_id = (await create(client, repetitions=2)).json()["id"]
+
+    async def summary() -> dict:
+        return (await client.get(f"/api/experiments/{exp_id}")).json()
 
     async def states() -> dict:
-        return (await client.get(f"/api/experiments/{exp_id}")).json()["case_states"]
+        return (await summary())["case_states"]
 
-    async def start(case_id: str, holder: str = HOLDER):
-        body = {"case_id": case_id, "repetition": 1, "holder": holder}
+    async def start(case_id: str, repetition: int = 1, holder: str = HOLDER):
+        body = {"case_id": case_id, "repetition": repetition, "holder": holder}
         return await client.post(f"/api/experiments/{exp_id}/run-starts", json=body)
 
     assert (await start("case-1")).status_code == 200
     assert (await start("case-2")).status_code == 200
     assert await states() == {"case-1": "running", "case-2": "running"}
-    summary = (await client.get(f"/api/experiments/{exp_id}")).json()
-    assert summary["progress"]["ran"] == 0
+    assert (await summary())["progress"]["ran"] == 0
 
     unpinned = await start("case-9")
     assert unpinned.status_code == 400 and "not pinned" in unpinned.json()["detail"]
+    beyond = await start("case-1", repetition=3)
+    assert beyond.status_code == 400 and "outside 1..2" in beyond.json()["detail"]
     assert (await start("case-1", holder="cli:admin@old-laptop:9")).status_code == 409
 
     run = {
@@ -136,11 +140,14 @@ async def test_a_started_run_shows_its_case_running_until_its_result_lands(api):
     )
     assert recorded.status_code == 200, recorded.text
     assert await states() == {"case-1": "ran", "case-2": "running"}
+    assert (await start("case-1", repetition=2)).status_code == 200
+    assert await states() == {"case-1": "running", "case-2": "running"}
+    assert (await summary())["progress"]["ran"] == 1
 
     failed = {"status": "failed", "holder": HOLDER, "error": "laptop closed"}
     assert (await client.patch(f"/api/experiments/{exp_id}", json=failed)).status_code == 200
     assert await states() == {"case-1": "ran", "case-2": "pending"}
-    resumed = {"status": "running", "holder": "cli:admin@laptop:2"}
+    resumed = {"status": "running", "holder": HOLDER}
     assert (await client.patch(f"/api/experiments/{exp_id}", json=resumed)).status_code == 200
     assert await states() == {"case-1": "ran", "case-2": "pending"}
 

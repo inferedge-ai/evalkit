@@ -370,3 +370,23 @@ test("a case the runner has started shows as running, with no run to open yet", 
     screen.queryByRole("link", { name: "refund-policy" }),
   ).not.toBeInTheDocument();
 });
+
+test("a case running its next repetition keeps the link to the run that finished", async () => {
+  stubServer((url) =>
+    url.endsWith("/api/experiments/12")
+      ? Response.json({
+          ...experiment,
+          status: "running",
+          case_states: { "refund-policy": "running" },
+        })
+      : url.endsWith("/api/experiments/12/cases")
+        ? Response.json([refundPolicy])
+        : url.endsWith("/api/experiments/12/scorecard")
+          ? Response.json(scored)
+          : undefined,
+  );
+  openExperiment();
+  const link = await screen.findByRole("link", { name: "refund-policy" });
+  const cell = link.closest("[role='gridcell']") as HTMLElement;
+  expect(within(cell).getByText("running")).toBeInTheDocument();
+});

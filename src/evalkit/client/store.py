@@ -94,6 +94,7 @@ class HttpStore:
         await self._api.post(
             f"/api/experiments/{exp_id}/run-starts",
             json={"case_id": case_id, "repetition": repetition, "holder": holder},
+            retry=True,
         )
 
     async def record_run(
