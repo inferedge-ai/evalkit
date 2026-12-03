@@ -84,6 +84,19 @@ async def test_async_retries_a_503_then_returns_200(waits):
     assert waits == [1.0]
 
 
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [(httpx2.Response(503), "503"), (httpx2.ConnectError("refused"), "ConnectError")],
+)
+async def test_a_retry_is_logged_with_its_reason(waits, caplog, outcome, reason):
+    async with async_client([outcome], []) as client:
+        await client.get("/x")
+    [record] = caplog.records
+    assert record.levelname == "WARNING"
+    assert "GET http://t/x" in record.getMessage()
+    assert reason in record.getMessage()
+
+
 def test_sync_gives_up_after_total_and_returns_last_503(waits):
     seen: list[str] = []
     with sync_client([httpx2.Response(503)] * 10, seen) as client:

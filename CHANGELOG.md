@@ -5,10 +5,11 @@
 - **Server**, **CLI:** Every call evalkit makes to read from an agent harness
   (run status, trajectory, run list, files, capabilities) now retries twice,
   with backoff, when the harness answers 429, 500, 502, 503 or 504, drops the
-  connection, or cannot be reached. Before, only stored app runs retried; one
-  502 while polling a run failed the whole experiment. Starting and stopping a
-  run are not retried. A read that times out after 60 seconds is no longer
-  retried for stored app runs.
+  connection, or cannot be reached. Before, only stored app runs retried on
+  those answers, so one 502 while polling a run failed the whole experiment.
+  Starting and stopping a run are not retried. A read that times out after 60
+  seconds is not retried, for stored app runs too. Each retry logs a warning
+  naming the request and the reason.
 
 ## 0.10.0
 
