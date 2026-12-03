@@ -88,6 +88,14 @@ class HttpStore:
         )
         return resp.json()["used"]
 
+    async def record_run_start(
+        self, exp_id: int, case_id: str, repetition: int, holder: str
+    ) -> None:
+        await self._api.post(
+            f"/api/experiments/{exp_id}/run-starts",
+            json={"case_id": case_id, "repetition": repetition, "holder": holder},
+        )
+
     async def record_run(
         self,
         exp_id: int,

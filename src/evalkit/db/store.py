@@ -94,6 +94,13 @@ class PgStore:
         async with self._session() as s:
             return await runs.harness_run_id_used(s, exp_id, harness_run_id)
 
+    async def record_run_start(
+        self, exp_id: int, case_id: str, repetition: int, holder: str
+    ) -> None:
+        async with self._session() as s:
+            await runs.record_run_start(s, exp_id, case_id, repetition, holder)
+            await s.commit()
+
     async def record_run(
         self,
         exp_id: int,

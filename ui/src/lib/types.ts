@@ -232,7 +232,7 @@ export interface ExperimentListItem extends Experiment {
   avg_latency_ms: number | null;
 }
 
-export type CaseRunState = "pending" | "ran" | "evaluated";
+export type CaseRunState = "pending" | "running" | "ran" | "evaluated";
 
 export interface ExperimentInfo extends Experiment {
   progress: Progress;

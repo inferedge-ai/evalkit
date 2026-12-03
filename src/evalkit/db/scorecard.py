@@ -118,7 +118,9 @@ class RunFacts(NamedTuple):
     evaluated: bool
 
 
-def case_state(repetitions: int, runs: list[RunFacts]) -> RunState:
+def case_state(repetitions: int, runs: list[RunFacts], running: bool) -> RunState:
+    if running:
+        return "running"
     finished = [run for run in runs if run.finished]
     if not finished:
         return "pending"
@@ -169,9 +171,29 @@ async def _case_facts(
         facts.setdefault((exp_id, case_id), []).append(
             RunFacts(RunStatus(status) in FINISHED, bool(scorable), bool(evaluated))
         )
+    running = set(
+        (
+            await session.execute(
+                select(models.ExperimentRunStart.experiment_id, Case.case_id)
+                .join(Case, Case.id == models.ExperimentRunStart.case_ref)
+                .join(
+                    models.Experiment,
+                    models.Experiment.id == models.ExperimentRunStart.experiment_id,
+                )
+                .where(
+                    models.ExperimentRunStart.experiment_id.in_(exp_ids),
+                    models.Experiment.lease_holder == models.ExperimentRunStart.holder,
+                )
+            )
+        ).all()
+    )
     out: dict[int, dict[str, RunState]] = {exp_id: {} for exp_id in exp_ids}
     for exp_id, case_id in pinned.all():
-        out[exp_id][case_id] = case_state(repetitions[exp_id], facts.get((exp_id, case_id), []))
+        out[exp_id][case_id] = case_state(
+            repetitions[exp_id],
+            facts.get((exp_id, case_id), []),
+            (exp_id, case_id) in running,
+        )
     return out, facts
 
 
@@ -190,7 +212,7 @@ def _progress(states: dict[str, RunState], errored: dict[str, Errored]) -> Progr
     kinds = [errored.get(case_id) for case_id in states]
     return Progress(
         total=len(states),
-        ran=sum(1 for s in states.values() if s != "pending"),
+        ran=sum(1 for s in states.values() if s in ("ran", "evaluated")),
         evaluated=sum(1 for s in states.values() if s == "evaluated"),
         errored=kinds.count("all"),
         partly_errored=kinds.count("some"),

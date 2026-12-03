@@ -83,6 +83,33 @@ def test_flow_06_shared_run_lives_in_the_shared_workspace(cli):
         assert missing.status_code == 404
 
 
+def wait_for_states(client, exp_id: int, running: int) -> dict:
+    for _ in range(500):
+        body = client.get(f"/api/experiments/{exp_id}").json()
+        if list(body["case_states"].values()).count("running") == running:
+            return body
+        time.sleep(0.02)
+    raise AssertionError(f"experiment {exp_id} case states stuck at {body['case_states']}")
+
+
+def test_flow_06_cases_the_server_is_running_show_as_running(cli):
+    shared_dataset(cli, "rn6", "rn6-1", "rn6-2", "rn6-3")
+    fake = cli.live.fake
+    fake.complete_after_polls = 10**9
+    try:
+        with api(cli.live, "alice") as alice:
+            body = {"dataset": "rn6@dev", "agent": "ouragent@dev"}
+            exp_id = alice.post("/api/experiments", json=body).json()["id"]
+            body = wait_for_states(alice, exp_id, running=2)
+            assert sorted(body["case_states"].values()) == ["pending", "running", "running"]
+            assert body["progress"]["ran"] == 0
+            fake.complete_after_polls = 0
+            done = wait(alice, exp_id)
+            assert set(done["case_states"].values()) == {"evaluated"}
+    finally:
+        fake.complete_after_polls = 0
+
+
 def test_flow_06_only_members_start_experiments_in_a_shared_workspace(cli):
     shared_dataset(cli, "mb6", "mb6-1")
     body = {"dataset": "mb6@dev", "agent": "ouragent@dev"}

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Web UI:** The case list on an experiment's page shows **running** for each
+  case whose run has started and not finished, beside **not run**, **ran, not
+  evaluated** and **evaluated**. `GET /api/experiments/{id}` returns `running`
+  in `case_states`, and `progress.ran` no longer counts those cases. Server
+  runs, `evalkit run` and SDK runs report each start through the new
+  `POST /api/experiments/{id}/run-starts` (`case_id`, `repetition`,
+  `holder`), which answers 409 to a runner that no longer holds the lease. A
+  case started by a runner that has since lost the lease shows **not run**
+  again. Migration 0029 adds the `experiment_run_starts` table; run
+  `evalkit db upgrade` before the server starts. The CLI and SDK call the new
+  endpoint, so they need a server with this change.
+
 ## 0.10.0
 
 _Released 2026-12-01._ The server now stores app runs on a schedule, for

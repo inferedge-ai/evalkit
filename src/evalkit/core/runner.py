@@ -617,7 +617,7 @@ async def missing_local_keys(
     return lines
 
 
-async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str | None = None) -> None:
+async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str) -> None:
     exp = await deps.store.get_experiment(exp_id)
     agent = await _agent_for(deps, exp)
     client = HarnessClient(
@@ -641,6 +641,7 @@ async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str | None = N
 
         async def bounded(case: CaseView, repetition: int) -> None:
             async with semaphore:
+                await deps.store.record_run_start(exp.id, case.case_id, repetition, holder)
                 driven = await _drive_one(deps, exp, client, caps, case, repetition, model)
             reported_models.append(await _record_one(deps, exp, client, caps, driven, holder))
 

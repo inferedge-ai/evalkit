@@ -1,3 +1,6 @@
+import asyncio
+import re
+
 import httpx2
 import sqlalchemy as sa
 from typer.testing import CliRunner
@@ -42,6 +45,49 @@ def runs_browser(srv) -> list[dict]:
         headers={"Authorization": f"Bearer {token}"},
     )
     return resp.json()["runs"]
+
+
+async def test_flow_08_cases_an_sdk_run_is_running_show_as_running(env):
+    srv, _, provider = env
+    gate = asyncio.Event()
+
+    async def task(input: dict) -> str:
+        await gate.wait()
+        return "42"
+
+    lines: list[str] = []
+    sdk_run = asyncio.create_task(
+        arun_experiment(
+            dataset="finance",
+            workspace="canonical",
+            agent="sdk",
+            task=task,
+            concurrency=1,
+            tracer_provider=provider,
+            poll_interval=0.2,
+            progress=lines.append,
+        )
+    )
+    token = httpx2.post(
+        f"{srv.base_url}/api/auth/login", json={"username": "admin", "password": "hunter2-pw"}
+    ).json()["token"]
+    states: list[str] = []
+    async with httpx2.AsyncClient(
+        base_url=srv.base_url, headers={"Authorization": f"Bearer {token}"}
+    ) as client:
+        for _ in range(500):
+            started = [m for line in lines if (m := re.match(r"experiment (\d+)", line))]
+            if started:
+                exp = (await client.get(f"/api/experiments/{started[0].group(1)}")).json()
+                states = sorted(exp["case_states"].values())
+                if "running" in states:
+                    break
+            await asyncio.sleep(0.02)
+        assert states == ["pending", "running"]
+        gate.set()
+        result = await sdk_run
+        exp = (await client.get(f"/api/experiments/{result.experiment_id}")).json()
+    assert "running" not in exp["case_states"].values()
 
 
 async def test_flow_08_sdk_run_stamps_spans_scores_and_lists_sessions(env):

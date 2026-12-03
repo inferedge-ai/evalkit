@@ -616,6 +616,21 @@ class ExperimentRun(AuditMixin, Base):
     agent_run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id"))
 
 
+class ExperimentRunStart(AuditMixin, Base):
+    __tablename__ = "experiment_run_starts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["experiment_id", "case_ref"],
+            ["experiment_cases.experiment_id", "experiment_cases.case_ref"],
+        ),
+    )
+
+    experiment_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    case_ref: Mapped[int] = mapped_column(Integer, primary_key=True)
+    repetition: Mapped[int] = mapped_column(Integer, primary_key=True)
+    holder: Mapped[str] = mapped_column(String(255))
+
+
 class Evaluation(AuditMixin, Base):
     __tablename__ = "evaluations"
     __table_args__ = (

@@ -1,5 +1,7 @@
 import hashlib
 import os
+import threading
+import time
 
 import httpx2
 
@@ -220,3 +222,45 @@ def test_flow_07_code_driven_agent_is_refused(env, tmp_path, monkeypatch, harnes
     result = run_cli("run", "finance", "--agent", "sdk", code=1)
     assert "sdk@admin is a code-driven agent (no harness_url)" in result.output
     assert "evalkit.sdk.run_experiment" in result.output
+
+
+def experiments_of(dataset: str) -> list[dict]:
+    resp = httpx2.get(
+        f"{os.environ['EVALKIT_SERVER_URL']}/api/datasets/{dataset}/experiments",
+        headers={"Authorization": f"Bearer {os.environ['EVALKIT_TOKEN']}"},
+    )
+    return [] if resp.status_code == 404 else resp.json()
+
+
+def test_flow_07_cases_a_local_run_is_driving_show_as_running(
+    env, tmp_path, monkeypatch, harness_url, fake_harness
+):
+    write_local_config(tmp_path, harness_url)
+    write_cases(tmp_path, "flow07r", "r-a", "r-b", "r-c")
+    monkeypatch.chdir(tmp_path)
+    fake_harness.complete_after_polls = 10**9
+    finished = {}
+    cli_run = threading.Thread(
+        target=lambda: finished.update(
+            result=runner.invoke(cli_app, ["run", "flow07r", "--agent", "fake"])
+        )
+    )
+    cli_run.start()
+    try:
+        states: list[str] = []
+        for _ in range(500):
+            listed = experiments_of("flow07r@admin")
+            if listed:
+                states = sorted(
+                    api_get(f"/api/experiments/{listed[0]['id']}")["case_states"].values()
+                )
+                if states.count("running") == 2:
+                    break
+            time.sleep(0.02)
+        assert states == ["pending", "running", "running"]
+    finally:
+        fake_harness.complete_after_polls = 0
+        cli_run.join(timeout=60)
+    assert finished["result"].exit_code == 0, finished["result"].output
+    exp = latest_experiment("flow07r@admin")
+    assert set(api_get(f"/api/experiments/{exp.id}")["case_states"].values()) == {"evaluated"}

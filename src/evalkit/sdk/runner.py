@@ -734,6 +734,7 @@ async def arun_experiment(
 
         async def one(case: CaseView, repetition: int) -> None:
             async with slots:
+                await store.record_run_start(exp.id, case.case_id, repetition, holder)
                 outcome = await call_task_traced(
                     task,
                     spec,

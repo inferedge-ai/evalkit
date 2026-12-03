@@ -310,7 +310,7 @@ class AggregateRows(BaseModel):
     sources: dict[str, str]
 
 
-RunState = Literal["pending", "ran", "evaluated"]
+RunState = Literal["pending", "running", "ran", "evaluated"]
 
 
 class Progress(BaseModel):
@@ -377,6 +377,10 @@ class Store(Protocol):
     async def pending_runs(self, exp_id: int) -> list[CaseRep]: ...
 
     async def harness_run_id_used(self, exp_id: int, harness_run_id: str) -> str | None: ...
+
+    async def record_run_start(
+        self, exp_id: int, case_id: str, repetition: int, holder: str
+    ) -> None: ...
 
     async def record_run(
         self,

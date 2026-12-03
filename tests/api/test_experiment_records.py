@@ -100,6 +100,51 @@ async def test_canonical_agent_rejects_capabilities_and_unknown_names(api):
     assert resp.status_code == 404
 
 
+async def test_a_started_run_shows_its_case_running_until_its_result_lands(api):
+    client, _ = api
+    exp_id = (await create(client)).json()["id"]
+
+    async def states() -> dict:
+        return (await client.get(f"/api/experiments/{exp_id}")).json()["case_states"]
+
+    async def start(case_id: str, holder: str = HOLDER):
+        body = {"case_id": case_id, "repetition": 1, "holder": holder}
+        return await client.post(f"/api/experiments/{exp_id}/run-starts", json=body)
+
+    assert (await start("case-1")).status_code == 200
+    assert (await start("case-2")).status_code == 200
+    assert await states() == {"case-1": "running", "case-2": "running"}
+    summary = (await client.get(f"/api/experiments/{exp_id}")).json()
+    assert summary["progress"]["ran"] == 0
+
+    unpinned = await start("case-9")
+    assert unpinned.status_code == 400 and "not pinned" in unpinned.json()["detail"]
+    assert (await start("case-1", holder="cli:admin@old-laptop:9")).status_code == 409
+
+    run = {
+        "harness_run_id": "sess-1",
+        "status": "completed",
+        "answer": "42",
+        "started_at": "2026-10-05T00:00:00Z",
+        "ended_at": "2026-10-05T00:00:01Z",
+        "metrics": {},
+        "title": "q1",
+    }
+    recorded = await client.post(
+        f"/api/experiments/{exp_id}/runs",
+        json={"case_id": "case-1", "repetition": 1, "run": run, "holder": HOLDER},
+    )
+    assert recorded.status_code == 200, recorded.text
+    assert await states() == {"case-1": "ran", "case-2": "running"}
+
+    failed = {"status": "failed", "holder": HOLDER, "error": "laptop closed"}
+    assert (await client.patch(f"/api/experiments/{exp_id}", json=failed)).status_code == 200
+    assert await states() == {"case-1": "ran", "case-2": "pending"}
+    resumed = {"status": "running", "holder": "cli:admin@laptop:2"}
+    assert (await client.patch(f"/api/experiments/{exp_id}", json=resumed)).status_code == 200
+    assert await states() == {"case-1": "ran", "case-2": "pending"}
+
+
 async def test_record_run_evaluations_patch_lease_and_blob_round_trip(api):
     client, env = api
     created = (await create(client)).json()

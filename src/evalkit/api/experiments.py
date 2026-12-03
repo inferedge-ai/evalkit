@@ -77,6 +77,7 @@ from evalkit.db.models import ExperimentRun as ExperimentRunRow
 from evalkit.db.models import User
 from evalkit.db.runs import publish_evaluations as db_publish_evaluations
 from evalkit.db.runs import record_run as db_record_run
+from evalkit.db.runs import record_run_start as db_record_run_start
 from evalkit.db.store import PgStore
 from evalkit.store.base import (
     AgentRunRecord,
@@ -116,6 +117,12 @@ class RunPost(BaseModel):
     case_id: str
     repetition: int
     run: AgentRunRecord
+    holder: str
+
+
+class RunStartPost(BaseModel):
+    case_id: str
+    repetition: int
     holder: str
 
 
@@ -477,6 +484,20 @@ async def record_run(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await session.commit()
     return ref.model_dump()
+
+
+@router.post("/{exp_id}/run-starts")
+async def record_run_start(
+    exp_id: int, body: RunStartPost, stores: StoresDep, session: SessionDep, actor: ActorDep
+) -> dict:
+    exp = await _changeable(stores, session, actor, exp_id)
+    await _runner_written(session, stores.tenant_id, exp)
+    try:
+        await db_record_run_start(session, exp_id, body.case_id, body.repetition, body.holder)
+    except InvalidRun as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await session.commit()
+    return {"ok": True}
 
 
 @router.get("/{exp_id}/pending")

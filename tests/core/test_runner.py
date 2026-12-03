@@ -912,7 +912,7 @@ async def test_one_failed_score_publish_lets_the_other_runs_finish(
     exp = await prepare(
         env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical", repetitions=2)
     )
-    await drive_experiment(env.deps, exp.id)
+    await drive_experiment(env.deps, exp.id, HOLDER)
     real_publish = env.store.publish_evaluations
     failed: list[int] = []
 

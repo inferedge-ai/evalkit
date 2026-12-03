@@ -408,6 +408,8 @@ function ExperimentView() {
                   <>
                     {state === "pending" ? (
                       <span title="this case has not run yet">{case_id}</span>
+                    ) : state === "running" ? (
+                      <span title="this case is running now">{case_id}</span>
                     ) : (
                       <Link
                         to={`/experiments/${encodeURIComponent(experimentId)}/${encodeURIComponent(case_id)}`}

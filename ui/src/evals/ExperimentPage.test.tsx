@@ -346,3 +346,27 @@ test("an experiment with errored runs says how many cases errored and how many e
     screen.getAllByText("2/2 ran · 2/2 evaluated · 1 errored").length,
   ).toBeGreaterThan(0);
 });
+
+test("a case the runner has started shows as running, with no run to open yet", async () => {
+  stubServer((url) =>
+    url.endsWith("/api/experiments/12")
+      ? Response.json({
+          ...experiment,
+          status: "running",
+          case_states: { "refund-policy": "running" },
+        })
+      : url.endsWith("/api/experiments/12/cases")
+        ? Response.json([refundPolicy])
+        : url.endsWith("/api/experiments/12/scorecard")
+          ? Response.json({ ...scorecard, cases: [] })
+          : undefined,
+  );
+  openExperiment();
+  const name = await screen.findByTitle("this case is running now");
+  expect(name).toHaveTextContent("refund-policy");
+  const cell = name.closest("[role='gridcell']") as HTMLElement;
+  expect(within(cell).getByText("running")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("link", { name: "refund-policy" }),
+  ).not.toBeInTheDocument();
+});

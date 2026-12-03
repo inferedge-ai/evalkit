@@ -146,6 +146,36 @@ async def insert_agent_run(
     return agent_run_id
 
 
+async def _pinned_case_ref(
+    session: AsyncSession, exp: models.Experiment, case_id: str, repetition: int
+) -> int:
+    if not 1 <= repetition <= exp.repetitions:
+        raise InvalidRun(f"repetition {repetition} is outside 1..{exp.repetitions}")
+    case_ref = await session.scalar(
+        select(models.ExperimentCase.case_ref)
+        .join(models.Case, models.Case.id == models.ExperimentCase.case_ref)
+        .where(models.ExperimentCase.experiment_id == exp.id, models.Case.case_id == case_id)
+    )
+    if case_ref is None:
+        raise InvalidRun(f"case {case_id} is not pinned in experiment {exp.id}")
+    return case_ref
+
+
+async def record_run_start(
+    session: AsyncSession, exp_id: int, case_id: str, repetition: int, holder: str
+) -> None:
+    exp = await _leased_experiment(session, exp_id, holder)
+    case_ref = await _pinned_case_ref(session, exp, case_id, repetition)
+    await session.execute(
+        insert(models.ExperimentRunStart)
+        .values(experiment_id=exp_id, case_ref=case_ref, repetition=repetition, holder=holder)
+        .on_conflict_do_update(
+            index_elements=["experiment_id", "case_ref", "repetition"],
+            set_={"holder": holder, "updated_at": func.now()},
+        )
+    )
+
+
 async def record_run(
     session: AsyncSession,
     exp_id: int,
@@ -157,15 +187,7 @@ async def record_run(
     holder: str | None = None,
 ) -> RunRef:
     exp = await _leased_experiment(session, exp_id, holder)
-    if not 1 <= repetition <= exp.repetitions:
-        raise InvalidRun(f"repetition {repetition} is outside 1..{exp.repetitions}")
-    case_ref = await session.scalar(
-        select(models.ExperimentCase.case_ref)
-        .join(models.Case, models.Case.id == models.ExperimentCase.case_ref)
-        .where(models.ExperimentCase.experiment_id == exp_id, models.Case.case_id == case_id)
-    )
-    if case_ref is None:
-        raise InvalidRun(f"case {case_id} is not pinned in experiment {exp_id}")
+    case_ref = await _pinned_case_ref(session, exp, case_id, repetition)
     current = (
         await session.execute(
             select(models.ExperimentRun, models.AgentRun.status)
@@ -202,6 +224,13 @@ async def record_run(
         experiment_run = current[0]
         experiment_run.agent_run_id = agent_run_id
         await session.flush()
+    await session.execute(
+        delete(models.ExperimentRunStart).where(
+            models.ExperimentRunStart.experiment_id == exp_id,
+            models.ExperimentRunStart.case_ref == case_ref,
+            models.ExperimentRunStart.repetition == repetition,
+        )
+    )
     return RunRef(experiment_run_id=experiment_run.id, agent_run_id=agent_run_id)
 
 
