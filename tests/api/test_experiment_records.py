@@ -150,6 +150,11 @@ async def test_a_started_run_shows_its_case_running_until_its_result_lands(api):
     resumed = {"status": "running", "holder": HOLDER}
     assert (await client.patch(f"/api/experiments/{exp_id}", json=resumed)).status_code == 200
     assert await states() == {"case-1": "ran", "case-2": "pending"}
+    evaluating = {"status": "evaluating", "holder": HOLDER}
+    assert (await client.patch(f"/api/experiments/{exp_id}", json=evaluating)).status_code == 200
+    late = await start("case-2")
+    assert late.status_code == 409 and "is evaluating" in late.json()["detail"]
+    assert await states() == {"case-1": "ran", "case-2": "pending"}
 
 
 async def test_record_run_evaluations_patch_lease_and_blob_round_trip(api):

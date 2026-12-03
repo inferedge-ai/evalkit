@@ -165,6 +165,8 @@ async def record_run_start(
     session: AsyncSession, exp_id: int, case_id: str, repetition: int, holder: str
 ) -> None:
     exp = await _leased_experiment(session, exp_id, holder)
+    if exp.status != ExperimentStatus.RUNNING.value:
+        raise Conflict(f"experiment {exp_id} is {exp.status}; it starts no more runs")
     case_ref = await _pinned_case_ref(session, exp, case_id, repetition)
     await session.execute(
         insert(models.ExperimentRunStart)

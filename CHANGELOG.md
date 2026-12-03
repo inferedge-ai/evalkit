@@ -9,7 +9,8 @@
   `progress` still counts a case by the runs that finished. Server
   runs, `evalkit run` and SDK runs report each start through the new
   `POST /api/experiments/{id}/run-starts` (`case_id`, `repetition`,
-  `holder`), which answers 409 to a runner that no longer holds the lease. A
+  `holder`), which answers 409 to a runner that no longer holds the lease
+  and once the experiment has left the running status. A
   case started by a runner that has since lost the lease, or whose experiment
   changed state since, goes back to the state its finished runs give it.
   Migration 0029 adds the `experiment_run_starts` table; run
