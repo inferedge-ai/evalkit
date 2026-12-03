@@ -42,6 +42,7 @@ class FakeHarness:
         self.down_with: int | None = None
         self.titles: dict[str, str] = {}
         self.down_requests = 0
+        self.failing_polls = 0
         self.stop_calls: list[str] = []
         self.received_files: dict[str, list[tuple[str, bytes]]] = {}
         self.received_file_urls: dict[str, list[dict]] = {}
@@ -153,6 +154,11 @@ class FakeHarness:
 
         @app.get("/evalkit/v1/runs/{run_id}")
         async def run_status(run_id: str):
+            from starlette.responses import PlainTextResponse
+
+            if self.failing_polls:
+                self.failing_polls -= 1
+                return PlainTextResponse("<html>502 Bad Gateway</html>", status_code=502)
             run = self._get(run_id)
             run["polls"] += 1
             model = run.get("model") or self.model
