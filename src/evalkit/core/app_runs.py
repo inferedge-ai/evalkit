@@ -20,7 +20,6 @@ from evalkit.core.capabilities import sdk_capabilities
 from evalkit.core.errors import error_text
 from evalkit.core.harness import HarnessClient
 from evalkit.core.pull import MAX_HARNESS_SCAN, list_harness_runs
-from evalkit.core.retry import Retry
 from evalkit.core.run_digest import Turn, turns
 from evalkit.core.scoring import build_context, run_gauges
 from evalkit.core.traces.sessions import SessionReader, SessionTooLarge
@@ -49,13 +48,6 @@ IGNORES_UNTIL = (
     "created at or after it; none of them was stored"
 )
 HARNESS_FINAL = frozenset({"completed", "failed", "cancelled"})
-HARNESS_RETRY = Retry(
-    total=2,
-    status_forcelist=(429, 500, 502, 503, 504),
-    retry_on_exceptions=(httpx2.NetworkError, httpx2.TimeoutException),
-    backoff_factor=1.0,
-    max_backoff_wait=30.0,
-)
 
 
 class AppSession(BaseModel):

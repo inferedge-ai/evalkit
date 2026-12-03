@@ -54,7 +54,7 @@ from tests.fake_agents import (
     FakeEvaluators,
     reference_mapping,
 )
-from tests.fake_harness import DEFAULT_TRAJECTORY, FakeHarness
+from tests.fake_harness import DEFAULT_TRAJECTORY, FAST_RETRY, FakeHarness
 from tests.identity import seed_agent
 from tests.native import (
     CASE_EVALUATORS,
@@ -285,6 +285,19 @@ async def test_a_failed_renew_is_retried_until_the_lease_would_expire(
     )
     with pytest.raises(LeaseLost):
         await run_experiment(env.deps, second.id, HOLDER)
+
+
+async def test_a_gateway_error_while_polling_does_not_fail_the_experiment(
+    tmp_path, stub_judges, session_factory, monkeypatch
+):
+    monkeypatch.setattr("evalkit.core.harness.HARNESS_RETRY", FAST_RETRY)
+    fake = FakeHarness(answer="the agent answer")
+    env = await seed_env(session_factory, tmp_path, fake)
+    fake.failing_polls = 2
+    exp = await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
+    assert exp.status is COMPLETED, exp.status_error
+    assert fake.failing_polls == 0
+    assert all(run.agent_run.error is None for run in await env.details(exp.id))
 
 
 async def test_failed_run_recorded(tmp_path, stub_judges, session_factory):

@@ -1,10 +1,15 @@
+import dataclasses
 import json
 from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import PlainTextResponse
+
+from evalkit.core.harness import HARNESS_RETRY
 
 RUN_CREATED_AT = datetime(2026, 9, 1, tzinfo=UTC)
+FAST_RETRY = dataclasses.replace(HARNESS_RETRY, backoff_factor=0.0)
 DEFAULT_TRAJECTORY = json.loads((Path(__file__).parent / "data" / "atif_full.json").read_text())
 
 
@@ -42,6 +47,7 @@ class FakeHarness:
         self.down_with: int | None = None
         self.titles: dict[str, str] = {}
         self.down_requests = 0
+        self.failing_polls = 0
         self.stop_calls: list[str] = []
         self.received_files: dict[str, list[tuple[str, bytes]]] = {}
         self.received_file_urls: dict[str, list[dict]] = {}
@@ -153,6 +159,9 @@ class FakeHarness:
 
         @app.get("/evalkit/v1/runs/{run_id}")
         async def run_status(run_id: str):
+            if self.failing_polls:
+                self.failing_polls -= 1
+                return PlainTextResponse("<html>502 Bad Gateway</html>", status_code=502)
             run = self._get(run_id)
             run["polls"] += 1
             model = run.get("model") or self.model

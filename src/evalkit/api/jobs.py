@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-import httpx2
 from procrastinate import Blueprint
 from starlette.datastructures import State
 
@@ -15,11 +14,10 @@ from evalkit.api.access import build_tenant_stores
 from evalkit.api.deps import build_tenant_endpoint_rule
 from evalkit.api.trace_imports import import_new_traces
 from evalkit.core.agents import AgentDefinition
-from evalkit.core.app_runs import HARNESS_RETRY, AppRunDeps
+from evalkit.core.app_runs import AppRunDeps
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.endpoints import check_endpoint
 from evalkit.core.harness import HarnessClient
-from evalkit.core.retry import RetryTransport
 from evalkit.db.agents import AgentStore
 from evalkit.db.app_runs import PgAppRunStore
 from evalkit.db.session import verify_schema
@@ -40,11 +38,10 @@ def app_run_services(state: State) -> AppRunServices:
             await check_endpoint(
                 agent.harness_url, rule=await build_tenant_endpoint_rule(state, tenant_id)
             )
-            transport = stores.deps.harness_transport or httpx2.AsyncHTTPTransport()
             return HarnessClient(
                 agent,
                 await stores.keys.agent_key(agent),
-                transport=RetryTransport(transport, HARNESS_RETRY),
+                transport=stores.deps.harness_transport,
             )
 
         async def import_traces(agent: AgentDefinition, cursor: datetime, now: datetime) -> None:

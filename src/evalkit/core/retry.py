@@ -1,3 +1,4 @@
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -7,6 +8,8 @@ from random import uniform
 
 import anyio
 import httpx2
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -53,6 +56,17 @@ def parse_retry_after(value: str) -> float | None:
 def is_replayable(request: httpx2.Request) -> bool:
     return isinstance(request.stream, httpx2.SyncByteStream) and isinstance(
         request.stream, httpx2.AsyncByteStream
+    )
+
+
+def _log_retry(request: httpx2.Request, reason: str, attempt: int, policy: Retry) -> None:
+    LOGGER.warning(
+        "retrying %s %s after %s (attempt %s/%s)",
+        request.method,
+        request.url,
+        reason,
+        attempt + 1,
+        policy.total + 1,
     )
 
 
@@ -104,15 +118,17 @@ class RetryTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
             last = self._is_last(policy, request, attempt)
             try:
                 response = transport.handle_request(request)
-            except policy.retry_on_exceptions:
+            except policy.retry_on_exceptions as exc:
                 if last:
                     raise
+                _log_retry(request, type(exc).__name__, attempt, policy)
                 time.sleep(policy.wait(None, attempt))
                 attempt += 1
                 continue
             if last or response.status_code not in policy.status_forcelist:
                 return response
             response.close()
+            _log_retry(request, str(response.status_code), attempt, policy)
             time.sleep(policy.wait(response, attempt))
             attempt += 1
 
@@ -124,15 +140,17 @@ class RetryTransport(httpx2.BaseTransport, httpx2.AsyncBaseTransport):
             last = self._is_last(policy, request, attempt)
             try:
                 response = await transport.handle_async_request(request)
-            except policy.retry_on_exceptions:
+            except policy.retry_on_exceptions as exc:
                 if last:
                     raise
+                _log_retry(request, type(exc).__name__, attempt, policy)
                 await anyio.sleep(policy.wait(None, attempt))
                 attempt += 1
                 continue
             if last or response.status_code not in policy.status_forcelist:
                 return response
             await response.aclose()
+            _log_retry(request, str(response.status_code), attempt, policy)
             await anyio.sleep(policy.wait(response, attempt))
             attempt += 1
 
