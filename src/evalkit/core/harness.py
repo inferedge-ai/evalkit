@@ -26,15 +26,13 @@ from evalkit.core.retry import Retry, RetryTransport
 LOGGER = logging.getLogger(__name__)
 
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
-GET_ATTEMPTS = 3
-STALE_CONNECTION_ERRORS = (httpx2.RemoteProtocolError, httpx2.ReadError)
 # Shorter than the 5s idle keep-alive of uvicorn and Node, so evalkit drops an
 # idle connection before the harness closes it under an in-flight poll.
 KEEPALIVE_EXPIRY_SECONDS = 2
 HARNESS_RETRY = Retry(
     total=2,
     status_forcelist=(429, 500, 502, 503, 504),
-    retry_on_exceptions=(httpx2.NetworkError, httpx2.TimeoutException),
+    retry_on_exceptions=(httpx2.NetworkError, httpx2.ConnectTimeout, httpx2.RemoteProtocolError),
     backoff_factor=1.0,
     max_backoff_wait=30.0,
 )
@@ -100,21 +98,8 @@ class HarnessClient:
         await self._client.aclose()
 
     async def _get(self, url: str, *, stream: bool = False, **kwargs) -> httpx2.Response:
-        for attempt in range(1, GET_ATTEMPTS + 1):
-            try:
-                request = self._client.build_request("GET", url, **kwargs)
-                return await self._client.send(request, stream=stream)
-            except STALE_CONNECTION_ERRORS as exc:
-                if attempt == GET_ATTEMPTS:
-                    raise
-                LOGGER.warning(
-                    "harness GET %s disconnected (attempt %s/%s), retrying: %r",
-                    url,
-                    attempt,
-                    GET_ATTEMPTS,
-                    exc,
-                )
-        raise AssertionError("unreachable")
+        request = self._client.build_request("GET", url, **kwargs)
+        return await self._client.send(request, stream=stream)
 
     async def capabilities(self) -> Capabilities:
         if self._capabilities is None:

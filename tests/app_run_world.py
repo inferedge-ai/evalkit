@@ -1,4 +1,3 @@
-import dataclasses
 from datetime import UTC, datetime, timedelta
 
 import httpx2
@@ -9,7 +8,7 @@ from evalkit.config import OtelConfig
 from evalkit.contracts.enums import TrajectorySource
 from evalkit.core.agents import AgentDefinition
 from evalkit.core.app_runs import AppRunDeps, store_app_runs
-from evalkit.core.harness import HARNESS_RETRY, HarnessClient
+from evalkit.core.harness import HarnessClient
 from evalkit.core.traces.raw import RawSpan
 from evalkit.db.agents import AgentStore
 from evalkit.db.app_runs import PgAppRunStore
@@ -20,11 +19,10 @@ from evalkit.db.spans import SpanStore
 from tests.db.test_sessions import realistic_session
 from tests.fake_agents import reference_mapping
 from tests.fake_blob import DictBlobStore
-from tests.fake_harness import FakeHarness
+from tests.fake_harness import FAST_RETRY, FakeHarness
 from tests.identity import seed_agent, seed_identity, workspace_ref
 
 SETTLE_SECONDS = 10
-FAST_RETRY = dataclasses.replace(HARNESS_RETRY, backoff_factor=0.0)
 
 
 def session_spans(session_id: str, trace: str, turns: int = 3) -> list[RawSpan]:

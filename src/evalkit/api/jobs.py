@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
-import httpx2
 from procrastinate import Blueprint
 from starlette.datastructures import State
 
@@ -39,11 +38,10 @@ def app_run_services(state: State) -> AppRunServices:
             await check_endpoint(
                 agent.harness_url, rule=await build_tenant_endpoint_rule(state, tenant_id)
             )
-            transport = stores.deps.harness_transport or httpx2.AsyncHTTPTransport()
             return HarnessClient(
                 agent,
                 await stores.keys.agent_key(agent),
-                transport=transport,
+                transport=stores.deps.harness_transport,
             )
 
         async def import_traces(agent: AgentDefinition, cursor: datetime, now: datetime) -> None:

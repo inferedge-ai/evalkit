@@ -1,4 +1,3 @@
-import dataclasses
 from datetime import UTC, datetime
 
 import httpx2
@@ -8,16 +7,13 @@ from evalkit.contracts.atif import TrajectoryValidationError
 from evalkit.contracts.harness import FileRef, RunListParams, RunMetadata
 from evalkit.contracts.settings import AgentSettings
 from evalkit.core.harness import (
-    HARNESS_RETRY,
     KEEPALIVE_EXPIRY_SECONDS,
     HarnessClient,
     RunTimeout,
 )
 from evalkit.core.paths import UnsafePathError
 from tests.fake_agents import fake_agent
-from tests.fake_harness import FakeHarness
-
-FAST_RETRY = dataclasses.replace(HARNESS_RETRY, backoff_factor=0.0)
+from tests.fake_harness import FAST_RETRY, FakeHarness
 
 
 def make_client(fake: FakeHarness, **cfg_overrides) -> HarnessClient:
@@ -252,10 +248,11 @@ async def test_stream_file_retries_after_server_disconnect(error):
 @pytest.mark.parametrize("error", STALE_CONNECTION_ERRORS, ids=type)
 async def test_get_gives_up_after_repeated_disconnects(error):
     fake = FakeHarness()
-    client, _ = make_disconnecting_client(fake, drops=10, error=error)
+    client, transport = make_disconnecting_client(fake, drops=10, error=error)
     run_id = await client.start_run({"question": "hi"})
     with pytest.raises(type(error)):
         await client.status(run_id)
+    assert transport.dropped == 3
 
 
 @pytest.mark.parametrize("error", STALE_CONNECTION_ERRORS, ids=type)
@@ -269,23 +266,32 @@ async def test_post_is_not_retried_after_server_disconnect(error):
 
 
 class GatewayErrorTransport(httpx2.AsyncBaseTransport):
-    def __init__(self, inner: httpx2.AsyncBaseTransport, failures: int, status_code: int):
+    def __init__(
+        self,
+        inner: httpx2.AsyncBaseTransport,
+        failures: int,
+        status_code: int,
+        method: str = "GET",
+    ):
         self.inner = inner
         self.failures = failures
         self.status_code = status_code
+        self.method = method
         self.failed = 0
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
-        if request.method == "GET" and self.failed < self.failures:
+        if request.method == self.method and self.failed < self.failures:
             self.failed += 1
             return httpx2.Response(self.status_code, text="<html>Bad Gateway</html>")
         return await self.inner.handle_async_request(request)
 
 
 def make_gateway_error_client(
-    fake: FakeHarness, failures: int, status_code: int
+    fake: FakeHarness, failures: int, status_code: int, method: str = "GET"
 ) -> tuple[HarnessClient, GatewayErrorTransport]:
-    transport = GatewayErrorTransport(httpx2.ASGITransport(app=fake.app), failures, status_code)
+    transport = GatewayErrorTransport(
+        httpx2.ASGITransport(app=fake.app), failures, status_code, method
+    )
     agent = fake_agent(settings=AgentSettings(poll_interval_seconds=0, run_timeout_seconds=1))
     return HarnessClient(agent, "client-key", transport=transport, retry=FAST_RETRY), transport
 
@@ -318,6 +324,15 @@ async def test_get_gives_up_after_repeated_gateway_errors():
     with pytest.raises(httpx2.HTTPStatusError, match="harness returned 502"):
         await client.status(run_id)
     assert transport.failed == 3
+
+
+async def test_post_is_not_retried_after_gateway_error():
+    fake = FakeHarness()
+    client, transport = make_gateway_error_client(fake, 1, 502, method="POST")
+    with pytest.raises(httpx2.HTTPStatusError, match="harness returned 502"):
+        await client.start_run({"question": "hi"})
+    assert transport.failed == 1
+    assert fake.runs == {}
 
 
 @pytest.mark.parametrize("status_code", [400, 404])
