@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- **SDK:** Added zero-config in-memory evaluation via `evalkit.evaluate()`
+  and `evalkit.aevaluate()`. Evaluates an agent function on test cases locally
+  in RAM without requiring a PostgreSQL database, server daemon, or dataset
+  syncing upfront, and supports exporting results as a suite with
+  `report.export_suite()`.
+
 ## 0.10.0
 
 _Released 2026-12-01._ The server now stores app runs on a schedule, for
