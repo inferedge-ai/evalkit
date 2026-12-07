@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **CLI:** Fixed `evalkit login` printing a Python traceback when the server's
+  version is incompatible with the CLI's, or when the server cannot be
+  reached. It now prints the one-line error, such as
+  ``evalkit 0.9.0 cannot talk to server 0.10.0: run `evalkit update --server <url>` ``,
+  and exits 1.
+
 ## 0.10.0
 
 _Released 2026-12-01._ The server now stores app runs on a schedule, for

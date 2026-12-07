@@ -1964,6 +1964,34 @@ def test_login_url_overrides_hosted_evalkit(tmp_path, monkeypatch):
     assert "logging in to" not in result.output and "inferedge.com" not in result.output
 
 
+def test_login_to_an_incompatible_server_says_to_update(tmp_path, monkeypatch):
+    def fetch(url, transport=None):
+        raise LookupError(
+            "evalkit 0.9.0 cannot talk to server 0.10.0: "
+            "run `evalkit update --server https://evalkit.test`"
+        )
+
+    monkeypatch.setattr(client_oidc, "fetch_providers", fetch)
+    monkeypatch.setattr(connection, "CONFIG_PATH", tmp_path / "login.toml")
+    result = runner.invoke(cli_app, ["login", "--url", "https://evalkit.test"])
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert "run `evalkit update --server https://evalkit.test`" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_login_to_an_unreachable_server_prints_the_error(tmp_path, monkeypatch):
+    def fetch(url, transport=None):
+        raise httpx2.ConnectError("connection refused")
+
+    monkeypatch.setattr(client_oidc, "fetch_providers", fetch)
+    monkeypatch.setattr(connection, "CONFIG_PATH", tmp_path / "login.toml")
+    result = runner.invoke(cli_app, ["login", "--url", "https://evalkit.test"])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "connection refused" in result.output
+
+
 def test_login_runs_the_loopback_flow_and_registers(tmp_path, monkeypatch):
     idp = FakeIdp()
     idp.next_login = ("sub-ann", "ann@example.com", "ann")
