@@ -295,7 +295,12 @@ def login(
     if url is None:
         url = connection.DEFAULT_SERVER_URL
         typer.echo(f"logging in to {url}; pass --url to log in to another server")
-    providers_oidc = None if username is not None else oidc.fetch_providers(url)["oidc"]
+    providers_oidc = None
+    if username is None:
+        try:
+            providers_oidc = oidc.fetch_providers(url)["oidc"]
+        except (LookupError, httpx2.HTTPError) as exc:
+            raise ApiError(str(exc)) from exc
     if providers_oidc is None:
         username = username or typer.prompt("Username")
         password = password or typer.prompt("Password", hide_input=True)
