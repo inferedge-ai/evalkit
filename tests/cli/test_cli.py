@@ -29,6 +29,7 @@ from evalkit.client import connection
 from evalkit.client import oidc as client_oidc
 from evalkit.client.oidc import ClientCredentialsRefused, EvalkitAuth, LoginExpired
 from evalkit.contracts.enums import DatasetKind, SyncSource, TrajectorySource
+from evalkit.core import pull as pull_core
 from evalkit.core.harness import HarnessClient
 from evalkit.core.importer import incoming_case
 from evalkit.core.pull import safe_dir
@@ -1741,6 +1742,49 @@ def test_runs_pull_pages_server_calls_above_100(env, tmp_path, monkeypatch):
     index = json.loads((out / "index.json").read_text())
     assert len(index["runs"]) == 150 and index["filters"]["limit"] == 150
     assert index["filters"]["offset"] == 0 and index["total_matching"] == 500
+
+
+def test_runs_pull_does_not_rescan_the_harness(env, fake_harness, tmp_path, monkeypatch):
+    monkeypatch.setattr(runs_commands, "MAX_PULL", 2)
+    monkeypatch.setattr(pull_core, "HARNESS_PAGE", 2)
+    base = datetime(2020, 1, 1, 10, tzinfo=UTC)
+    # the two runs at minute 5 fall on either side of a page boundary
+    minutes = [8, 7, 6, 5, 5, 4, 3, 2, 1]
+    ids = [f"history-{i}" for i in range(len(minutes))]
+    for run_id, minute in zip(ids, minutes, strict=True):
+        fake_harness.runs[run_id] = {
+            "polls": 0,
+            "stopped": False,
+            "payload": {},
+            "model": "m",
+            "created_at": base + timedelta(minutes=minute),
+        }
+    fake_harness.list_offsets.clear()
+    out = tmp_path / "history"
+    args = ["runs", "pull", "fake@canonical", "--source", "app", "--limit", "20"]
+    args += ["--since", "2020-01-01", "--until", "2020-01-02", "--out", str(out)]
+    try:
+        result = runner.invoke(cli_app, args)
+    finally:
+        for run_id in ids:
+            del fake_harness.runs[run_id]
+    assert result.exit_code == 0, result.output
+    index = json.loads((out / "index.json").read_text())
+    assert [row["run_id"] for row in index["runs"]] == ids
+    assert index["total_matching"] == 9
+    assert max(fake_harness.list_offsets) <= 2
+
+
+def test_next_page():
+    at = datetime(2026, 1, 1, 10, 5, tzinfo=UTC)
+    tick = timedelta(microseconds=1)
+    newer = (at + timedelta(minutes=1)).isoformat()
+    rows = [{"created_at": newer}, {"created_at": at.isoformat()}]
+    assert runs_commands._next_page(rows, None, 0) == (at + tick, 1)
+    same_time = [{"created_at": at.isoformat()}] * 2
+    assert runs_commands._next_page(same_time, at + tick, 1) == (at + tick, 3)
+    no_time = [{"created_at": at.isoformat()}, {"created_at": None}]
+    assert runs_commands._next_page(no_time, None, 4) == (None, 6)
 
 
 def test_parse_when_accepts_relative_and_iso_and_rejects_words():
