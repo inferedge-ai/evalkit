@@ -14,6 +14,7 @@ from tests.api.native_api import api_env
 from tests.fake_harness import FakeHarness
 
 MANAGED = "http://gateway.internal:4000"
+OPEN = EndpointRule(allow_private=True)
 RUN = {"dataset": "finance@canonical", "agent": "fake@canonical"}
 INTERNAL = [
     f"{MANAGED}/key/list",
@@ -160,14 +161,16 @@ def trace_source(provider: TraceProvider) -> ResolvedTraceSource:
 @pytest.mark.parametrize("project", ["../../x", "..%2f..%2fx", "a/b", ".."])
 async def test_a_phoenix_project_that_could_leave_its_path_is_refused(project):
     with pytest.raises(UnsafeUrlPart):
-        await check_import_target(trace_source(TraceProvider.PHOENIX), project, None, page_traces=1)
+        await check_import_target(
+            trace_source(TraceProvider.PHOENIX), project, None, page_traces=1, rule=OPEN
+        )
 
 
 @pytest.mark.parametrize("project", ["acme/support", "50% rollout", "a?b#c"])
 async def test_a_langfuse_project_is_never_in_a_path_so_any_name_goes(project):
     with pytest.raises(HTTPException, match="did not answer"):
         await check_import_target(
-            trace_source(TraceProvider.LANGFUSE), project, None, page_traces=1
+            trace_source(TraceProvider.LANGFUSE), project, None, page_traces=1, rule=OPEN
         )
 
 
@@ -178,3 +181,13 @@ async def test_a_stored_base_url_that_does_not_parse_leaves_the_list_working(api
     assert listed.status_code == 200, listed.text
     row = next(p for p in listed.json() if p["name"] == "ollama")
     assert row["managed"] is False and row["base_url"] == "localhost:11434"
+
+
+async def test_tenant_clients_get_their_tenants_rule(api):
+    state = api._transport.app.state
+    state.resolve_allow_private_endpoints = lambda tenant_id: tenant_id == "trusted-tenant"
+    default = build_tenant_stores(state, "default").deps.endpoint_rule
+    trusted = build_tenant_stores(state, "trusted-tenant").deps.endpoint_rule
+    assert default is not None and trusted is not None
+    assert await default() == EndpointRule(False, tuple(state.cfg.trusted_endpoints), (MANAGED,))
+    assert (await trusted()).allow_private

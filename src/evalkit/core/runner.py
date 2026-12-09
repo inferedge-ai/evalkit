@@ -56,6 +56,7 @@ from evalkit.core.blob import (
 from evalkit.core.capabilities import SDK_CONTRACT_VERSION, traced_capabilities
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.custom_eval import EvalError, score_with_custom_evaluator
+from evalkit.core.endpoints import EndpointRule
 from evalkit.core.errors import error_text
 from evalkit.core.evaluators.base import (
     BUILTIN_EVALUATORS,
@@ -153,6 +154,9 @@ def _no_progress(message: str) -> None:
     return None
 
 
+EndpointRuleSource = Callable[[], Awaitable[EndpointRule]]
+
+
 class AgentKeySource(Protocol):
     async def agent_key(self, agent: AgentDefinition) -> str | None: ...
 
@@ -176,6 +180,11 @@ class RunnerDeps:
     server_evaluators: ServerEvaluators | None = None
     scored_on: ScoredOn = ScoredOn.LOCAL
     judge_api_key: str | None = None
+    endpoint_rule: EndpointRuleSource | None = None
+
+
+async def endpoint_rule(deps: RunnerDeps) -> EndpointRule | None:
+    return None if deps.endpoint_rule is None else await deps.endpoint_rule()
 
 
 class ExperimentFactory(Protocol):
@@ -505,9 +514,12 @@ def check_inputs(agent: str, caps: Capabilities, cases: list[CaseView]) -> None:
 
 
 async def harness_capabilities(
-    agent: AgentDefinition, api_key: str | None, transport: httpx2.AsyncBaseTransport | None
+    agent: AgentDefinition,
+    api_key: str | None,
+    transport: httpx2.AsyncBaseTransport | None,
+    rule: EndpointRule | None = None,
 ) -> Capabilities:
-    client = HarnessClient(agent, api_key, transport=transport)
+    client = HarnessClient(agent, api_key, transport=transport, rule=rule)
     try:
         return traced_capabilities(await client.capabilities(), agent)
     finally:
@@ -624,6 +636,7 @@ async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str | None = N
         agent,
         deps.credentials.key_for("agent", agent.ref, agent.harness_url),
         transport=deps.harness_transport,
+        rule=await endpoint_rule(deps),
     )
     # Runs execute under the experiment's snapshotted contract (capabilities,
     # model, pinned cases), never a fresh harness call, so resumed runs are
@@ -913,6 +926,7 @@ async def _evaluate_run(
     run: RunForScoring,
     judge: JudgeSettings | None,
     judge_api_key: str | None,
+    rule: EndpointRule | None,
     configured_custom: dict[str, RemoteEvaluator],
     server_extensions: Mapping[str, ExtensionEvaluatorInfo],
     holder: str | None,
@@ -920,7 +934,7 @@ async def _evaluate_run(
     force: bool = False,
 ) -> None:
     ctx, view = await build_context(
-        deps.blob_store, agent, cost_map, run.agent_run, run.case, judge, judge_api_key
+        deps.blob_store, agent, cost_map, run.agent_run, run.case, judge, judge_api_key, rule
     )
     answer = ctx.answer
     structured = ctx.output
@@ -1010,6 +1024,7 @@ async def _evaluate_run(
             output=structured,
             trajectory=trajectory_doc,
             transport=deps.custom_eval_transport,
+            rule=rule,
         )
         rows.extend(_custom_rows(name, evaluator_cfg.wire_kind, EvaluationSource.REMOTE, result))
 
@@ -1088,6 +1103,7 @@ async def evaluate_experiment(
     runs = await deps.store.runs_to_score(exp_id, force=False)
     refetched = await _refetch(deps, exp, agent, runs) if refetch_trajectories else set()
     judge, api_key = resolve_judge(deps, exp.config.judge, [run.case for run in runs])
+    rule = await endpoint_rule(deps)
     has_custom = any(run.case.effective_evaluators.get("custom") for run in runs)
     configured_custom = await deps.evaluators.in_workspace(agent.workspace) if has_custom else {}
     server_extensions = (
@@ -1107,6 +1123,7 @@ async def evaluate_experiment(
                 run,
                 judge,
                 api_key,
+                rule,
                 configured_custom,
                 server_extensions,
                 holder,

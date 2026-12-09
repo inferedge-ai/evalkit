@@ -41,6 +41,7 @@ class EvaluatorJudge:
         answer, usage = await call_judge(
             self.ctx.require_judge(),
             api_key=self.ctx.judge_api_key,
+            rule=self.ctx.judge_rule,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             output_type=output_type,

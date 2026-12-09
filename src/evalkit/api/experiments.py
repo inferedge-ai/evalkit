@@ -50,6 +50,7 @@ from evalkit.core.runner import (
     NothingRunnable,
     RunnerDeps,
     custom_eval_case,
+    endpoint_rule,
     harness_capabilities,
     list_custom_evaluators,
     prepare_experiment,
@@ -340,7 +341,7 @@ async def create_experiment(
     holder = task_holder(pod) if server_driven else str(body.holder)
     try:
         caps = body.capabilities or await harness_capabilities(
-            agent, api_key, stores.deps.harness_transport
+            agent, api_key, stores.deps.harness_transport, rule
         )
         exp, dropped = await prepare_experiment(
             stores.store,
@@ -579,6 +580,7 @@ async def score_on_server(
         run.case,
         resolved,
         api_key,
+        await endpoint_rule(deps),
     )
     if extension is not None and custom_config is not None:
         rows = await score_extension_evaluator(

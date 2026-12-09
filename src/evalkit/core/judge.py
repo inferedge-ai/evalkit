@@ -3,13 +3,20 @@ import re
 from typing import Any
 
 import httpx
+import httpx2
 import litellm
 import openai
 from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from pydantic import BaseModel, ValidationError
 
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.endpoints import check_model_name
+from evalkit.core.endpoints import (
+    BlockedEndpoint,
+    EndpointRule,
+    check_judge_base_url,
+    check_model_name,
+)
+from evalkit.core.guarded import GuardedHttpxTransport, GuardedTransport, judge_trusted
 
 KEYLESS = "none"
 
@@ -61,6 +68,15 @@ class JudgeFailed(Exception):
     pass
 
 
+def find_blocked(exc: BaseException) -> BlockedEndpoint | None:
+    seen = exc.__cause__ or exc.__context__
+    while seen is not None:
+        if isinstance(seen, BlockedEndpoint):
+            return seen
+        seen = seen.__cause__ or seen.__context__
+    return None
+
+
 def find_response_status(exc: BaseException) -> int | None:
     seen = exc.__cause__ or exc.__context__
     while seen is not None:
@@ -84,6 +100,9 @@ def describe_failure(api_type: str, exc: openai.APIError, base_url: str) -> str:
 
 
 def explain_failure(api_type: str, exc: openai.APIError) -> str:
+    refused = find_blocked(exc)
+    if refused is not None:
+        return f"the judge could not reach its {api_type} endpoint: {refused}"
     status = find_response_status(exc)
     if status is not None and 300 <= status < 400:
         return (
@@ -98,10 +117,43 @@ def explain_failure(api_type: str, exc: openai.APIError) -> str:
     return f"the judge's {api_type} endpoint answered {status}: {message}"
 
 
-async def complete(api_type: str, request: dict[str, Any]) -> Any:
-    client = (
-        None if api_type in OPENAI_CLIENT_API_TYPES else AsyncHTTPHandler(follow_redirects=False)
+def guarded_client(
+    api_type: str, request: dict[str, Any], rule: EndpointRule
+) -> AsyncHTTPHandler | openai.AsyncOpenAI:
+    base_url: str = request["api_base"]
+    trusted = judge_trusted(rule, base_url)
+    if api_type not in OPENAI_CLIENT_API_TYPES:
+        return AsyncHTTPHandler(
+            transport=GuardedHttpxTransport(rule, trusted=trusted), follow_redirects=False
+        )
+    http = httpx2.AsyncClient(
+        transport=GuardedTransport(rule, trusted=trusted), follow_redirects=False
     )
+    if api_type == "azure":
+        return openai.AsyncAzureOpenAI(
+            api_key=request["api_key"],
+            azure_endpoint=base_url,
+            api_version=request.get("api_version") or litellm.AZURE_DEFAULT_API_VERSION,
+            http_client=http,
+            max_retries=0,
+        )
+    return openai.AsyncOpenAI(
+        api_key=request["api_key"], base_url=base_url, http_client=http, max_retries=0
+    )
+
+
+def judge_client(
+    api_type: str, request: dict[str, Any], rule: EndpointRule | None
+) -> AsyncHTTPHandler | openai.AsyncOpenAI | None:
+    if rule is not None:
+        return guarded_client(api_type, request, rule)
+    if api_type in OPENAI_CLIENT_API_TYPES:
+        return None
+    return AsyncHTTPHandler(follow_redirects=False)
+
+
+async def complete(api_type: str, request: dict[str, Any], rule: EndpointRule | None) -> Any:
+    client = judge_client(api_type, request, rule)
     try:
         if client is None:
             return await litellm.acompletion(**request)
@@ -123,10 +175,13 @@ async def call_judge[T: BaseModel](
     session_id: str | None = None,
     evaluator_name: str,
     model: str | None = None,
+    rule: EndpointRule | None = None,
 ) -> tuple[T, JudgeUsage]:
     if cfg.base_url is None:
         raise ValueError(f"judge provider {cfg.provider} is called by the evalkit server")
     check_model_name(model or cfg.model)
+    if rule is not None:
+        check_judge_base_url(cfg.base_url, rule)
     usage = JudgeUsage()
     messages = [
         {"role": "system", "content": system_prompt},
@@ -154,6 +209,7 @@ async def call_judge[T: BaseModel](
                 "timeout": 300,
                 "max_retries": 0,
             },
+            rule,
         )
         usage.input_tokens += response.usage.prompt_tokens or 0
         usage.output_tokens += response.usage.completion_tokens or 0

@@ -20,6 +20,8 @@ from evalkit.contracts.harness import (
     RunStatus,
 )
 from evalkit.core.agents import AgentDefinition
+from evalkit.core.endpoints import EndpointRule
+from evalkit.core.guarded import GuardedTransport
 from evalkit.core.paths import require_safe_path, require_safe_run_id
 
 LOGGER = logging.getLogger(__name__)
@@ -30,6 +32,7 @@ STALE_CONNECTION_ERRORS = (httpx2.RemoteProtocolError, httpx2.ReadError)
 # Shorter than the 5s idle keep-alive of uvicorn and Node, so evalkit drops an
 # idle connection before the harness closes it under an in-flight poll.
 KEEPALIVE_EXPIRY_SECONDS = 2
+HARNESS_LIMITS = httpx2.Limits(keepalive_expiry=KEEPALIVE_EXPIRY_SECONDS)
 
 
 @dataclass
@@ -70,14 +73,17 @@ class HarnessClient:
         api_key: str | None,
         *,
         transport: httpx2.AsyncBaseTransport | None = None,
+        rule: EndpointRule | None = None,
     ):
         assert agent.harness_url is not None
+        if transport is None and rule is not None:
+            transport = GuardedTransport(rule, limits=HARNESS_LIMITS)
         self.agent = agent
         self._client = httpx2.AsyncClient(
             base_url=agent.harness_url.rstrip("/"),
             headers={"x-api-key": api_key} if api_key else {},
             timeout=60,
-            limits=httpx2.Limits(keepalive_expiry=KEEPALIVE_EXPIRY_SECONDS),
+            limits=HARNESS_LIMITS,
             transport=transport,
         )
         self._capabilities: Capabilities | None = None

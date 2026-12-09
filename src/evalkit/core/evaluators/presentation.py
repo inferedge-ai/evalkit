@@ -106,6 +106,7 @@ async def _judge_verdicts(
         parsed, usage = await call_judge(
             ctx.require_judge(),
             api_key=ctx.judge_api_key,
+            rule=ctx.judge_rule,
             system_prompt=SYSTEM_PROMPT,
             user_prompt=current,
             output_type=PresentationJudgeOutput,

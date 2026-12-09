@@ -297,6 +297,10 @@ express a limit (concurrency), evalkit takes the minimum.
   don't resolve. A URL on an origin listed in `trusted_endpoints` is allowed
   either way. An LLM provider whose base URL is listed in
   `trusted_llm_endpoints` is allowed too; nothing else on that host is.
+  The server checks the address again on every connection it opens to one of
+  these URLs and connects to the address it checked, so a host whose DNS
+  changes after the URL was saved is refused too. These connections ignore
+  `HTTP_PROXY` and the other proxy variables.
 - The server refuses (400) a judge model or an agent's Phoenix trace `project` that
   could leave its URL path segment: a judge model with a space, a control
   character, `?`, `#`, `%`, `\` or an empty, `.` or `..` part between `/`; a

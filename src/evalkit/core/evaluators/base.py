@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core.endpoints import EndpointRule
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.trajectory import RunMetrics, TrajectoryView
 from evalkit.store.base import CaseView, ScoreRow
@@ -39,6 +40,7 @@ class EvalContext:
     judge_usage: JudgeUsage = field(default_factory=JudgeUsage)
     output: dict[str, Any] | None = None
     judge_api_key: str | None = None
+    judge_rule: EndpointRule | None = None
 
     def require_case(self) -> CaseView:
         if self.case is None:

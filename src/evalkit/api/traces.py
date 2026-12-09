@@ -203,7 +203,9 @@ async def import_session(
     source = await resolve_import_source(stores, name, rule=rule)
     try:
         imported = await pull_session(
-            build_source_client(source, cfg.otel.import_page_traces, PULL_TIMEOUT_SECONDS),
+            build_source_client(
+                source, cfg.otel.import_page_traces, PULL_TIMEOUT_SECONDS, rule=rule
+            ),
             stores.spans,
             await load_active_mapping(stores.mappings, record.id),
             agent_id=record.id,

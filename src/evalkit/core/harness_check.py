@@ -15,6 +15,7 @@ from evalkit.contracts.atif import TrajectoryValidationError, subagent_link_warn
 from evalkit.contracts.harness import FileRef, RunListParams, input_errors
 from evalkit.core.agents import AgentDefinition
 from evalkit.core.blob import BlobStore
+from evalkit.core.endpoints import EndpointRule
 from evalkit.core.harness import HarnessClient, RunTimeout
 from evalkit.core.paths import UnsafePathError
 from evalkit.core.traces.poll import HARNESS_HINT, choose_poll_budget, poll_trajectory
@@ -37,10 +38,11 @@ async def check_harness(
     blob_store: BlobStore,
     *,
     transport: httpx2.AsyncBaseTransport | None = None,
+    rule: EndpointRule | None = None,
     sessions: SessionReader | None = None,
     agent_slug: str | None = None,
 ) -> dict[str, dict]:
-    client = HarnessClient(agent, api_key, transport=transport)
+    client = HarnessClient(agent, api_key, transport=transport, rule=rule)
     report: dict[str, dict] = {}
     try:
         try:

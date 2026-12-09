@@ -122,3 +122,17 @@ def check_project(project: str) -> None:
         raise UnsafeUrlPart(
             f"trace project {project!r} has a control character or one of / \\ ? # %"
         )
+
+
+def check_judge_base_url(url: str, rule: EndpointRule) -> None:
+    if rule.allow_private or is_managed(url, rule.trusted_llm):
+        return
+    parsed = parse_endpoint(url)
+    if any(same_origin(parsed, httpx2.URL(t)) for t in rule.trusted):
+        return
+    if any(same_origin(parsed, httpx2.URL(t)) for t in rule.trusted_llm):
+        raise not_public(url)
+
+
+def same_origin(a: httpx2.URL, b: httpx2.URL) -> bool:
+    return normalize_base_url(a)[:3] == normalize_base_url(b)[:3]
