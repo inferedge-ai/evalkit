@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { providerBody } from "./LlmProviderForm";
 import type { LlmProviderInfo } from "../lib/types";
 
+const url = "https://api.openai.com/v1";
 const current: LlmProviderInfo = {
   name: "openai",
-  base_url: "https://api.openai.com/v1",
+  base_url: url,
   api_type: "openai",
   has_api_key: true,
   archived: false,
+  managed: false,
 };
 const none = { key: "", clear: false };
 
@@ -27,23 +29,15 @@ describe("LLM provider form body", () => {
   });
 
   it("edits only what changed", () => {
-    expect(providerBody("", current.base_url, "openai", none, current)).toEqual(
-      {},
-    );
+    expect(providerBody("", url, "openai", none, current)).toEqual({});
     expect(
       providerBody("", "https://moved/v1", "openai", none, current),
     ).toEqual({ base_url: "https://moved/v1" });
+    expect(providerBody("", url, "litellm_proxy", none, current)).toEqual({
+      api_type: "litellm_proxy",
+    });
     expect(
-      providerBody("", current.base_url, "litellm_proxy", none, current),
-    ).toEqual({ api_type: "litellm_proxy" });
-    expect(
-      providerBody(
-        "",
-        current.base_url,
-        "openai",
-        { key: "", clear: true },
-        current,
-      ),
+      providerBody("", url, "openai", { key: "", clear: true }, current),
     ).toEqual({ api_key: null });
   });
 });

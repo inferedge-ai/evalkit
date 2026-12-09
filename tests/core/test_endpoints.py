@@ -1,6 +1,15 @@
 import pytest
 
-from evalkit.core.endpoints import BlockedEndpoint, EndpointRule, check_endpoint
+from evalkit.core.endpoints import (
+    BlockedEndpoint,
+    EndpointRule,
+    UnsafeUrlPart,
+    check_endpoint,
+    check_llm_provider_endpoint,
+    check_model_name,
+    check_project,
+    is_managed,
+)
 
 REFUSE = EndpointRule(allow_private=False)
 GATEWAY = EndpointRule(allow_private=False, trusted=("http://litellm-svc:4000/v1",))
@@ -87,3 +96,92 @@ async def test_a_url_without_a_scheme_or_host_is_refused_even_when_private_addre
 async def test_a_port_outside_1_to_65535_is_refused(url):
     with pytest.raises(BlockedEndpoint, match="a port is 1 to 65535"):
         await check_endpoint(url, rule=EndpointRule(allow_private=True))
+
+
+MANAGED = "http://gateway.internal:4000"
+LLM_GATEWAY = EndpointRule(allow_private=False, trusted_llm=(MANAGED,))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        MANAGED,
+        f"{MANAGED}/",
+        "HTTP://GATEWAY.INTERNAL:4000",
+        "http://Gateway.Internal:4000/",
+    ],
+)
+async def test_the_exact_managed_base_url_passes_for_a_provider(url):
+    assert is_managed(url, LLM_GATEWAY.trusted_llm)
+    await check_llm_provider_endpoint(url, rule=LLM_GATEWAY)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"{MANAGED}/key/list",
+        f"{MANAGED}/v1",
+        f"{MANAGED}?x=1",
+        "https://gateway.internal:4000",
+        "http://gateway.internal:4001",
+        "http://user@gateway.internal:4000",
+        "http://169.254.169.254",
+        "http://10.0.0.1",
+    ],
+)
+async def test_any_other_url_is_not_managed_and_is_checked_as_usual(url):
+    assert not is_managed(url, LLM_GATEWAY.trusted_llm)
+    with pytest.raises(BlockedEndpoint):
+        await check_llm_provider_endpoint(url, rule=LLM_GATEWAY)
+
+
+@pytest.mark.parametrize("url", [MANAGED, "HTTP://GATEWAY.INTERNAL:4000", f"{MANAGED}/key/list"])
+async def test_trusted_llm_endpoints_do_not_pass_for_other_urls(url):
+    with pytest.raises(BlockedEndpoint):
+        await check_endpoint(url, rule=LLM_GATEWAY)
+
+
+def test_nothing_is_managed_without_trusted_llm_endpoints():
+    assert not is_managed(MANAGED, ())
+
+
+@pytest.mark.parametrize(
+    "model", ["vertex_ai/gemini-3.8-flash", "llama3:8b", "claude@20240620", "gpt-5"]
+)
+def test_real_model_names_pass(model):
+    check_model_name(model)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "",
+        "m" * 201,
+        "vertex_ai/../../key/info?",
+        "a//b",
+        "a b",
+        "/m",
+        "m/",
+        "./m",
+        "m#x",
+        "m%2f",
+        "m\\x",
+        "m\nx",
+    ],
+)
+def test_model_names_that_could_leave_their_path_are_refused(model):
+    with pytest.raises(UnsafeUrlPart):
+        check_model_name(model)
+
+
+@pytest.mark.parametrize("project", ["research-agent", "my project", "team.prod", "a:b"])
+def test_project_names_pass(project):
+    check_project(project)
+
+
+@pytest.mark.parametrize(
+    "project", ["", "p" * 201, "..", ".", "../../x", "..%2f..%2fx", "a/b", "a\\b", "a?b", "a#b"]
+)
+def test_project_names_that_could_leave_their_path_are_refused(project):
+    with pytest.raises(UnsafeUrlPart):
+        check_project(project)

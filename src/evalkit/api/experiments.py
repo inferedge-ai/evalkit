@@ -38,6 +38,7 @@ from evalkit.core.access import (
 from evalkit.core.agents import AgentDefinition, explicit, server_may_drive
 from evalkit.core.blob import trajectory_key
 from evalkit.core.costmap import load_cost_map
+from evalkit.core.endpoints import check_model_name
 from evalkit.core.errors import error_text
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
 from evalkit.core.runner import (
@@ -276,6 +277,8 @@ async def create_experiment(
     actor: ActorDep,
     pod: HolderDep,
 ) -> dict:
+    if body.judge is not None:
+        check_model_name(body.judge.model)
     agent = await stores.agents.get(explicit(slug_or_400(body.agent)))
     if agent.archived:
         raise HTTPException(status_code=409, detail=f"agent {agent.ref} is archived")

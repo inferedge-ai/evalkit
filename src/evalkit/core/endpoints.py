@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import socket
+from collections.abc import Collection
 from dataclasses import dataclass
 
 import httpx2
@@ -10,10 +11,19 @@ class BlockedEndpoint(ValueError):
     pass
 
 
+class UnsafeUrlPart(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class EndpointRule:
     allow_private: bool
     trusted: tuple[str, ...] = ()
+    trusted_llm: tuple[str, ...] = ()
+
+
+DEFAULT_PORTS = {"http": 80, "https": 443}
+MAX_URL_PART = 200
 
 
 def blocked(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -56,4 +66,54 @@ async def check_endpoint(url: str, *, rule: EndpointRule, owner: str | None = No
         raise BlockedEndpoint(
             f"{prefix}{url} resolves to a private address ({', '.join(bad)}); "
             "the operator can allow it with allow_private_endpoints: true or trusted_endpoints"
+        )
+
+
+def normalize_base_url(url: httpx2.URL) -> tuple[str, str, int, str, bytes, str, str]:
+    port = url.port or DEFAULT_PORTS[url.scheme]
+    return (
+        url.scheme,
+        url.host.lower(),
+        port,
+        url.path.rstrip("/"),
+        url.query,
+        url.userinfo.decode(),
+        url.fragment,
+    )
+
+
+def is_managed(url: str, trusted_llm: Collection[str]) -> bool:
+    if not trusted_llm:
+        return False
+    target = normalize_base_url(parse_endpoint(url))
+    return target in {normalize_base_url(httpx2.URL(t)) for t in trusted_llm}
+
+
+async def check_llm_provider_endpoint(
+    url: str, *, rule: EndpointRule, owner: str | None = None
+) -> None:
+    if is_managed(url, rule.trusted_llm):
+        return
+    await check_endpoint(url, rule=rule, owner=owner)
+
+
+def check_model_name(model: str) -> None:
+    if not 0 < len(model) <= MAX_URL_PART:
+        raise UnsafeUrlPart(f"a judge model name is 1 to {MAX_URL_PART} characters")
+    if any(c.isspace() or not c.isprintable() or c in "?#%\\" for c in model):
+        raise UnsafeUrlPart(
+            f"judge model {model!r} has a space, a control character or one of ? # % \\"
+        )
+    if any(part in ("", ".", "..") for part in model.split("/")):
+        raise UnsafeUrlPart(f"judge model {model!r} has an empty, . or .. part between slashes")
+
+
+def check_project(project: str) -> None:
+    if not 0 < len(project) <= MAX_URL_PART:
+        raise UnsafeUrlPart(f"a trace project name is 1 to {MAX_URL_PART} characters")
+    if project in (".", ".."):
+        raise UnsafeUrlPart(f"trace project {project!r} is not a project name")
+    if any(not c.isprintable() or c in "/\\?#%" for c in project):
+        raise UnsafeUrlPart(
+            f"trace project {project!r} has a control character or one of / \\ ? # %"
         )

@@ -1,16 +1,31 @@
+from collections.abc import Collection
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, field_validator
 
 from evalkit.api.access import StoresDep
 from evalkit.api.auth import AdminUser
-from evalkit.api.deps import EndpointRuleDep
+from evalkit.api.deps import ConfigDep, EndpointRuleDep
 from evalkit.contracts.settings import JudgeSettings, check_api_type
-from evalkit.core.endpoints import check_endpoint
-from evalkit.db.llm_providers import LlmProviderStore
+from evalkit.core.endpoints import (
+    EndpointRule,
+    check_llm_provider_endpoint,
+    check_model_name,
+    is_managed,
+    parse_endpoint,
+)
+from evalkit.db.llm_providers import LlmProviderStore, LlmProviderView
 
 router = APIRouter(tags=["llm providers"])
 
 NO_DEFAULT_JUDGE = "no default judge; an admin sets one with evalkit judge-default set"
+RESERVED_ADDRESS = "this address is reserved for the server's own provider"
+
+
+def provider_view(row: LlmProviderView, trusted_llm: Collection[str]) -> dict:
+    managed = is_managed(row.base_url, trusted_llm)
+    view = row.model_dump(mode="json")
+    return {**view, "base_url": None if managed else row.base_url, "managed": managed}
 
 
 async def require_provider_judge(providers: LlmProviderStore, judge: JudgeSettings) -> str:
@@ -29,15 +44,24 @@ async def require_provider_judge(providers: LlmProviderStore, judge: JudgeSettin
     return judge.provider
 
 
+async def check_new_base_url(base_url: str, rule: EndpointRule) -> None:
+    parse_endpoint(base_url)
+    if is_managed(base_url, rule.trusted_llm):
+        raise HTTPException(status_code=403, detail=RESERVED_ADDRESS)
+    await check_llm_provider_endpoint(base_url, rule=rule)
+
+
 @router.get("/api/llm-providers")
-async def list_llm_providers(stores: StoresDep, include_archived: bool = False) -> list[dict]:
+async def list_llm_providers(
+    stores: StoresDep, cfg: ConfigDep, include_archived: bool = False
+) -> list[dict]:
     rows = await stores.providers.list_providers(include_archived=include_archived)
-    return [row.model_dump(mode="json") for row in rows]
+    return [provider_view(row, cfg.trusted_llm_endpoints) for row in rows]
 
 
 @router.get("/api/llm-providers/{name}")
-async def get_llm_provider(name: str, stores: StoresDep) -> dict:
-    return (await stores.providers.get(name)).model_dump(mode="json")
+async def get_llm_provider(name: str, stores: StoresDep, cfg: ConfigDep) -> dict:
+    return provider_view(await stores.providers.get(name), cfg.trusted_llm_endpoints)
 
 
 class CreateLlmProvider(BaseModel):
@@ -59,11 +83,11 @@ async def create_llm_provider(
     rule: EndpointRuleDep,
     admin: AdminUser,
 ) -> dict:
-    await check_endpoint(body.base_url, rule=rule)
+    await check_new_base_url(body.base_url, rule)
     created = await stores.providers.create(
         body.name, body.base_url, stores.keys.seal(body.api_key), body.api_type
     )
-    return created.model_dump(mode="json")
+    return provider_view(created, rule.trusted_llm)
 
 
 class EditLlmProvider(BaseModel):
@@ -86,8 +110,17 @@ async def edit_llm_provider(
     admin: AdminUser,
 ) -> dict:
     current = await stores.providers.get(name)
+    changes = (
+        body.base_url is not None or body.api_type is not None or "api_key" in body.model_fields_set
+    )
+    if changes and is_managed(current.base_url, rule.trusted_llm):
+        raise HTTPException(
+            status_code=403,
+            detail=f"{name} is managed by the server; its address, API type and key "
+            "can't be changed",
+        )
     if body.base_url is not None and body.base_url != current.base_url:
-        await check_endpoint(body.base_url, rule=rule)
+        await check_new_base_url(body.base_url, rule)
     edited = await stores.providers.edit(
         name,
         base_url=body.base_url,
@@ -95,17 +128,21 @@ async def edit_llm_provider(
         api_key_encrypted=stores.keys.seal(body.api_key),
         clear_api_key="api_key" in body.model_fields_set and not body.api_key,
     )
-    return edited.model_dump(mode="json")
+    return provider_view(edited, rule.trusted_llm)
 
 
 @router.post("/api/llm-providers/{name}/archive")
-async def archive_llm_provider(name: str, stores: StoresDep, admin: AdminUser) -> dict:
-    return (await stores.providers.archive(name)).model_dump(mode="json")
+async def archive_llm_provider(
+    name: str, stores: StoresDep, cfg: ConfigDep, admin: AdminUser
+) -> dict:
+    return provider_view(await stores.providers.archive(name), cfg.trusted_llm_endpoints)
 
 
 @router.post("/api/llm-providers/{name}/restore")
-async def restore_llm_provider(name: str, stores: StoresDep, admin: AdminUser) -> dict:
-    return (await stores.providers.restore(name)).model_dump(mode="json")
+async def restore_llm_provider(
+    name: str, stores: StoresDep, cfg: ConfigDep, admin: AdminUser
+) -> dict:
+    return provider_view(await stores.providers.restore(name), cfg.trusted_llm_endpoints)
 
 
 @router.get("/api/judge-default")
@@ -118,4 +155,5 @@ async def get_judge_default(stores: StoresDep) -> dict:
 
 @router.put("/api/judge-default")
 async def set_judge_default(body: JudgeSettings, stores: StoresDep, admin: AdminUser) -> dict:
+    check_model_name(body.model)
     return (await stores.providers.set_default_judge(body)).model_dump(exclude_none=True)

@@ -252,3 +252,15 @@ async def test_a_phoenix_429_is_rate_limited_and_a_failing_filter_probe_raises(h
     assert raised.value.retry_after == 5.0
     with pytest.raises(httpx2.HTTPStatusError):
         await client().check_filter("research-agent", "error_count > 0")
+
+
+@pytest.mark.parametrize(
+    ("project", "segment"),
+    [("..", "%2E%2E"), ("../../x", "%2E%2E%2F%2E%2E%2Fx"), ("a/b", "a%2Fb"), ("a?b", "a%3Fb")],
+)
+async def test_a_stored_project_stays_one_path_segment(httpx2_mock, project, segment):
+    route = httpx2_mock.get(f"{PHOENIX}/v1/projects/{segment}").mock(
+        return_value=MockResponse(200, json={"data": {}})
+    )
+    await client().check_project(project)
+    assert route.calls[0].request.url.raw_path == f"/v1/projects/{segment}".encode()

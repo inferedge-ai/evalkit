@@ -95,6 +95,7 @@ test("saving replaces the default judge, leaving unset fields out of the model c
             api_type: "openai",
             has_api_key: true,
             archived: false,
+            managed: false,
           },
         ]);
       return Response.json([]);
@@ -135,4 +136,32 @@ test("saving replaces the default judge, leaving unset fields out of the model c
       },
     ]),
   );
+});
+
+test("a managed provider shows no address and can be archived but not edited", async () => {
+  stubServer((url) => {
+    if (url.endsWith("/api/judge-default"))
+      return Response.json({ detail: "no default judge" }, { status: 404 });
+    if (url.includes("/api/llm-providers"))
+      return Response.json([
+        {
+          name: "gateway",
+          base_url: null,
+          api_type: "litellm_proxy",
+          has_api_key: true,
+          archived: false,
+          managed: true,
+        },
+      ]);
+    return undefined;
+  });
+  renderPage(
+    admin,
+    "/settings/llm-providers",
+    <Route path="/settings/llm-providers" element={<LlmProvidersPage />} />,
+  );
+  expect(await screen.findByText(/Managed by the server/)).toBeInTheDocument();
+  expect(screen.queryByText(/null/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "edit" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "archive" })).toBeEnabled();
 });

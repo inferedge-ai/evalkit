@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Server:** New config key `trusted_llm_endpoints`: exact LLM provider base
+  URLs a server offers to every tenant as managed providers, such as its own
+  LLM gateway. Only a provider at one of these base URLs passes the address
+  check; agents, remote evaluators, trace sources and other paths on that host
+  are checked as usual. `trusted_endpoints` is unchanged. Provider responses
+  gain `managed`; a managed provider shows `base_url: null`, and
+  `evalkit llm-providers list` and `show` print `managed`. Creating a provider
+  at a managed base URL, or changing a managed provider's base URL, API type
+  or key, answers 403.
+- **Server:** `PUT /api/judge-default` and `POST /api/experiments` refuse (400)
+  a judge model that could leave its URL path: a space, a control character,
+  `?`, `#`, `%`, `\`, or an empty, `.` or `..` part between `/`. Agent create
+  and edit, and trace import start, refuse a trace `project` with a control
+  character, `/`, `\`, `?`, `#` or `%`, or one that is `.` or `..`. A judge
+  model saved before this fails the evaluation without calling the judge.
+  The Phoenix import escapes the project as one path segment.
+- **Evaluators:** A judge error no longer shows the judge's base URL; it reads
+  `<base URL>` in its place.
 - **CLI:** Fixed `evalkit login` printing a Python traceback when the server's
   version is incompatible with the CLI's, or when the server cannot be
   reached. It now prints the one-line error, such as

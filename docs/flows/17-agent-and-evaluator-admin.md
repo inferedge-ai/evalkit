@@ -166,7 +166,19 @@ sequenceDiagram
   answers and trajectories." The server refuses an endpoint that resolves to a
   loopback, private, link-local or other non-public address (or does not
   resolve) with 400, unless its config sets `allow_private_endpoints: true` or
-  lists the endpoint's origin in `trusted_endpoints`.
+  lists the endpoint's origin in `trusted_endpoints`. An LLM provider passes
+  too when its base URL is listed in `trusted_llm_endpoints`; that list never
+  lets an agent, evaluator or trace source through.
+- **Managed LLM providers:** a provider whose base URL is in
+  `trusted_llm_endpoints` is managed by the server. `GET /api/llm-providers`
+  and every other provider response show it with `"managed": true` and
+  `"base_url": null`; `evalkit llm-providers list` and `show` print `managed`
+  in place of the URL, and the LLM providers page shows "Managed by the
+  server" with its edit button off. An admin who creates a provider at a
+  managed base URL gets 403 `this address is reserved for the server's own
+  provider`. Changing a managed provider's base URL, API type or key gets 403
+  `<name> is managed by the server; its address, API type and key can't be
+  changed`. Archive and restore work as for any provider.
 - **`db rekey --config … --old-key-env … --new-key-env …`:** re-encrypts every
   stored key (agents, evaluators, LLM providers, trace sources) after the
   server's `encryption_key` changes. It talks to the database directly and
@@ -215,6 +227,13 @@ sequenceDiagram
 - **An endpoint on a private or unresolvable address:** 400 `<url> resolves to
   a private address; the operator can allow it with allow_private_endpoints:
   true or trusted_endpoints`.
+- **An unsafe judge model or trace project:** `PUT /api/judge-default` or an
+  experiment whose judge model has a space, a control character, `?`, `#`,
+  `%`, `\` or an empty, `.` or `..` part between `/`: 400 `judge model '<m>'
+  has …`. An agent whose settings name a `project` with a control character,
+  `/`, `\`, `?`, `#` or `%`, or that is `.` or `..`: 400 `trace project '<p>'
+  …`. A stored judge model that fails the check fails the evaluation without
+  calling the judge.
 - **A judge names an unknown provider:** 400 `<name> is not a registered LLM
   provider; registered: …`. A server run's judge with a base URL: 400 `the
   server judges with a registered LLM provider, not a base_url …`. No judge

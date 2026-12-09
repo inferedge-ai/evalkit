@@ -62,6 +62,7 @@ encryption_key: env:EVALKIT_ENCRYPTION_KEY # Fernet key; encrypts the API keys o
 
 # allow_private_endpoints: true # let agents, evaluators, LLM providers and trace sources point at loopback, private or link-local addresses (default false); set it when they run in the same cluster or on host.docker.internal
 # trusted_endpoints: ["http://litellm:4000"] # URLs whose scheme, host and port are always allowed, even with allow_private_endpoints off, e.g. an in-cluster LLM gateway
+# trusted_llm_endpoints: ["http://gateway:4000"] # exact LLM provider base URLs the server offers as managed providers; only a provider at one of these exact base URLs passes, and tenants never see or change it
 
 # LLM providers, the default judge and the API keys of shared agents and remote evaluators
 # live in the database. Set them after the first start:
