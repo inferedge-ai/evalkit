@@ -81,9 +81,13 @@ def _launch(
     holder: str,
     source: ResolvedTraceSource,
     mapping: MappingDocument,
+    rule: EndpointRule,
 ) -> None:
     client = build_source_client(
-        source, request.app.state.cfg.otel.import_page_traces, retry=import_retry(source.provider)
+        source,
+        request.app.state.cfg.otel.import_page_traces,
+        retry=import_retry(source.provider),
+        rule=rule,
     )
     task = asyncio.create_task(
         guarded_import(import_id, holder, client, stores.imports, stores.spans, mapping),
@@ -142,7 +146,7 @@ async def import_new_traces(
     except ImportRunning:
         return
     client = build_source_client(
-        source, state.cfg.otel.import_page_traces, retry=import_retry(source.provider)
+        source, state.cfg.otel.import_page_traces, retry=import_retry(source.provider), rule=rule
     )
     # A pass that runs out of time is cancelled; its import must not stay
     # "running", or no later pass could start one until its lease expires.
@@ -184,13 +188,17 @@ async def start_import(
     trace_filter = record.settings.trace_filter
     source = await resolve_import_source(stores, name, rule=rule)
     await check_import_target(
-        source, project, trace_filter, page_traces=request.app.state.cfg.otel.import_page_traces
+        source,
+        project,
+        trace_filter,
+        page_traces=request.app.state.cfg.otel.import_page_traces,
+        rule=rule,
     )
     holder = task_holder(pod)
     view = await stores.imports.create(
         record.id, source.id, project, trace_filter, body.since, body.until, actor.id, holder
     )
-    _launch(request, stores, view.id, holder, source, mapping)
+    _launch(request, stores, view.id, holder, source, mapping, rule)
     return view
 
 
@@ -239,8 +247,9 @@ async def continue_import(
         current.project,
         current.trace_filter,
         page_traces=request.app.state.cfg.otel.import_page_traces,
+        rule=rule,
     )
     holder = task_holder(pod)
     view = await stores.imports.restart(record.id, import_id, holder)
-    _launch(request, stores, view.id, holder, source, mapping)
+    _launch(request, stores, view.id, holder, source, mapping, rule)
     return view

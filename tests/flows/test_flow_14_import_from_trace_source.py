@@ -416,7 +416,9 @@ async def test_flow_14_server_puller_pulls_only_for_an_agent_with_a_source(httpx
     )
     serve_spans(httpx2_mock)
     stores = build_tenant_stores(api.app.state, "default")
-    puller = ServerSessionPuller(stores.agents, stores.sources, stores.mappings, stores.spans, 25)
+    puller = ServerSessionPuller(
+        stores.agents, stores.sources, stores.mappings, stores.spans, 25, stores.deps.endpoint_rule
+    )
     await puller(AGENT, "sess-9")
     assert traces.call_count == 0
     assert (await api.patch(f"/api/agents/{AGENT}", json={"settings": SETTINGS})).status_code == 200

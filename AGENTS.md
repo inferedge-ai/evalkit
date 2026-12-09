@@ -189,6 +189,17 @@ then add plain FastAPI routes with `app.include_router(...)`.
   on every config a replaced `get_config` returns. `create_app` refuses a bad
   entry only in the config passed to it, so build any other config with
   `Config.model_validate`, not `model_copy`.
+- Every connection the server opens to a tenant URL (harness, trace source,
+  remote evaluator, judge) goes through `GuardedTransport` or
+  `GuardedHttpxTransport` (`evalkit.core.guarded`), which checks the address
+  again right before it connects and connects to the checked address. The
+  rule comes from `build_tenant_endpoint_rule` (`evalkit.api.deps`), which
+  reads `resolve_allow_private_endpoints` and the `Config` passed to
+  `create_app`, never a replaced `get_allow_private_endpoints` or
+  `get_config`: a host that decides the rule per tenant passes the resolver
+  too. `build_tenant_stores` puts it on `RunnerDeps.endpoint_rule`; a client
+  built with `rule=None` (the CLI's local runs) has no guard. A test transport
+  (`harness_transport`, a `transport=` argument) replaces the guarded one.
 
 **Evaluators.** `create_app(..., extension_evaluators={name: evaluator})` registers
 evaluators for every tenant. Each is a `PythonEvaluator`, which a case selects by

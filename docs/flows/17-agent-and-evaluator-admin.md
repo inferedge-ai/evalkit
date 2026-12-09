@@ -168,7 +168,14 @@ sequenceDiagram
   resolve) with 400, unless its config sets `allow_private_endpoints: true` or
   lists the endpoint's origin in `trusted_endpoints`. An LLM provider passes
   too when its base URL is listed in `trusted_llm_endpoints`; that list never
-  lets an agent, evaluator or trace source through.
+  lets an agent, evaluator or trace source through. The same rule runs again
+  on every connection the server opens to a tenant's URL (harness, trace
+  source, remote evaluator, judge): the server looks the host up, refuses with
+  the same 400 text if any address is not public, and connects to the address
+  it checked. A host that resolves to another address after it was saved is
+  refused there too. The judge reaches a host listed in
+  `trusted_llm_endpoints` only at a managed provider's exact base URL; any
+  other base URL on that host is refused before the call.
 - **Managed LLM providers:** a provider whose base URL is in
   `trusted_llm_endpoints` is managed by the server. `GET /api/llm-providers`
   and every other provider response show it with `"managed": true` and

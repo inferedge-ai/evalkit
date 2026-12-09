@@ -10,6 +10,7 @@ from evalkit.contracts.harness import Capabilities, answer_text
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.agents import AgentDefinition
 from evalkit.core.blob import BlobStore, trajectory_key
+from evalkit.core.endpoints import EndpointRule
 from evalkit.core.evaluators.base import BUILTIN_GAUGES, EvalContext, execute
 from evalkit.core.trajectory import RunMetrics, TrajectoryView, derive_metrics
 from evalkit.store.base import AgentRunRecord, CaseView, EvaluationRow, ScoreRow
@@ -71,6 +72,7 @@ async def build_context(
     case: CaseView | None = None,
     judge: JudgeSettings | None = None,
     judge_api_key: str | None = None,
+    judge_rule: EndpointRule | None = None,
 ) -> tuple[EvalContext, TrajectoryView | None]:
     structured = record.output
     answer = (
@@ -89,6 +91,7 @@ async def build_context(
         wall_ms=metrics_dict.get("duration_ms") or 0,
         judge_cfg=judge,
         judge_api_key=judge_api_key,
+        judge_rule=judge_rule,
         metrics=RunMetrics.model_validate(metrics_dict) if metrics_dict else None,
         session_id=record.harness_run_id,
         cost_map=cost_map,

@@ -1,6 +1,8 @@
 import httpx2
 
 from evalkit.contracts.enums import TraceProvider
+from evalkit.core.endpoints import EndpointRule
+from evalkit.core.guarded import GuardedTransport
 from evalkit.core.retry import Retry, RetryTransport
 from evalkit.core.traces.sources.base import (
     BadTraceFilter,
@@ -56,7 +58,10 @@ def client_for(
     transport: httpx2.AsyncBaseTransport | None = None,
     timeout: float = 120.0,
     retry: Retry | None = None,
+    rule: EndpointRule | None = None,
 ) -> TraceSourceClient:
+    if transport is None and rule is not None:
+        transport = GuardedTransport(rule)
     if retry is not None:
         transport = RetryTransport(transport or httpx2.AsyncHTTPTransport(), retry)
     match provider:

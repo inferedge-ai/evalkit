@@ -2,7 +2,9 @@ import httpx2
 
 from evalkit.contracts.esf import MappingDocument
 from evalkit.core.agents import explicit
+from evalkit.core.endpoints import EndpointRule
 from evalkit.core.retry import Retry
+from evalkit.core.runner import EndpointRuleSource
 from evalkit.core.traces.session_import import SessionPullFailed, pull_session
 from evalkit.core.traces.sources import TraceSourceClient, client_for
 from evalkit.core.workspace import parse_slug
@@ -19,6 +21,8 @@ def build_source_client(
     page_traces: int,
     timeout: float = 120.0,
     retry: Retry | None = None,
+    *,
+    rule: EndpointRule,
 ) -> TraceSourceClient:
     return client_for(
         source.provider,
@@ -27,6 +31,7 @@ def build_source_client(
         page_traces,
         timeout=timeout,
         retry=retry,
+        rule=rule,
     )
 
 
@@ -43,12 +48,14 @@ class ServerSessionPuller:
         mappings: MappingStore,
         spans: SpanStore,
         page_traces: int,
+        rule: EndpointRuleSource,
     ):
         self._agents = agents
         self._sources = sources
         self._mappings = mappings
         self._spans = spans
         self._page_traces = page_traces
+        self._rule = rule
 
     async def __call__(self, agent: str, session_id: str) -> None:
         record = await self._agents.get(explicit(parse_slug(agent)))
@@ -58,7 +65,9 @@ class ServerSessionPuller:
         try:
             source = await self._sources.resolve(settings.trace_source)
             await pull_session(
-                build_source_client(source, self._page_traces, PULL_TIMEOUT_SECONDS),
+                build_source_client(
+                    source, self._page_traces, PULL_TIMEOUT_SECONDS, rule=await self._rule()
+                ),
                 self._spans,
                 await load_active_mapping(self._mappings, record.id),
                 agent_id=record.id,

@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
@@ -7,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.datastructures import State
 
 from evalkit.api.auth import CurrentUser
-from evalkit.api.deps import SessionDep
+from evalkit.api.deps import SessionDep, build_tenant_endpoint_rule
 from evalkit.api.session_pull import ServerSessionPuller
 from evalkit.contracts.enums import WorkspaceRole
 from evalkit.contracts.notes import PERSONAL_KEY_NOTE
@@ -72,6 +73,7 @@ def build_tenant_stores(state: State, tenant_id: str) -> TenantStores:
     keys = KeyLoader(sf, tenant_id, state.box)
     blob = TenantBlobStore(state.blob_store, tenant_id)
     template: RunnerDeps = state.runner_deps
+    rule = partial(build_tenant_endpoint_rule, state, tenant_id)
     deps = replace(
         template,
         store=store,
@@ -80,9 +82,10 @@ def build_tenant_stores(state: State, tenant_id: str) -> TenantStores:
         evaluators=evaluators,
         sessions=TraceSourceSessionReader(
             sessions,
-            ServerSessionPuller(agents, sources, mappings, spans, page_traces),
+            ServerSessionPuller(agents, sources, mappings, spans, page_traces, rule),
         ),
         agent_keys=keys,
+        endpoint_rule=rule,
     )
     return TenantStores(
         tenant_id=tenant_id,

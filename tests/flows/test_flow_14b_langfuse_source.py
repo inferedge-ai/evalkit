@@ -186,7 +186,9 @@ async def test_every_import_and_pull_uses_the_agents_filter(httpx2_mock, api):
     )
     assert own.status_code == 200 and own.json()["imported"] == 4
     stores = build_tenant_stores(api.app.state, "default")
-    puller = ServerSessionPuller(stores.agents, stores.sources, stores.mappings, stores.spans, 25)
+    puller = ServerSessionPuller(
+        stores.agents, stores.sources, stores.mappings, stores.spans, 25, stores.deps.endpoint_rule
+    )
     await puller(AGENT, "otel-session-1")
     roots = [c for c in asked if any(x["column"] == "isRootObservation" for x in c)]
     assert len(roots) == 4 and all(c[0] == json.loads(TRACE_FILTER)[0] for c in roots)

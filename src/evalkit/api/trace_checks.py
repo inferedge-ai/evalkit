@@ -40,7 +40,7 @@ async def check_trace_source(
         )
     source = await resolve_import_source(stores, settings.trace_source, rule=rule)
     await check_import_target(
-        source, settings.project, settings.trace_filter, page_traces=page_traces
+        source, settings.project, settings.trace_filter, page_traces=page_traces, rule=rule
     )
 
 
@@ -50,10 +50,11 @@ async def check_import_target(
     trace_filter: str | None,
     *,
     page_traces: int,
+    rule: EndpointRule,
 ) -> None:
     if source.provider == TraceProvider.PHOENIX:
         check_project(project)
-    client = build_source_client(source, page_traces)
+    client = build_source_client(source, page_traces, rule=rule)
     try:
         await client.check_project(project)
         await client.check_filter(project, trace_filter)

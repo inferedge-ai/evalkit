@@ -11,6 +11,16 @@
   `evalkit llm-providers list` and `show` print `managed`. Creating a provider
   at a managed base URL answers the same 400 as for a private address.
   Changing a managed provider's base URL, API type or key answers 403.
+- **Server:** The address check now also runs on every connection the server
+  opens to a tenant's URL: harness, trace source, remote evaluator and judge,
+  including the calls that were never checked before (remote evaluators, the
+  judge for a local run's server evaluation, session pulls). The server
+  resolves the host, refuses any address that is not public, and connects to
+  the address it checked, so a host that resolves public at save time and
+  private later is refused. TLS still checks the certificate against the host
+  name. These connections ignore proxy environment variables. The judge
+  reaches a `trusted_llm_endpoints` host only at a managed provider's exact
+  base URL.
 - **Server:** A URL on a private address and a URL whose host doesn't resolve
   now get one answer, 400 `<url> is not a public address; ...`, which names no
   resolved address. Before, the two answers told apart internal host names that

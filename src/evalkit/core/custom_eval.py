@@ -10,7 +10,9 @@ from evalkit.contracts.custom_evaluator import (
     EvalRun,
     ScoreItem,
 )
+from evalkit.core.endpoints import EndpointRule
 from evalkit.core.errors import error_text
+from evalkit.core.guarded import GuardedTransport
 from evalkit.core.remote_evaluators import RemoteEvaluator
 
 LOGGER = logging.getLogger(__name__)
@@ -30,7 +32,10 @@ async def score_with_custom_evaluator(
     trajectory: dict,
     output: dict | None = None,
     transport: httpx2.AsyncBaseTransport | None = None,
+    rule: EndpointRule | None = None,
 ) -> list[ScoreItem] | EvalError:
+    if transport is None and rule is not None:
+        transport = GuardedTransport(rule)
     request = EvalRequest(
         evaluator=evaluator.name,
         kind=evaluator.wire_kind,

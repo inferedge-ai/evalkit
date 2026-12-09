@@ -28,7 +28,7 @@ from evalkit.core.costmap import load_cost_map
 from evalkit.core.harness import HarnessClient, HarnessFile
 from evalkit.core.paths import is_safe_path, is_safe_run_id
 from evalkit.core.pull import SCAN_NOTE, list_harness_runs
-from evalkit.core.runner import RunnerDeps, case_title
+from evalkit.core.runner import RunnerDeps, case_title, endpoint_rule
 from evalkit.core.traces.settle import is_settled_since
 from evalkit.core.trajectory import backfill_step_costs
 from evalkit.db.agents import AgentStore
@@ -73,7 +73,10 @@ class RunPage(BaseModel):
 async def harness_client(deps: RunnerDeps, agent: AgentDefinition) -> HarnessClient:
     assert deps.agent_keys is not None
     return HarnessClient(
-        agent, await deps.agent_keys.agent_key(agent), transport=deps.harness_transport
+        agent,
+        await deps.agent_keys.agent_key(agent),
+        transport=deps.harness_transport,
+        rule=await endpoint_rule(deps),
     )
 
 
