@@ -232,7 +232,7 @@ sequenceDiagram
 - **An unsafe judge model or trace project:** `PUT /api/judge-default` or an
   experiment whose judge model has a space, a control character, `?`, `#`,
   `%`, `\` or an empty, `.` or `..` part between `/`: 400 `judge model '<m>'
-  has …`. An agent whose settings name a `project` with a control character,
+  has …`. An agent whose settings name a Phoenix trace source and a `project` with a control character,
   `/`, `\`, `?`, `#` or `%`, or that is `.` or `..`: 400 `trace project '<p>'
   …`. A stored judge model that fails the check fails the evaluation without
   calling the judge.

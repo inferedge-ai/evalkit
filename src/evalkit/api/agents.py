@@ -11,7 +11,6 @@ from evalkit.api.trace_checks import check_trace_source
 from evalkit.contracts.enums import TrajectorySource
 from evalkit.contracts.settings import AgentSettings
 from evalkit.core.agents import AgentDefinition, driver
-from evalkit.core.endpoints import check_project
 from evalkit.core.workspace import Reference, slug
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
@@ -100,8 +99,6 @@ async def create_agent(
     rule: EndpointRuleDep,
     cfg: ConfigDep,
 ) -> dict:
-    if body.settings.project is not None:
-        check_project(body.settings.project)
     ws = await writable_endpoint(
         stores,
         actor,
@@ -153,8 +150,6 @@ async def edit_agent(
     rule: EndpointRuleDep,
     cfg: ConfigDep,
 ) -> dict:
-    if body.settings is not None and body.settings.project is not None:
-        check_project(body.settings.project)
     current = await stores.agents.get(ref)
     url_changes = "harness_url" in body.model_fields_set and body.harness_url != current.harness_url
     await writable_endpoint(

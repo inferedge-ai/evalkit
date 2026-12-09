@@ -9,7 +9,13 @@ from respx import MockResponse
 from evalkit.contracts.notes import API_TYPES
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.endpoints import UnsafeUrlPart
-from evalkit.core.judge import OPENAI_CLIENT_API_TYPES, JudgeFailed, call_judge, configure_litellm
+from evalkit.core.judge import (
+    OPENAI_CLIENT_API_TYPES,
+    JudgeFailed,
+    call_judge,
+    configure_litellm,
+    hide_base_url,
+)
 
 CFG = JudgeSettings(base_url="https://judge.test/v1", model="judge-model")
 URL = "https://judge.test/v1/chat/completions"
@@ -305,3 +311,16 @@ async def test_a_stored_unsafe_model_name_fails_without_calling(llm, model):
     with pytest.raises(UnsafeUrlPart):
         await ask(CFG.model_copy(update={"model": model}))
     assert not route.called
+
+
+def test_a_dotless_host_is_left_in_the_words_around_it():
+    message = "the judge's litellm_proxy endpoint answered 500: litellm.BadRequestError"
+    assert hide_base_url(message, "http://litellm") == message
+    assert hide_base_url(f"{message} at http://litellm:4000/x", "http://litellm:4000") == (
+        f"{message} at <base URL>/x"
+    )
+
+
+def test_a_dotted_host_is_hidden_wherever_it_shows():
+    hidden = hide_base_url("cannot reach gateway.internal", "http://gateway.internal:4000")
+    assert hidden == "cannot reach <base URL>"

@@ -20,7 +20,7 @@ from evalkit.api.traces import (
 from evalkit.contracts.enums import TraceImportStatus
 from evalkit.contracts.esf import MappingDocument
 from evalkit.core.agents import AgentDefinition
-from evalkit.core.endpoints import EndpointRule, check_project
+from evalkit.core.endpoints import EndpointRule
 from evalkit.core.errors import error_text
 from evalkit.core.traces.importer import IMPORT_STOPPED_ERROR, guarded_import
 from evalkit.core.traces.sources import import_retry
@@ -181,7 +181,6 @@ async def start_import(
     require_otel(record)
     mapping = await _session_mapping(stores.mappings, record)
     name, project = import_target(record)
-    check_project(project)
     trace_filter = record.settings.trace_filter
     source = await resolve_import_source(stores, name, rule=rule)
     await check_import_target(

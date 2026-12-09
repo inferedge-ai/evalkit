@@ -18,12 +18,16 @@
 - **Server:** `PUT /api/judge-default` and `POST /api/experiments` refuse (400)
   a judge model that could leave its URL path: a space, a control character,
   `?`, `#`, `%`, `\`, or an empty, `.` or `..` part between `/`. Agent create
-  and edit, and trace import start, refuse a trace `project` with a control
+  and edit, and trace import start, refuse a Phoenix trace `project` with a control
   character, `/`, `\`, `?`, `#` or `%`, or one that is `.` or `..`. A judge
   model saved before this fails the evaluation without calling the judge.
-  The Phoenix import escapes the project as one path segment.
+  The Phoenix import escapes the project as one path segment. Langfuse
+  projects are never in a URL, so any name still goes.
+- **Server:** `GET /api/llm-providers` lists a stored base URL that doesn't
+  parse as not managed instead of failing.
 - **Evaluators:** A judge error no longer shows the judge's base URL; it reads
-  `<base URL>` in its place.
+  `<base URL>` in its place. A host name without a dot is hidden only as part
+  of the URL or with its port, so the same word elsewhere in the message stays.
 - **CLI:** Fixed `evalkit login` printing a Python traceback when the server's
   version is incompatible with the CLI's, or when the server cannot be
   reached. It now prints the one-line error, such as

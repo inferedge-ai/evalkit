@@ -87,7 +87,10 @@ def normalize_base_url(url: httpx2.URL) -> tuple[str, str, int, str, bytes, str,
 def is_managed(url: str, trusted_llm: Collection[str]) -> bool:
     if not trusted_llm:
         return False
-    target = normalize_base_url(parse_endpoint(url))
+    parsed = httpx2.URL(url)
+    if parsed.scheme not in DEFAULT_PORTS or not parsed.host:
+        return False
+    target = normalize_base_url(parsed)
     return target in {normalize_base_url(httpx2.URL(t)) for t in trusted_llm}
 
 

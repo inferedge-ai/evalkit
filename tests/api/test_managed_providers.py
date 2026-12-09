@@ -1,10 +1,15 @@
 import pytest
+from fastapi import HTTPException
+from pydantic import SecretStr
 
 from evalkit.api.access import build_tenant_stores
 from evalkit.api.deps import get_allow_private_endpoints
 from evalkit.api.server_keys import server_keys
+from evalkit.api.trace_checks import check_import_target
+from evalkit.contracts.enums import TraceProvider
 from evalkit.contracts.settings import AgentSettings
-from evalkit.core.endpoints import BlockedEndpoint, EndpointRule
+from evalkit.core.endpoints import BlockedEndpoint, EndpointRule, UnsafeUrlPart
+from evalkit.db.trace_sources import ResolvedTraceSource
 from tests.api.native_api import api_env
 from tests.fake_harness import FakeHarness
 
@@ -136,17 +141,6 @@ async def test_real_judge_model_names_are_accepted(api, model):
     assert saved.status_code == 200, saved.text
 
 
-@pytest.mark.parametrize("project", ["../../x", "..%2f..%2fx", "a/b", ".."])
-async def test_an_unsafe_trace_project_is_refused(api, project):
-    settings = {"trace_source": "phx", "project": project}
-    created = await api.post(
-        "/api/agents", json={"workspace": "canonical", "name": "m", "settings": settings}
-    )
-    assert created.status_code == 400, created.text
-    edited = await api.patch("/api/agents/fake@canonical", json={"settings": settings})
-    assert edited.status_code == 400, edited.text
-
-
 async def test_an_agent_saved_with_an_unsafe_project_still_loads(api):
     stores = build_tenant_stores(api._transport.app.state, "default")
     await stores.agents.edit(
@@ -155,3 +149,32 @@ async def test_an_agent_saved_with_an_unsafe_project_still_loads(api):
     loaded = await api.get("/api/agents/fake@canonical")
     assert loaded.status_code == 200, loaded.text
     assert loaded.json()["settings"]["project"] == "../../x"
+
+
+def trace_source(provider: TraceProvider) -> ResolvedTraceSource:
+    return ResolvedTraceSource(
+        id=1, name="src", provider=provider, url="http://127.0.0.1:9", api_key=SecretStr("pk:sk")
+    )
+
+
+@pytest.mark.parametrize("project", ["../../x", "..%2f..%2fx", "a/b", ".."])
+async def test_a_phoenix_project_that_could_leave_its_path_is_refused(project):
+    with pytest.raises(UnsafeUrlPart):
+        await check_import_target(trace_source(TraceProvider.PHOENIX), project, None, page_traces=1)
+
+
+@pytest.mark.parametrize("project", ["acme/support", "50% rollout", "a?b#c"])
+async def test_a_langfuse_project_is_never_in_a_path_so_any_name_goes(project):
+    with pytest.raises(HTTPException, match="did not answer"):
+        await check_import_target(
+            trace_source(TraceProvider.LANGFUSE), project, None, page_traces=1
+        )
+
+
+async def test_a_stored_base_url_that_does_not_parse_leaves_the_list_working(api):
+    stores = build_tenant_stores(api._transport.app.state, "default")
+    await stores.providers.create("ollama", "localhost:11434", None)
+    listed = await api.get("/api/llm-providers")
+    assert listed.status_code == 200, listed.text
+    row = next(p for p in listed.json() if p["name"] == "ollama")
+    assert row["managed"] is False and row["base_url"] == "localhost:11434"

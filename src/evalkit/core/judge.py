@@ -72,7 +72,8 @@ def find_response_status(exc: BaseException) -> int | None:
 
 def hide_base_url(message: str, base_url: str) -> str:
     url = httpx.URL(base_url)
-    parts = {base_url.rstrip("/"), url.netloc.decode(), url.host}
+    named = (part for part in (url.netloc.decode(), url.host) if "." in part or ":" in part)
+    parts = {base_url.rstrip("/"), *named}
     for part in sorted(parts - {""}, key=len, reverse=True):
         message = message.replace(part, HIDDEN_BASE_URL)
     return message
