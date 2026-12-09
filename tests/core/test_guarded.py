@@ -114,6 +114,43 @@ async def test_the_connection_goes_to_the_checked_address(dns):
     assert b"Host: public.test" in backend.log[1][1]
 
 
+SECOND = "93.184.216.35"
+
+
+class DownAt(Recorder):
+    def __init__(self, down: set[str]) -> None:
+        super().__init__()
+        self.down = down
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        self.log.append(("connect", host, port))
+        if host in self.down:
+            raise httpcore2.ConnectError(f"{host} is down")
+        return Stream(self.log)
+
+
+@pytest.fixture
+def two_addresses(monkeypatch) -> None:
+    def lookup(host, port, *args, **kwargs):
+        return [*addrinfo(PUBLIC, int(port or 0)), *addrinfo(SECOND, int(port or 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+
+
+async def test_a_down_address_falls_back_to_the_next_checked_one(two_addresses):
+    backend = DownAt({PUBLIC})
+    response = await fetch("http://public.test/x", REFUSE, backend)
+    assert response.text == "ok"
+    assert backend.log[:2] == [("connect", PUBLIC, 80), ("connect", SECOND, 80)]
+
+
+async def test_every_address_down_raises_the_last_error(two_addresses):
+    backend = DownAt({PUBLIC, SECOND})
+    with pytest.raises(httpx2.ConnectError, match=f"{SECOND} is down"):
+        await fetch("http://public.test/x", REFUSE, backend)
+    assert [entry[1] for entry in backend.log] == [PUBLIC, SECOND]
+
+
 async def test_https_checks_the_certificate_against_the_host_name(dns):
     dns["public.test"] = [PUBLIC]
     backend = Recorder()

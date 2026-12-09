@@ -29,18 +29,18 @@ async def resolve(host: str, port: int) -> list[str]:
     return [str(info[4][0]) for info in infos]
 
 
-async def checked_address(
+async def checked_addresses(
     host: str, port: int, *, rule: EndpointRule, trusted: frozenset[tuple[str, int]]
-) -> str:
+) -> list[str]:
     if rule.allow_private or (host.lower(), port) in trusted:
-        return host
+        return [host]
     try:
         addresses = await resolve(host, port)
     except (socket.gaierror, UnicodeError) as exc:
         raise not_public(f"{host}:{port}") from exc
     if any(blocked(ipaddress.ip_address(address)) for address in addresses):
         raise not_public(f"{host}:{port}")
-    return addresses[0]
+    return list(dict.fromkeys(addresses))
 
 
 class GuardedBackend(httpcore2.AsyncNetworkBackend):
@@ -62,9 +62,20 @@ class GuardedBackend(httpcore2.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore2.SOCKET_OPTION] | None = None,
     ) -> httpcore2.AsyncNetworkStream:
-        address = await checked_address(host, port, rule=self.rule, trusted=self.trusted)
+        addresses = await checked_addresses(host, port, rule=self.rule, trusted=self.trusted)
+        for address in addresses[:-1]:
+            try:
+                return await self.inner.connect_tcp(
+                    address,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore2.ConnectError, httpcore2.ConnectTimeout):
+                continue
         return await self.inner.connect_tcp(
-            address,
+            addresses[-1],
             port,
             timeout=timeout,
             local_address=local_address,
@@ -94,9 +105,20 @@ class GuardedHttpcoreBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[httpcore.SOCKET_OPTION] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        address = await checked_address(host, port, rule=self.rule, trusted=self.trusted)
+        addresses = await checked_addresses(host, port, rule=self.rule, trusted=self.trusted)
+        for address in addresses[:-1]:
+            try:
+                return await self.inner.connect_tcp(
+                    address,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                continue
         return await self.inner.connect_tcp(
-            address,
+            addresses[-1],
             port,
             timeout=timeout,
             local_address=local_address,
