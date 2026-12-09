@@ -1270,6 +1270,11 @@
 <td><code>[]</code></td>
 <td>URLs whose origin (scheme, host and port) is always allowed, even when it is a private address and <code>allow_private_endpoints</code> is off, for example an in-cluster LLM gateway: <code>["http://litellm:4000"]</code>. Each must be an <code>http</code> or <code>https</code> URL with a host and no user; the path is ignored, and a URL must spell the host exactly as listed. Any path on a listed origin is open to every agent, remote evaluator, LLM provider and trace source, and any writer of a shared workspace can create agents and evaluators, so list only services that check their own credentials.</td>
 </tr>
+<tr>
+<td><code>trusted_llm_endpoints</code></td>
+<td><code>[]</code></td>
+<td>Exact LLM provider base URLs the server offers to every tenant as a managed provider, for example its own LLM gateway: <code>["http://gateway:4000"]</code>. A provider at one of these base URLs passes the address check even when it is a private address. Nothing else does: agents, remote evaluators, trace sources and providers at any other path on the same host are checked as usual. The match ignores the host's case, a default port and a trailing <code>/</code>. The server makes managed providers itself, by writing them to the database. The API, CLI and web UI show a managed provider with <code>managed: true</code> and no base URL, refuse to create a provider at a managed base URL with the same 400 as for any private address, and refuse to change a managed provider's base URL, API type or key (403); archive and restore still work. Each entry must be an <code>http</code> or <code>https</code> URL with a host and no user.</td>
+</tr>
 </tbody>
 </table>
 <p>LLM providers, the default judge and stored API keys live in the database, not here: set them with <code>evalkit llm-providers</code>, <code>evalkit judge-default set</code> and <code>evalkit agents edit</code>.</p>
