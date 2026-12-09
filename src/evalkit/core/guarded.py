@@ -17,6 +17,7 @@ from evalkit.core.endpoints import (
 )
 
 DEFAULT_LIMITS = httpx2.Limits(max_connections=100, max_keepalive_connections=20)
+FALLBACK_CONNECT_SECONDS = 5.0
 
 
 def connect_origins(urls: Iterable[str]) -> frozenset[tuple[str, int]]:
@@ -41,6 +42,10 @@ async def checked_addresses(
     if any(blocked(ipaddress.ip_address(address)) for address in addresses):
         raise not_public(f"{host}:{port}")
     return list(dict.fromkeys(addresses))
+
+
+def fallback_timeout(timeout: float | None) -> float:
+    return FALLBACK_CONNECT_SECONDS if timeout is None else min(timeout, FALLBACK_CONNECT_SECONDS)
 
 
 class GuardedBackend(httpcore2.AsyncNetworkBackend):
@@ -68,7 +73,7 @@ class GuardedBackend(httpcore2.AsyncNetworkBackend):
                 return await self.inner.connect_tcp(
                     address,
                     port,
-                    timeout=timeout,
+                    timeout=fallback_timeout(timeout),
                     local_address=local_address,
                     socket_options=socket_options,
                 )
@@ -111,7 +116,7 @@ class GuardedHttpcoreBackend(httpcore.AsyncNetworkBackend):
                 return await self.inner.connect_tcp(
                     address,
                     port,
-                    timeout=timeout,
+                    timeout=fallback_timeout(timeout),
                     local_address=local_address,
                     socket_options=socket_options,
                 )

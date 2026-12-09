@@ -2,6 +2,7 @@ import asyncio
 import socket
 from collections.abc import Iterator
 
+import httpcore
 import httpcore2
 import httpx2
 import pytest
@@ -11,9 +12,10 @@ from evalkit.contracts.custom_evaluator import EvalCase
 from evalkit.contracts.enums import EvaluatorKind, TraceProvider
 from evalkit.contracts.notes import API_TYPES
 from evalkit.contracts.settings import JudgeSettings, RemoteEvaluatorSettings
+from evalkit.core import guarded
 from evalkit.core.custom_eval import EvalError, score_with_custom_evaluator
 from evalkit.core.endpoints import BlockedEndpoint, EndpointRule, check_endpoint
-from evalkit.core.guarded import GuardedBackend, GuardedTransport
+from evalkit.core.guarded import GuardedBackend, GuardedHttpcoreBackend, GuardedTransport
 from evalkit.core.harness import HarnessClient
 from evalkit.core.judge import JudgeFailed, call_judge
 from evalkit.core.remote_evaluators import RemoteEvaluator
@@ -332,3 +334,40 @@ async def test_the_judge_does_not_trust_a_managed_origin_for_another_base_url(ga
     with pytest.raises(JudgeFailed, match="is not a public address"):
         await judge("http://other.internal.test/v1", rule)
     assert paths == []
+
+
+class BlackHoleAt:
+    def __init__(self, library, down: str) -> None:
+        self.library = library
+        self.down = down
+        self.tries: list[tuple[str, float | None]] = []
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        self.tries.append((host, timeout))
+        if host == self.down:
+            await asyncio.sleep(timeout if timeout is not None else 3600)
+            raise self.library.ConnectTimeout(f"{host} never answered")
+        return Stream([])
+
+    async def sleep(self, seconds: float) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    ("library", "backend_class"),
+    [(httpcore2, GuardedBackend), (httpcore, GuardedHttpcoreBackend)],
+    ids=["httpx2", "httpx"],
+)
+@pytest.mark.parametrize("timeout", [60.0, None])
+async def test_a_black_holed_address_holds_only_the_short_fallback_timeout(
+    two_addresses, monkeypatch, library, backend_class, timeout
+):
+    monkeypatch.setattr(guarded, "FALLBACK_CONNECT_SECONDS", 0.05)
+    inner = BlackHoleAt(library, PUBLIC)
+    backend = backend_class(REFUSE, frozenset(), inner)
+
+    started = asyncio.get_running_loop().time()
+    await backend.connect_tcp("public.test", 80, timeout=timeout)
+
+    assert asyncio.get_running_loop().time() - started < 1
+    assert inner.tries == [(PUBLIC, 0.05), (SECOND, timeout)]
