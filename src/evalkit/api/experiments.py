@@ -38,7 +38,7 @@ from evalkit.core.access import (
 from evalkit.core.agents import AgentDefinition, explicit, server_may_drive
 from evalkit.core.blob import trajectory_key
 from evalkit.core.costmap import load_cost_map
-from evalkit.core.endpoints import check_model_name
+from evalkit.core.endpoints import check_llm_provider_endpoint, check_model_name
 from evalkit.core.errors import error_text
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
 from evalkit.core.runner import (
@@ -528,6 +528,7 @@ async def score_on_server(
     stores: StoresDep,
     session: SessionDep,
     actor: ActorDep,
+    rule: EndpointRuleDep,
 ) -> dict:
     exp_id = await db_experiments.experiment_of_run(session, run_id)
     if exp_id is None:
@@ -557,6 +558,7 @@ async def score_on_server(
         provider = await require_provider_judge(stores.providers, judge)
         keys = StoredKeys({}, await stores.keys.provider_judges(provider))
         base_url, api_key, api_type = keys.provider_judge(provider)
+        await check_llm_provider_endpoint(base_url, rule=rule, owner=f"LLM provider {provider}")
         deps = with_keys(deps, keys)
         resolved = judge.model_copy(
             update={"provider": None, "base_url": base_url, "api_type": api_type}

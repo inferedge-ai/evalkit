@@ -23,6 +23,10 @@
   model saved before this fails the evaluation without calling the judge.
   The Phoenix import escapes the project as one path segment. Langfuse
   projects are never in a URL, so any name still goes.
+- **Server:** Scoring a local run's evaluators on the server
+  (`POST /api/experiment-runs/{id}/server-evaluations/{name}`) checks the
+  judge provider's base URL like a server run does, and refuses a private
+  address (400).
 - **Server:** `GET /api/llm-providers` lists a stored base URL that doesn't
   parse as not managed instead of failing.
 - **Evaluators:** A judge error no longer shows the judge's base URL; it reads
