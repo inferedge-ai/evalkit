@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 import httpx2
 
@@ -20,6 +21,10 @@ TRACE_FILTER_MIN_VERSION = (20, 12)
 # large one takes minutes. Phoenix still refuses a bad filter when no trace falls
 # in the window, so an empty window is enough.
 FILTER_PROBE_WINDOW = timedelta(hours=1)
+
+
+def project_segment(project: str) -> str:
+    return quote(project, safe="").replace(".", "%2E")
 
 
 def flatten_attributes(nested: dict[str, Any], prefix: str = "") -> dict[str, Any]:
@@ -98,7 +103,7 @@ class PhoenixClient:
 
     async def check_project(self, project: str) -> None:
         async with self._client() as client:
-            resp = await client.get(f"/v1/projects/{project}")
+            resp = await client.get(f"/v1/projects/{project_segment(project)}")
         if resp.status_code == 404:
             raise UnknownProject(f"project {project} not found")
         resp.raise_for_status()
@@ -117,7 +122,7 @@ class PhoenixClient:
                     f"{running}, which ignores the filter"
                 )
             resp = await client.get(
-                f"/v1/projects/{project}/traces",
+                f"/v1/projects/{project_segment(project)}/traces",
                 params={
                     "filter": trace_filter,
                     "limit": "1",
@@ -152,7 +157,7 @@ class PhoenixClient:
         self, project: str, trace_filter: str | None, params: dict[str, str]
     ) -> AsyncIterator[list[dict[str, Any]]]:
         return self._pages(
-            f"/v1/projects/{project}/traces",
+            f"/v1/projects/{project_segment(project)}/traces",
             {
                 "sort": "start_time",
                 "order": "asc",
@@ -164,7 +169,7 @@ class PhoenixClient:
 
     async def trace_spans(self, project: str, trace_ids: list[str]) -> AsyncIterator[list[RawSpan]]:
         params: dict[str, str | list[str]] = {"trace_id": trace_ids, "limit": str(SPAN_PAGE)}
-        async for spans in self._pages(f"/v1/projects/{project}/spans", params):
+        async for spans in self._pages(f"/v1/projects/{project_segment(project)}/spans", params):
             yield [_to_raw(span) for span in spans]
 
     async def session_spans(

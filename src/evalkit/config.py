@@ -200,16 +200,14 @@ def _moved_to_db_commands(data: dict) -> list[str]:
     return commands
 
 
-def check_trusted_endpoints(urls: list[str]) -> list[str]:
+def check_trusted_endpoints(urls: list[str], field: str = "trusted_endpoints") -> list[str]:
     for i, url in enumerate(urls):
         try:
             parsed = httpx2.URL(url)
         except httpx2.InvalidURL as exc:
-            raise ValueError(f"trusted_endpoints[{i}] is not a valid URL") from exc
+            raise ValueError(f"{field}[{i}] is not a valid URL") from exc
         if parsed.scheme not in ("http", "https") or not parsed.host or parsed.userinfo:
-            raise ValueError(
-                f"trusted_endpoints[{i}] must be an http or https URL with a host and no user"
-            )
+            raise ValueError(f"{field}[{i}] must be an http or https URL with a host and no user")
     return urls
 
 
@@ -226,11 +224,17 @@ class Config(RunnerConfig):
     encryption_key: str | None = None
     allow_private_endpoints: bool = False
     trusted_endpoints: list[str] = []
+    trusted_llm_endpoints: list[str] = []
 
     @field_validator("trusted_endpoints")
     @classmethod
     def _check_trusted_endpoints(cls, urls: list[str]) -> list[str]:
         return check_trusted_endpoints(urls)
+
+    @field_validator("trusted_llm_endpoints")
+    @classmethod
+    def _check_trusted_llm_endpoints(cls, urls: list[str]) -> list[str]:
+        return check_trusted_endpoints(urls, "trusted_llm_endpoints")
 
     # TODO: remove in 0.5.0, two minor versions after 0.3.0 moved credentials and
     # judge_default to the database.

@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.11.0
+
+_Released 2026-12-09._ A server can offer its own LLM gateway to every tenant
+as a managed provider, and evalkit now checks the values that end up in the
+paths of the requests it sends.
+
+### Before you upgrade
+
+- **CLI:** Run `evalkit update --server <url>` once the server is on 0.11.0;
+  a 0.10 CLI refuses every other command against it.
+- **Server:** A judge model or a Phoenix trace `project` that could leave its
+  URL path is now refused (see Fixes). A default judge or experiment judge
+  saved earlier with such a model fails its evaluations without calling the
+  judge, and an agent saved with such a Phoenix project is refused when an
+  import starts. Set a new model or project on any you find.
+
+### Features
+
+- **Server:** New config key `trusted_llm_endpoints`: exact LLM provider base
+  URLs the server offers to every tenant as managed providers, such as its own
+  LLM gateway. Only a provider at exactly one of these base URLs passes the
+  address check; agents, remote evaluators, trace sources and other paths on
+  that host are checked as usual, and `trusted_endpoints` is unchanged. The
+  API, CLI and web UI show a managed provider with `managed: true` and no base
+  URL. Creating a provider at a managed base URL gets the same 400 as a
+  private address, and changing a managed provider's base URL, API type or
+  key answers 403.
+
+### Improvements
+
+- **Server:** A URL on a private address and a URL whose host doesn't resolve
+  now get one answer, 400 `<url> is not a public address; ...`, which names no
+  resolved address. Before, the two answers told internal host names that
+  exist from ones that don't, and showed their addresses.
+- **Evaluators:** A judge error no longer shows the judge's base URL; it reads
+  `<base URL>` in its place.
+
+### Fixes
+
+- **Server:** Fixed a judge model or a Phoenix trace `project` steering the
+  server's requests to another path. `PUT /api/judge-default` and
+  `POST /api/experiments` refuse (400) a judge model with a space, a control
+  character, `?`, `#`, `%`, `\`, or an empty, `.` or `..` part between `/`.
+  Agent create and edit, and trace import start, refuse a Phoenix project with
+  a control character, `/`, `\`, `?`, `#` or `%`, or one that is `.` or `..`,
+  and the Phoenix import escapes the project as one path segment. Langfuse
+  projects are never in a URL, so any name still goes.
+- **Server:** Fixed scoring a local run's evaluators on the server
+  (`POST /api/experiment-runs/{id}/server-evaluations/{name}`) calling the
+  judge provider without checking its address. It now refuses a private
+  address (400), like a server run.
+- **CLI:** Fixed `evalkit login` printing a Python traceback when the server's
+  version is incompatible with the CLI's, or when the server cannot be
+  reached. It now prints the one-line error, such as
+  ``evalkit 0.10.0 cannot talk to server 0.11.0: run `evalkit update --server <url>` ``,
+  and exits 1.
+
 ## 0.10.0
 
 _Released 2026-12-01._ The server now stores app runs on a schedule, for

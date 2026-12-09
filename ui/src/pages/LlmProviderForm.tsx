@@ -56,7 +56,9 @@ export function LlmProviderForm({
   const [name, setName] = useState(provider?.name ?? "");
   const [baseUrl, setBaseUrl] = useState(provider?.base_url ?? "");
   const [preset, setPreset] = useState(
-    provider ? (presetFor(provider.base_url)?.value ?? CUSTOM_PRESET) : "",
+    provider
+      ? (presetFor(provider.base_url ?? "")?.value ?? CUSTOM_PRESET)
+      : "",
   );
   const [apiType, setApiType] = useState(provider?.api_type ?? "openai");
   const pickPreset = (value: string) => {

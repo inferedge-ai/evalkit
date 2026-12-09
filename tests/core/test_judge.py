@@ -8,7 +8,14 @@ from respx import MockResponse
 
 from evalkit.contracts.notes import API_TYPES
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.judge import OPENAI_CLIENT_API_TYPES, JudgeFailed, call_judge, configure_litellm
+from evalkit.core.endpoints import UnsafeUrlPart
+from evalkit.core.judge import (
+    OPENAI_CLIENT_API_TYPES,
+    JudgeFailed,
+    call_judge,
+    configure_litellm,
+    hide_base_url,
+)
 
 CFG = JudgeSettings(base_url="https://judge.test/v1", model="judge-model")
 URL = "https://judge.test/v1/chat/completions"
@@ -268,3 +275,52 @@ async def test_a_failing_judge_is_called_once(llm):
     with pytest.raises(JudgeFailed, match="answered 503"):
         await ask(CFG)
     assert route.call_count == 1
+
+
+async def test_a_judge_error_does_not_show_the_base_url(llm):
+    cfg = CFG.model_copy(update={"base_url": "http://gateway.internal:4000"})
+    llm.post("http://gateway.internal:4000/chat/completions").mock(
+        return_value=httpx.Response(
+            400,
+            json={
+                "error": {"message": "no route at http://gateway.internal:4000/chat/completions"}
+            },
+        )
+    )
+    with pytest.raises(JudgeFailed) as refused:
+        await ask(cfg)
+    assert "gateway.internal" not in str(refused.value)
+    assert str(refused.value) == (
+        "the judge's openai endpoint answered 400: no route at <base URL>/chat/completions"
+    )
+
+
+async def test_an_unreachable_judge_does_not_show_the_base_url(llm):
+    cfg = CFG.model_copy(update={"base_url": "http://gateway.internal:4000"})
+    llm.post("http://gateway.internal:4000/chat/completions").mock(
+        side_effect=httpx.ConnectError("cannot connect to gateway.internal:4000")
+    )
+    with pytest.raises(JudgeFailed) as failed:
+        await ask(cfg)
+    assert "gateway.internal" not in str(failed.value)
+
+
+@pytest.mark.parametrize("model", ["vertex_ai/../../key/info?", "a//b", "a b"])
+async def test_a_stored_unsafe_model_name_fails_without_calling(llm, model):
+    route = llm.post(URL).mock(return_value=httpx.Response(200, json=completion("{}")))
+    with pytest.raises(UnsafeUrlPart):
+        await ask(CFG.model_copy(update={"model": model}))
+    assert not route.called
+
+
+def test_a_dotless_host_is_left_in_the_words_around_it():
+    message = "the judge's litellm_proxy endpoint answered 500: litellm.BadRequestError"
+    assert hide_base_url(message, "http://litellm") == message
+    assert hide_base_url(f"{message} at http://litellm:4000/x", "http://litellm:4000") == (
+        f"{message} at <base URL>/x"
+    )
+
+
+def test_a_dotted_host_is_hidden_wherever_it_shows():
+    hidden = hide_base_url("cannot reach gateway.internal", "http://gateway.internal:4000")
+    assert hidden == "cannot reach <base URL>"

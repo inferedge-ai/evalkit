@@ -296,7 +296,8 @@ export function LlmProvidersPage() {
               <div key={row.name} className={`row ${ROW_COLUMNS}`}>
                 <span className="row-strong">{row.name}</span>
                 <span className="row-meta truncate font-mono">
-                  {row.base_url} · {row.api_type}
+                  {row.managed ? "Managed by the server" : row.base_url} ·{" "}
+                  {row.api_type}
                 </span>
                 <Badge variant="secondary">
                   {row.archived
@@ -310,7 +311,12 @@ export function LlmProvidersPage() {
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={row.archived}
+                      disabled={row.archived || row.managed}
+                      title={
+                        row.managed
+                          ? "The server manages this provider's address, API type and key"
+                          : undefined
+                      }
                       onClick={() => setEditing(row)}
                     >
                       edit

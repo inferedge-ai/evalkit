@@ -26,6 +26,7 @@ async def test_admins_manage_providers_and_keys_stay_hidden(api):
         "api_type": "openai",
         "has_api_key": True,
         "archived": False,
+        "managed": False,
     }
     listed = await alice.get("/api/llm-providers")
     assert "sk-secret" not in listed.text

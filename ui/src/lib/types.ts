@@ -78,10 +78,11 @@ export interface RemoteEvaluatorInfo {
 
 export interface LlmProviderInfo {
   name: string;
-  base_url: string;
+  base_url: string | null;
   api_type: string;
   has_api_key: boolean;
   archived: boolean;
+  managed: boolean;
 }
 
 export interface TraceSourceInfo {

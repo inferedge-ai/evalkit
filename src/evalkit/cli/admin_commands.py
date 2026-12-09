@@ -207,6 +207,9 @@ def register(
             raise ApiError(f"--api-key-env names {name}, which is not set")
         return os.environ[name]
 
+    def provider_address(row: dict) -> str:
+        return "managed" if row.get("managed") else row["base_url"]
+
     def key_change(api_key_env: str | None, clear: bool) -> dict:
         if api_key_env is not None and clear:
             raise ApiError("pass --api-key-env or --clear-api-key, not both")
@@ -378,7 +381,7 @@ def register(
             **key_change(api_key_env, False),
         }
         created = client_factory().post("/api/llm-providers", json=body).json()
-        typer.echo(f"created LLM provider {created['name']} ({created['base_url']})")
+        typer.echo(f"created LLM provider {created['name']} ({provider_address(created)})")
 
     @llm_providers_app.command("edit")
     def llm_providers_edit(
@@ -411,7 +414,8 @@ def register(
             key = "key set" if row["has_api_key"] else "no key"
             state = "archived" if row["archived"] else ""
             typer.echo(
-                f"{row['name']:<24} {row['base_url']:<40} {row['api_type']:<14} {key:<8} {state}"
+                f"{row['name']:<24} {provider_address(row):<40} {row['api_type']:<14} "
+                f"{key:<8} {state}"
             )
 
     @llm_providers_app.command("show")
@@ -419,7 +423,7 @@ def register(
         """Show an LLM provider. Example: evalkit llm-providers show openai"""
         row = client_factory().get(f"/api/llm-providers/{encode(name)}").json()
         typer.echo(row["name"])
-        typer.echo(f"  base_url  {row['base_url']}")
+        typer.echo(f"  base_url  {provider_address(row)}")
         typer.echo(f"  api type  {row['api_type']}")
         typer.echo(f"  api key   {'set' if row['has_api_key'] else 'not set'}")
         if row["archived"]:
@@ -469,7 +473,7 @@ def register(
         Example: evalkit judge-default set --provider openai --model gpt-5 --effort low
         """
         client = client_factory()
-        base_url = client.get(f"/api/llm-providers/{encode(provider)}").json()["base_url"]
+        address = provider_address(client.get(f"/api/llm-providers/{encode(provider)}").json())
         judge = {
             "provider": provider,
             "model": model,
@@ -478,7 +482,7 @@ def register(
             "params": parse_params(param),
         }
         client.put("/api/judge-default", json=judge)
-        typer.echo(f"default judge: {model} on {provider} ({base_url})")
+        typer.echo(f"default judge: {model} on {provider} ({address})")
 
     def ref_of(text: str) -> str:
         try:

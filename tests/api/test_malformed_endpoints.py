@@ -65,7 +65,7 @@ async def test_starting_a_run_checks_the_shared_evaluators_it_will_call(api):
     refuse = EndpointRule(allow_private=False)
     await server_keys(stores, agent, None, rule=EndpointRule(allow_private=True))
     await server_keys(stores, agent, None, rule=refuse)
-    with pytest.raises(BlockedEndpoint, match="evaluator remote@canonical: .* private address"):
+    with pytest.raises(BlockedEndpoint, match="evaluator remote@canonical: .* not a public"):
         await server_keys(stores, agent, None, rule=refuse, evaluators_called={"remote"})
 
 

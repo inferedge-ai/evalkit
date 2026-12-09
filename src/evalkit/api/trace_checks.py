@@ -3,8 +3,9 @@ from fastapi import HTTPException
 
 from evalkit.api.access import TenantStores
 from evalkit.api.session_pull import build_source_client
+from evalkit.contracts.enums import TraceProvider
 from evalkit.contracts.settings import AgentSettings
-from evalkit.core.endpoints import EndpointRule, check_endpoint
+from evalkit.core.endpoints import EndpointRule, check_endpoint, check_project
 from evalkit.core.traces.sources import BadTraceFilter, UnknownProject
 from evalkit.db.trace_sources import ResolvedTraceSource
 
@@ -50,6 +51,8 @@ async def check_import_target(
     *,
     page_traces: int,
 ) -> None:
+    if source.provider == TraceProvider.PHOENIX:
+        check_project(project)
     client = build_source_client(source, page_traces)
     try:
         await client.check_project(project)
