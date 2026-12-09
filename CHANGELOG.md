@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- **Server:** New config key `trusted_llm_endpoints`: exact LLM provider base
+  URLs a server offers to every tenant as managed providers, such as its own
+  LLM gateway. Only a provider at one of these base URLs passes the address
+  check; agents, remote evaluators, trace sources and other paths on that host
+  are checked as usual. `trusted_endpoints` is unchanged. Provider responses
+  gain `managed`; a managed provider shows `base_url: null`, and
+  `evalkit llm-providers list` and `show` print `managed`. Creating a provider
+  at a managed base URL answers the same 400 as for a private address.
+  Changing a managed provider's base URL, API type or key answers 403.
+- **Server:** A URL on a private address and a URL whose host doesn't resolve
+  now get one answer, 400 `<url> is not a public address; ...`, which names no
+  resolved address. Before, the two answers told apart internal host names that
+  exist from ones that don't, and showed their addresses.
+- **Server:** `PUT /api/judge-default` and `POST /api/experiments` refuse (400)
+  a judge model that could leave its URL path: a space, a control character,
+  `?`, `#`, `%`, `\`, or an empty, `.` or `..` part between `/`. Agent create
+  and edit, and trace import start, refuse a Phoenix trace `project` with a control
+  character, `/`, `\`, `?`, `#` or `%`, or one that is `.` or `..`. A judge
+  model saved before this fails the evaluation without calling the judge.
+  The Phoenix import escapes the project as one path segment. Langfuse
+  projects are never in a URL, so any name still goes.
+- **Server:** Scoring a local run's evaluators on the server
+  (`POST /api/experiment-runs/{id}/server-evaluations/{name}`) checks the
+  judge provider's base URL like a server run does, and refuses a private
+  address (400).
+- **Server:** `GET /api/llm-providers` lists a stored base URL that doesn't
+  parse as not managed instead of failing.
+- **Evaluators:** A judge error no longer shows the judge's base URL; it reads
+  `<base URL>` in its place. A host name without a dot is hidden only as part
+  of the URL or with its port, so the same word elsewhere in the message stays.
 - **CLI:** Fixed `evalkit login` printing a Python traceback when the server's
   version is incompatible with the CLI's, or when the server cannot be
   reached. It now prints the one-line error, such as

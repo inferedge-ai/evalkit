@@ -54,7 +54,7 @@ from evalkit.api.oidc import OidcState
 from evalkit.config import Config, check_trusted_endpoints
 from evalkit.core.agents import UnknownAgent
 from evalkit.core.blob import BlobStore
-from evalkit.core.endpoints import BlockedEndpoint
+from evalkit.core.endpoints import BlockedEndpoint, UnsafeUrlPart
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
 from evalkit.core.judge import configure_litellm
 from evalkit.core.promotion import MissingTargetDataset, SourceCaseChanged
@@ -221,6 +221,7 @@ def create_app(
     resolve_allow_private_endpoints: PrivateEndpointResolver | None = None,
 ) -> FastAPI:
     check_trusted_endpoints(cfg.trusted_endpoints)
+    check_trusted_endpoints(cfg.trusted_llm_endpoints, "trusted_llm_endpoints")
     configure_litellm()
     resolved_blob_store = blob_store if blob_store is not None else Obstore(cfg.blob.url)
     session_factory = (
@@ -375,6 +376,7 @@ def create_app(
     @app.exception_handler(MissingCredential)
     @app.exception_handler(EncryptionKeyMissing)
     @app.exception_handler(BlockedEndpoint)
+    @app.exception_handler(UnsafeUrlPart)
     @app.exception_handler(NotAProviderJudge)
     async def bad_request(request: Request, exc: Exception) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})

@@ -45,6 +45,7 @@ Use this vocabulary everywhere — code, specs, PRs, UI copy.
 | Gauge | A measurement, not a score: tokens, cost, time, tool-call counts. |
 | Judge | An LLM used by an evaluator to grade an answer. Chosen per experiment; the default judge applies when the run doesn't set one. Names exactly one of a registered LLM `provider` (judge-using built-ins run on the server with its stored key) or a `base_url` (bring your own key: they run locally). A server run's judge must be a provider. |
 | LLM provider | An endpoint evalkit may call: a name (`openai`), a base URL, an API type (the LiteLLM provider to call it as: `openai` for any OpenAI-compatible server, `litellm_proxy`, `anthropic`, ...) and a stored key. Today only judges use providers. Admins manage them (`evalkit llm-providers`). |
+| Managed provider | An LLM provider whose base URL is in the server config's `trusted_llm_endpoints`. The server makes it; nobody sees or changes its base URL, API type or key through the API, CLI or UI. |
 | Default judge | The judge (provider name, model, effort, max tokens, sampling parameters) an experiment uses when it does not set its own. Set by an admin in the database (`evalkit judge-default set`, which replaces it whole). |
 | Stored key | An API key saved in the database, encrypted with the server's `encryption_key`, never returned (reads show `has_api_key`). Shared agents, shared remote evaluators, LLM providers and trace sources have one. |
 | Credential registry | The CLI and SDK lookup from an agent or evaluator reference to an API key, built from the `credentials:` map in `evalkit.yaml` (`agents`, `evaluators`). Used by local and SDK runs only; the server uses stored keys. A judge the run brings carries its own key (`--judge-api-key-env`, `Judge(api_key=...)`), never stored. |
@@ -178,8 +179,13 @@ then add plain FastAPI routes with `app.include_router(...)`.
   trace imports) both call it; a worker process started with
   `run_worker(create_app(cfg, resolve_allow_private_endpoints=...).state)`
   (`evalkit.api.jobs`) uses it too. A URL whose origin is in the config's
-  `trusted_endpoints` passes every check whatever it returns. The list is read
-  through `get_config`, so set it on the `Config` you pass to `create_app`, and
+  `trusted_endpoints` passes every check whatever it returns, and so does an
+  LLM provider whose exact base URL is in `trusted_llm_endpoints`. A provider
+  at such a base URL is managed: provider responses show it with
+  `managed: true` and `base_url: null`, and the routes refuse to create one or
+  to change its base URL, API type or key (403). Make one by writing it with
+  `LlmProviderStore.create`. Both lists are read through `get_config`, so set
+  them on the `Config` you pass to `create_app`, and
   on every config a replaced `get_config` returns. `create_app` refuses a bad
   entry only in the config passed to it, so build any other config with
   `Config.model_validate`, not `model_copy`.

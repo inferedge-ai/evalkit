@@ -422,7 +422,7 @@ export function RunLauncher({
                   : []),
                 ...providers.map((p) => ({
                   value: p.name,
-                  label: `${p.name} (${p.base_url})`,
+                  label: p.managed ? p.name : `${p.name} (${p.base_url})`,
                 })),
               ]}
               title="LLM providers an admin registered; judge-using evaluators run on the server with these"

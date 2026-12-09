@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from evalkit.api.access import TenantStores
 from evalkit.core.agents import AgentDefinition
-from evalkit.core.endpoints import EndpointRule, check_endpoint
+from evalkit.core.endpoints import EndpointRule, check_endpoint, check_llm_provider_endpoint
 from evalkit.core.runner import RunnerDeps
 from evalkit.db.keys import StoredKeys
 
@@ -23,7 +23,7 @@ async def server_keys(
     if agent.harness_url is not None:
         await check_endpoint(agent.harness_url, rule=rule, owner=f"agent {agent.ref}")
     if judge_provider is not None:
-        await check_endpoint(
+        await check_llm_provider_endpoint(
             keys.provider_judge(judge_provider).base_url,
             rule=rule,
             owner=f"LLM provider {judge_provider} (an admin fixes it with "

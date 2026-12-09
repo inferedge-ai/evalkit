@@ -54,7 +54,9 @@ AllowPrivateEndpointsDep = Annotated[bool, Depends(get_allow_private_endpoints)]
 
 
 def get_endpoint_rule(cfg: ConfigDep, allow_private: AllowPrivateEndpointsDep) -> EndpointRule:
-    return EndpointRule(allow_private, tuple(cfg.trusted_endpoints))
+    return EndpointRule(
+        allow_private, tuple(cfg.trusted_endpoints), tuple(cfg.trusted_llm_endpoints)
+    )
 
 
 EndpointRuleDep = Annotated[EndpointRule, Depends(get_endpoint_rule)]
@@ -64,4 +66,8 @@ async def build_tenant_endpoint_rule(state: State, tenant_id: str) -> EndpointRu
     allow_private = await resolve_tenant_allow_private_endpoints(
         state.resolve_allow_private_endpoints, state.cfg, tenant_id
     )
-    return EndpointRule(allow_private, tuple(state.cfg.trusted_endpoints))
+    return EndpointRule(
+        allow_private,
+        tuple(state.cfg.trusted_endpoints),
+        tuple(state.cfg.trusted_llm_endpoints),
+    )

@@ -3,6 +3,7 @@ from dataclasses import replace
 import httpx2
 import pytest
 
+from evalkit.api.deps import get_allow_private_endpoints
 from evalkit.client.api import AsyncApi
 from evalkit.client.server_evaluators import HttpServerEvaluators
 from evalkit.contracts.enums import ExperimentStatus, ScoredOn
@@ -135,9 +136,27 @@ async def test_a_private_personal_harness_url_does_not_block_server_evaluations(
     exp = await _local_run(env, PROVIDER)
     run_id = (await env.details(exp.id))[0].experiment_run_id
     client.app.state.cfg.allow_private_endpoints = False  # type: ignore[attr-defined]
+    client.app.state.cfg.trusted_endpoints = [JUDGE_URL]  # type: ignore[attr-defined]
     scored = await client.post(
         f"/api/experiment-runs/{run_id}/server-evaluations/answer_rubrics",
         json={"config": {"rubrics": [{"rubric": "Says hi.", "type": "factual_retrieval"}]}},
     )
     assert scored.status_code == 200, scored.text
     assert all(row["error"] is None for row in scored.json()["rows"])
+
+
+async def test_a_server_evaluation_refuses_a_provider_at_a_private_address(served):
+    client, env = served
+    exp = await _local_run(env, PROVIDER)
+    run = (await env.details(exp.id))[0]
+    app = client._transport.app  # type: ignore[attr-defined]
+    app.dependency_overrides[get_allow_private_endpoints] = lambda: False
+
+    refused = await client.post(
+        f"/api/experiment-runs/{run.experiment_run_id}/server-evaluations/answer_rubrics",
+        json={"config": {"rubrics": [{"rubric": "Says hi.", "type": "factual_retrieval"}]}},
+    )
+
+    assert refused.status_code == 400, refused.text
+    assert "LLM provider judge: " in refused.json()["detail"]
+    assert "is not a public address" in refused.json()["detail"]

@@ -9,6 +9,7 @@ from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from pydantic import BaseModel, ValidationError
 
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core.endpoints import check_model_name
 
 KEYLESS = "none"
 
@@ -52,6 +53,7 @@ def build_judge_params(cfg: JudgeSettings) -> dict[str, Any]:
     return params
 
 
+HIDDEN_BASE_URL = "<base URL>"
 PROVIDER_MESSAGE = re.compile(r'"message":\s*"((?:[^"\\]|\\.)*)"')
 
 
@@ -68,7 +70,20 @@ def find_response_status(exc: BaseException) -> int | None:
     return None
 
 
-def describe_failure(api_type: str, exc: openai.APIError) -> str:
+def hide_base_url(message: str, base_url: str) -> str:
+    url = httpx.URL(base_url)
+    named = (part for part in (url.netloc.decode(), url.host) if "." in part or ":" in part)
+    parts = {base_url.rstrip("/"), *named}
+    for part in sorted(parts - {""}, key=len, reverse=True):
+        message = message.replace(part, HIDDEN_BASE_URL)
+    return message
+
+
+def describe_failure(api_type: str, exc: openai.APIError, base_url: str) -> str:
+    return hide_base_url(explain_failure(api_type, exc), base_url)
+
+
+def explain_failure(api_type: str, exc: openai.APIError) -> str:
     status = find_response_status(exc)
     if status is not None and 300 <= status < 400:
         return (
@@ -92,7 +107,7 @@ async def complete(api_type: str, request: dict[str, Any]) -> Any:
             return await litellm.acompletion(**request)
         return await litellm.acompletion(**request, client=client)
     except openai.APIError as exc:
-        raise JudgeFailed(describe_failure(api_type, exc)) from exc
+        raise JudgeFailed(describe_failure(api_type, exc, request["api_base"])) from exc
     finally:
         if client is not None:
             await client.close()
@@ -111,6 +126,7 @@ async def call_judge[T: BaseModel](
 ) -> tuple[T, JudgeUsage]:
     if cfg.base_url is None:
         raise ValueError(f"judge provider {cfg.provider} is called by the evalkit server")
+    check_model_name(model or cfg.model)
     usage = JudgeUsage()
     messages = [
         {"role": "system", "content": system_prompt},
