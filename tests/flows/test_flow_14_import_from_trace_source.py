@@ -467,7 +467,7 @@ async def test_flow_14_a_scheduled_pass_refuses_a_private_trace_source_for_its_t
     await link_source(api)
     await api.patch("/api/trace-sources/phx", json={"url": "http://127.0.0.1:6006"})
     api.app.state.resolve_allow_private_endpoints = lambda tenant_id: tenant_id != "default"
-    with pytest.raises(BlockedEndpoint, match="private address"):
+    with pytest.raises(BlockedEndpoint, match="not a public address"):
         await scheduled_pass(api)
     assert (await api.get(f"/api/agents/{AGENT}/imports")).json() == []
 

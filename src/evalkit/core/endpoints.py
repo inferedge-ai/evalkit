@@ -51,22 +51,24 @@ def parse_endpoint(url: str, *, owner: str | None = None) -> httpx2.URL:
 
 async def check_endpoint(url: str, *, rule: EndpointRule, owner: str | None = None) -> None:
     parsed = parse_endpoint(url, owner=owner)
-    prefix = f"{owner}: " if owner else ""
     if rule.allow_private:
         return
     if get_origin(parsed) in {get_origin(httpx2.URL(t)) for t in rule.trusted}:
         return
-    host = parsed.host
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, None)
+        infos = await asyncio.get_running_loop().getaddrinfo(parsed.host, None)
     except (socket.gaierror, UnicodeError) as exc:
-        raise BlockedEndpoint(f"{prefix}{url}: cannot resolve {host}") from exc
-    bad = sorted({str(info[4][0]) for info in infos if blocked(ipaddress.ip_address(info[4][0]))})
-    if bad:
-        raise BlockedEndpoint(
-            f"{prefix}{url} resolves to a private address ({', '.join(bad)}); "
-            "the operator can allow it with allow_private_endpoints: true or trusted_endpoints"
-        )
+        raise not_public(url, owner=owner) from exc
+    if any(blocked(ipaddress.ip_address(info[4][0])) for info in infos):
+        raise not_public(url, owner=owner)
+
+
+def not_public(url: str, *, owner: str | None = None) -> BlockedEndpoint:
+    prefix = f"{owner}: " if owner else ""
+    return BlockedEndpoint(
+        f"{prefix}{url} is not a public address; the operator can allow it with "
+        "allow_private_endpoints: true or trusted_endpoints"
+    )
 
 
 def normalize_base_url(url: httpx2.URL) -> tuple[str, str, int, str, bytes, str, str]:

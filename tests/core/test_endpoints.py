@@ -44,8 +44,18 @@ async def test_the_operator_can_allow_private_addresses():
 
 
 async def test_unresolvable_hosts_are_refused():
-    with pytest.raises(BlockedEndpoint, match="cannot resolve"):
+    with pytest.raises(BlockedEndpoint, match="is not a public address"):
         await check_endpoint("http://no-such-host.invalid/v1", rule=REFUSE)
+
+
+async def test_a_private_host_and_an_unknown_host_get_the_same_answer_without_an_address():
+    answers = []
+    for host in ("localhost", "no-such-host.invalid"):
+        with pytest.raises(BlockedEndpoint) as refused:
+            await check_endpoint(f"http://{host}/v1", rule=REFUSE)
+        answers.append(str(refused.value).replace(host, "<host>"))
+    assert answers[0] == answers[1]
+    assert "127.0.0.1" not in answers[0] and "::1" not in answers[0]
 
 
 @pytest.mark.parametrize(

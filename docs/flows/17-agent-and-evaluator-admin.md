@@ -175,8 +175,8 @@ sequenceDiagram
   `"base_url": null`; `evalkit llm-providers list` and `show` print `managed`
   in place of the URL, and the LLM providers page shows "Managed by the
   server" with its edit button off. An admin who creates a provider at a
-  managed base URL gets 403 `this address is reserved for the server's own
-  provider`. Changing a managed provider's base URL, API type or key gets 403
+  managed base URL gets the same 400 as for any private address, so the answer
+  doesn't confirm a guess. Changing a managed provider's base URL, API type or key gets 403
   `<name> is managed by the server; its address, API type and key can't be
   changed`. Archive and restore work as for any provider.
 - **`db rekey --config … --old-key-env … --new-key-env …`:** re-encrypts every
@@ -224,9 +224,11 @@ sequenceDiagram
   provider whose stored URL fails it names itself and the edit command, e.g.
   `trace source phx (an admin fixes it with evalkit trace-sources edit phx
   --url <url>): https:/phx has no host; ...`.
-- **An endpoint on a private or unresolvable address:** 400 `<url> resolves to
-  a private address; the operator can allow it with allow_private_endpoints:
-  true or trusted_endpoints`.
+- **An endpoint on a private or unresolvable address, or at a managed base
+  URL:** 400 `<url> is not a public address; the operator can allow it with
+  allow_private_endpoints: true or trusted_endpoints`. The answer is the same
+  in every case and names no resolved address, so it can't be used to map
+  internal host names.
 - **An unsafe judge model or trace project:** `PUT /api/judge-default` or an
   experiment whose judge model has a space, a control character, `?`, `#`,
   `%`, `\` or an empty, `.` or `..` part between `/`: 400 `judge model '<m>'

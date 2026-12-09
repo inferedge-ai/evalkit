@@ -56,7 +56,7 @@ async def test_a_host_refuses_private_addresses_the_server_allows(api):
     for method, path, body in requests:
         refused = await api.request(method, path, json=body)
         assert refused.status_code == 400, (method, path, refused.text)
-        assert "private address" in refused.json()["detail"], (method, path)
+        assert "not a public address" in refused.json()["detail"], (method, path)
 
 
 async def test_trusted_endpoints_pass_for_a_tenant_the_host_refuses(api):
@@ -93,12 +93,12 @@ async def test_one_rule_per_tenant_decides_for_requests_and_for_the_worker(api, 
     built = create_app(make_cfg(tmp_path), resolve_allow_private_endpoints=refuse_other_tenants)
     app.state.resolve_allow_private_endpoints = built.state.resolve_allow_private_endpoints
     refused = await api.patch("/api/agents/fake@canonical", json={"harness_url": METADATA})
-    assert refused.status_code == 400 and "private address" in refused.json()["detail"]
+    assert refused.status_code == 400 and "not a public address" in refused.json()["detail"]
     services = app_run_services(app.state)
     listed = (await api.get("/api/agents")).json()
     agent_id = next(a["id"] for a in listed if a["ref"] == "fake@canonical")
     agent = await services.agent("default", agent_id)
-    with pytest.raises(BlockedEndpoint, match="private address"):
+    with pytest.raises(BlockedEndpoint, match="not a public address"):
         await store_app_runs(services.deps("default"), agent)
     app.state.resolve_allow_private_endpoints = lambda tenant_id: tenant_id == "default"
     allowed = await api.patch("/api/agents/fake@canonical", json={"harness_url": STORED})

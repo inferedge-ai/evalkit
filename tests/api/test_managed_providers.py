@@ -53,11 +53,18 @@ async def test_agents_trace_sources_and_evaluators_never_reach_an_internal_url(a
         assert refused.status_code == 400, (method, path, refused.text)
 
 
-async def test_a_new_provider_at_the_managed_address_is_refused(api):
-    for url in (MANAGED, f"{MANAGED}/", "HTTP://Gateway.Internal:4000"):
+def not_public_answer(url: str) -> str:
+    return (
+        f"{url} is not a public address; the operator can allow it with "
+        "allow_private_endpoints: true or trusted_endpoints"
+    )
+
+
+async def test_a_new_provider_at_the_managed_address_is_refused_like_a_private_one(api):
+    for url in (MANAGED, f"{MANAGED}/", "HTTP://Gateway.Internal:4000", "http://10.0.0.1:4000"):
         refused = await api.post("/api/llm-providers", json={"name": "mine", "base_url": url})
-        assert refused.status_code == 403, refused.text
-        assert refused.json()["detail"] == "this address is reserved for the server's own provider"
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["detail"] == not_public_answer(url)
     other_path = await api.post(
         "/api/llm-providers", json={"name": "mine", "base_url": f"{MANAGED}/key/generate"}
     )
@@ -99,7 +106,8 @@ async def test_a_managed_provider_hides_its_address_and_keeps_it(api):
 
 async def test_moving_a_provider_onto_the_managed_address_is_refused(api):
     moved = await api.patch("/api/llm-providers/judge", json={"base_url": MANAGED})
-    assert moved.status_code == 403, moved.text
+    assert moved.status_code == 400, moved.text
+    assert moved.json()["detail"] == not_public_answer(MANAGED)
 
 
 async def test_a_server_run_reaches_only_the_managed_provider(api):

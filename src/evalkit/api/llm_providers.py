@@ -12,6 +12,7 @@ from evalkit.core.endpoints import (
     check_llm_provider_endpoint,
     check_model_name,
     is_managed,
+    not_public,
     parse_endpoint,
 )
 from evalkit.db.llm_providers import LlmProviderStore, LlmProviderView
@@ -19,7 +20,6 @@ from evalkit.db.llm_providers import LlmProviderStore, LlmProviderView
 router = APIRouter(tags=["llm providers"])
 
 NO_DEFAULT_JUDGE = "no default judge; an admin sets one with evalkit judge-default set"
-RESERVED_ADDRESS = "this address is reserved for the server's own provider"
 
 
 def provider_view(row: LlmProviderView, trusted_llm: Collection[str]) -> dict:
@@ -47,7 +47,7 @@ async def require_provider_judge(providers: LlmProviderStore, judge: JudgeSettin
 async def check_new_base_url(base_url: str, rule: EndpointRule) -> None:
     parse_endpoint(base_url)
     if is_managed(base_url, rule.trusted_llm):
-        raise HTTPException(status_code=403, detail=RESERVED_ADDRESS)
+        raise not_public(base_url)
     await check_llm_provider_endpoint(base_url, rule=rule)
 
 

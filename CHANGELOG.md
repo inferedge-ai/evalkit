@@ -9,8 +9,12 @@
   are checked as usual. `trusted_endpoints` is unchanged. Provider responses
   gain `managed`; a managed provider shows `base_url: null`, and
   `evalkit llm-providers list` and `show` print `managed`. Creating a provider
-  at a managed base URL, or changing a managed provider's base URL, API type
-  or key, answers 403.
+  at a managed base URL answers the same 400 as for a private address.
+  Changing a managed provider's base URL, API type or key answers 403.
+- **Server:** A URL on a private address and a URL whose host doesn't resolve
+  now get one answer, 400 `<url> is not a public address; ...`, which names no
+  resolved address. Before, the two answers told apart internal host names that
+  exist from ones that don't, and showed their addresses.
 - **Server:** `PUT /api/judge-default` and `POST /api/experiments` refuse (400)
   a judge model that could leave its URL path: a space, a control character,
   `?`, `#`, `%`, `\`, or an empty, `.` or `..` part between `/`. Agent create
