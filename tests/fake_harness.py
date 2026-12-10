@@ -43,6 +43,7 @@ class FakeHarness:
         self.titles: dict[str, str] = {}
         self.down_requests = 0
         self.stop_calls: list[str] = []
+        self.list_offsets: list[int] = []
         self.received_files: dict[str, list[tuple[str, bytes]]] = {}
         self.received_file_urls: dict[str, list[dict]] = {}
         self.received_payloads: dict[str, dict] = {}
@@ -130,6 +131,7 @@ class FakeHarness:
             since: datetime | None = None,
             until: datetime | None = None,
         ):
+            self.list_offsets.append(offset)
             items = [
                 {
                     "run_id": run_id,

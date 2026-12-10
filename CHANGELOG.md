@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **CLI:** Fixed `evalkit runs pull` of a shared harness agent timing out on
+  long histories. After the first page it now pages by run time instead of a
+  growing offset, so the server no longer lists the harness from the start on
+  every request, and runs that come in during the pull don't shift the pages.
+
 ## 0.11.0
 
 _Released 2026-12-09._ A server can offer its own LLM gateway to every tenant

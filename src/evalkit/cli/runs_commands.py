@@ -93,6 +93,25 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _next_page(
+    rows: list[dict], until: datetime | None, offset: int
+) -> tuple[datetime | None, int]:
+    last = rows[-1].get("created_at")
+    if last is None:
+        return until, offset + len(rows)
+    last_at = datetime.fromisoformat(last)
+    # until is exclusive, so step past last_at and skip the runs at last_at we already have
+    next_until = last_at + timedelta(microseconds=1)
+    skip = sum(
+        1
+        for row in rows
+        if row.get("created_at") and datetime.fromisoformat(row["created_at"]) == last_at
+    )
+    if next_until == until:
+        skip += offset
+    return next_until, skip
+
+
 def _list(client: ApiClient, agent: str, params: dict) -> dict:
     query = {k: v for k, v in params.items() if v is not None}
     return client.get(f"/api/agents/{encode(agent)}/runs", params=query).json()
@@ -431,19 +450,33 @@ def register(
             local_index, members = _pull_local(client, definition, local_harness, rows)
             write_pull(target, {**local_index, "note": note}, members)
         else:
-            done = 0
-            while done < wanted:
-                size = min(MAX_PULL, wanted - done)
+            page_until, page_offset = end, offset
+            seen: set[str] = set()
+            while len(seen) < wanted:
+                size = min(MAX_PULL, wanted - len(seen))
                 resp = client.post(
                     f"/api/agents/{encode(ref)}/runs/pull",
-                    json={**filters, "limit": size, "offset": offset + done},
+                    json={
+                        **filters,
+                        "until": _iso(page_until),
+                        "limit": size,
+                        "offset": page_offset,
+                    },
                 )
                 index, members = _unzip(resp.content)
                 write_pull(target, index, members)
-                total = index["total_matching"]
-                done += len(index["runs"])
-                if len(index["runs"]) < size:
+                rows = index["runs"]
+                if total is None:
+                    total = index["total_matching"]
+                new_ids = {row["run_id"] for row in rows} - seen
+                seen |= new_ids
+                if len(rows) < size or not new_ids:
                     break
+                # otel sessions are ordered by their latest span, not created_at
+                if definition.is_otel:
+                    page_offset += len(rows)
+                else:
+                    page_until, page_offset = _next_page(rows, page_until, page_offset)
         invocation = {
             **filters,
             "limit": wanted,
