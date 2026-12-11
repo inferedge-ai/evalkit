@@ -41,9 +41,9 @@ Findings are not uniform inputs — read their flags before grouping:
 
 - **`confidence`** weights a finding inside its group: a group built only on
   low-confidence findings is itself weak — say so in the group's diagnosis.
-- **`verdict: borderline`** findings support a group but don't justify one on
-  their own; list a borderline-only pattern under the summary, not as a fix
-  group.
+- **`severity: low`** findings support a group but don't justify one on
+  their own; list a pattern with only low-severity findings under the
+  summary, not as a fix group.
 - **`already_addressed`** findings name a commit made after the run that
   already fixes the failure. Keep them out of fix groups; list them under
   "Already fixed since the run — re-run to confirm" with the commit and case

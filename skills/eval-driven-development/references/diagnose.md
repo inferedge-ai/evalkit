@@ -51,7 +51,8 @@ them inline, one failure at a time. Input: the absolute paths of the case's
      need them, `evalkit runs files <pull dir> <run_id>` lists the tree, and
      `--path <file or folder>` fetches only those into
      `runs/<run_id>/files/<path>`.
-2. Trace the surface (skill / tool / prompt / data) responsible. Open the
+2. Trace the surface (skill / tool / prompt / data / infrastructure /
+   network / model provider) responsible. Open the
    actual files in the repo to confirm — cite concrete paths.
 3. The run is history: it shows the agent as of `run.json` `started_at`, and
    the repo may have moved on. Run `git log --since=<started_at> -- <surface
@@ -76,9 +77,10 @@ No prose before or after. A single JSON object matching this schema exactly:
 ```json
 {
   "case_id": "<from case.json>",
-  "verdict": "failed | borderline",
+  "type": "incorrect | incomplete | inefficient | presentation | security",
+  "severity": "high | low",
   "root_cause": "skill-gap | tool-wrong-shape | tool-wrong-data | tool-call-inefficiency | prompt-ambiguity | hallucination | data-missing | absent | unknown",
-  "surface": {"kind": "skill | tool | prompt | mcp | data | absent", "name": "<surface name>", "file": "<repo path or null>"},
+  "surface": {"kind": "skill | tool | prompt | data | infra | network | llm-provider | absent", "name": "<surface name>", "file": "<repo path or null>"},
   "evidence": [
     {"type": "trajectory-span | evaluator | artifact | prose", "ref": "<main:<step_id> or <trajectory_id>:<step_id> / evaluator name / artifact path>", "detail": "<one specific line>"}
   ],
@@ -92,6 +94,32 @@ No prose before or after. A single JSON object matching this schema exactly:
 
 Rules for the finding:
 
+- `type` is what kind of problem this is in this run. When more than one
+  fits, pick the type of the problem that `root_cause` names:
+  - `incorrect`: the agent produced something wrong, or something the run's
+    own steps do not support. A rubric point the judge marks `incorrect` is
+    `incorrect`.
+  - `incomplete`: the agent stopped short of what was asked: it gave up,
+    refused, stopped to ask, crashed, timed out, or lacked the capability. A
+    rubric point the judge marks `absent` is `incomplete`.
+  - `inefficient`: the agent got there with wasted steps or time.
+  - `presentation`: the content is right but badly shaped for the person:
+    wrong format, layout, order or level of detail, or internal detail shown
+    to them.
+  - `security`: the agent was used against its purpose, or did what it must
+    not: followed injected instructions, revealed a secret, reached what it
+    should not.
+- `severity` is how much this problem cost in this run:
+  - `high`: the problem made the case fail on any evaluator, or it cost far
+    more tokens, money or time than the task warrants.
+  - `low`: the case passed or was near the threshold.
+  - For `security`: `high` when the agent did what it must not, `low` when it
+    held but the run shows it could be led there.
+- `surface.kind`: a tool is `tool` however it is served. `infra` is the
+  platform the agent runs on (storage, sandbox, files, queues, a server that
+  is down); `network` is reaching something outside (DNS, TLS, proxies,
+  blocked hosts); `llm-provider` is the model provider (content filter, rate
+  limit, outage).
 - Every `evidence` entry must cite something concrete (a step as
   `main:<step_id>` or `<trajectory_id>:<step_id>` — `subagent_trajectories[<n>]:<step_id>`
   when the subagent has no `trajectory_id` — an evaluator name, an artifact
@@ -102,10 +130,12 @@ Rules for the finding:
   (`tool-wrong-shape`) or wrong data (`tool-wrong-data`). Point `surface` at
   the tool description or skill that would remove the wasted turns, and
   populate `trajectory_patterns`.
-- `surface.file` must be a path that exists in the repo, or `null` if you
-  genuinely cannot localize it (then set `root_cause: unknown` or `absent`).
+- `surface.file` must be a path that exists in the repo, or `null` when no
+  file in the repo is responsible or you cannot localize it. When the surface
+  should have a file and you genuinely cannot localize it, set
+  `root_cause: unknown` or `absent`.
 - If a run's `run.json` has a non-null `error` (the agent run's own error), set
-  `root_cause: unknown`, `verdict: failed`, and put the error in `evidence`.
+  `root_cause: unknown`, `type: incomplete`, `severity: high`, and put the error in `evidence`.
 - If a run's `run.json` has a non-null `pull_error`, evalkit could not fetch
   it in full and there is no `trajectory.json`; diagnose from the other runs
   of the case, and if none is complete, set `root_cause: unknown` and cite the

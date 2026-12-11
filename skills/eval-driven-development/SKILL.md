@@ -28,10 +28,12 @@ guessing. Loop 1 leans on `sync`, `run`, `runs pull --experiment` and
 | Experiment | One run of one dataset (or a case subset) against one agent. Referenced by id or name. |
 | Run | One case executed once against the agent, in a fresh session. |
 | Case | One eval question: input, expected behaviour, evaluator config. A YAML document. |
-| Surface | The place a fix lands: a skill, a tool description, a prompt, or a data source. |
+| Surface | The part of the agent where a problem's root cause is: a skill, a tool description, a prompt, a data source, or the infrastructure, network or model provider the agent runs on. The fix usually lands there. |
 | Working set | The failing case ids plus sibling cases that exercise the same surfaces; what Step 6 re-runs. |
 | Run directory | One run pulled by `evalkit runs pull` — `runs/<run_id>/` with `run.json`, `trajectory.json`, `case.json`, `evaluations.json`; `files.json` and `files/` only after `evalkit runs files`. |
 | Finding | The one JSON diagnosis Step 4 produces per failing case. |
+| Type | What kind of problem a finding or a failure in an observation is: `incorrect`, `incomplete`, `inefficient`, `presentation` or `security`. |
+| Severity | How much a finding's problem cost in its run: `high` when it made the case fail on any evaluator or cost far more tokens, money or time than the task warrants, `low` when the case passed or was near the threshold. |
 | Proposal group | One set of related fixes in `proposals.md`; Step 6 applies one group per iteration. |
 | Overlay | A client extension of a case by id, attaching custom-evaluator config or the built-in tool checks for the agents it names. |
 | Blackbox / whitebox | Blackbox: what any observer could see — the portable case. Whitebox: harness-specific checks — the overlay. |
@@ -308,8 +310,8 @@ proposal's reader. Handle each explicitly instead of skimming past them:
   derivable from the data or domain (a `wrong_case` coverage gap), the fix is
   a dataset fix. Escalate to the developer; do not bake the expected answer
   into any prompt surface.
-- **`verdict: borderline` findings** — near-threshold, not clearly broken.
-  Deprioritize below `failed` findings; mention them in the exit summary
+- **`severity: low` findings** — the case passed or was near the threshold.
+  Deprioritize below `severity: high` findings; mention them in the exit summary
   rather than spending iterations on them.
 - **`already_addressed` findings** — a commit after the run already changed
   the failing surface. Don't apply anything for them; re-run those cases first
