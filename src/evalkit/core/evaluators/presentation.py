@@ -61,6 +61,13 @@ presented badly. Judge only presentation.
 You see the answer text and nothing else — not the tool results, not any generated \
 file. If a property cannot be decided from the text, it is not met.
 
+A unit or scale stated once covers every figure it governs, and those figures need \
+not repeat it. A statement for the whole answer ("All amounts are in USD millions") \
+covers every figure after it, in tables, sentences and calculations alike. A \
+table's title, caption or column header covers that table's cells. A figure lacks \
+its unit only when it carries none and no such statement covers it: it comes \
+before the statement, or it sits outside the table or section the statement names.
+
 For each numbered item, return met/unmet and quote the span of the answer that \
 decided it. For an item marked MUST NOT, `met` means the answer avoided it.
 

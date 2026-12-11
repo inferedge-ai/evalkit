@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Evaluators:** Fixed `presentation_judge` grading a unit stated once
+  unevenly. It accepted "All amounts are in USD millions" as covering the
+  figures after it in one answer, and rejected the same statement in
+  another because each figure did not repeat the unit. The judge now counts
+  a unit stated for the whole answer, or in a table's title, caption or
+  column header, as shown for every figure it covers. Presentation scores
+  on cases with unit rubrics can rise.
+
 ## 0.11.0
 
 _Released 2026-12-09._ A server can offer its own LLM gateway to every tenant
