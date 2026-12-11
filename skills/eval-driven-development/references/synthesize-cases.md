@@ -19,15 +19,15 @@ case YAML the new cases will join), and the path to write
 2. Cluster the `failed` and `degraded` observations into patterns. Two
    observations share a pattern when they ask the same kind of question (`question_kind`; free text, so
    treat close wordings as one), the same
-   failure `kind`, and the evidence points at the same root cause (the same
+   failure `type`, and the evidence points at the same root cause (the same
    surface misbehaving the same way). Name each pattern in plain words.
 3. Score each pattern:
 
    ```
    frequency = runs in the pattern / all observations
    impact    = highest weight among its failures:
-               wrong_answer 4, refusal 3, missing_step 3, wrong_tool 2,
-               inefficiency 1, presentation 1
+               security 4, incorrect 4, incomplete 3,
+               inefficient 1, presentation 1
    score     = frequency × impact
    fixed     = every failing run in the pattern has fixed_since set
    ```

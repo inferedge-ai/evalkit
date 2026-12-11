@@ -32,6 +32,8 @@ guessing. Loop 1 leans on `sync`, `run`, `runs pull --experiment` and
 | Working set | The failing case ids plus sibling cases that exercise the same surfaces; what Step 6 re-runs. |
 | Run directory | One run pulled by `evalkit runs pull` — `runs/<run_id>/` with `run.json`, `trajectory.json`, `case.json`, `evaluations.json`; `files.json` and `files/` only after `evalkit runs files`. |
 | Finding | The one JSON diagnosis Step 4 produces per failing case. |
+| Type | What kind of problem a finding or a failure in an observation is: `incorrect`, `incomplete`, `inefficient`, `presentation` or `security`. |
+| Severity | How much a finding's problem cost in its run: `high` when it cost the outcome or far more tokens, money or time than the task warrants, `low` when it did not. |
 | Proposal group | One set of related fixes in `proposals.md`; Step 6 applies one group per iteration. |
 | Overlay | A client extension of a case by id, attaching custom-evaluator config or the built-in tool checks for the agents it names. |
 | Blackbox / whitebox | Blackbox: what any observer could see — the portable case. Whitebox: harness-specific checks — the overlay. |
@@ -308,8 +310,8 @@ proposal's reader. Handle each explicitly instead of skimming past them:
   derivable from the data or domain (a `wrong_case` coverage gap), the fix is
   a dataset fix. Escalate to the developer; do not bake the expected answer
   into any prompt surface.
-- **`verdict: borderline` findings** — near-threshold, not clearly broken.
-  Deprioritize below `failed` findings; mention them in the exit summary
+- **`severity: low` findings** — the problem did not cost the outcome.
+  Deprioritize below `severity: high` findings; mention them in the exit summary
   rather than spending iterations on them.
 - **`already_addressed` findings** — a commit after the run already changed
   the failing surface. Don't apply anything for them; re-run those cases first

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Docs:** The eval-driven-development skill's findings carry `type`
+  (`incorrect`, `incomplete`, `inefficient`, `presentation` or `security`)
+  and `severity` (`high` or `low`) in place of `verdict`. The failures in a
+  run analysis carry `type` in place of `kind`. Surface kinds drop `mcp` (a
+  tool is `tool` however it is served) and gain `infra`, `network` and
+  `llm-provider`. A surface is now defined as where a problem's root cause
+  is; the fix usually lands there.
+
 ## 0.11.0
 
 _Released 2026-12-09._ A server can offer its own LLM gateway to every tenant

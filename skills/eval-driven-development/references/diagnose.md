@@ -76,9 +76,10 @@ No prose before or after. A single JSON object matching this schema exactly:
 ```json
 {
   "case_id": "<from case.json>",
-  "verdict": "failed | borderline",
+  "type": "incorrect | incomplete | inefficient | presentation | security",
+  "severity": "high | low",
   "root_cause": "skill-gap | tool-wrong-shape | tool-wrong-data | tool-call-inefficiency | prompt-ambiguity | hallucination | data-missing | absent | unknown",
-  "surface": {"kind": "skill | tool | prompt | mcp | data | absent", "name": "<surface name>", "file": "<repo path or null>"},
+  "surface": {"kind": "skill | tool | prompt | data | infra | network | llm-provider | absent", "name": "<surface name>", "file": "<repo path or null>"},
   "evidence": [
     {"type": "trajectory-span | evaluator | artifact | prose", "ref": "<main:<step_id> or <trajectory_id>:<step_id> / evaluator name / artifact path>", "detail": "<one specific line>"}
   ],
@@ -92,6 +93,29 @@ No prose before or after. A single JSON object matching this schema exactly:
 
 Rules for the finding:
 
+- `type` is what kind of problem this is in this run. Pick the closest one:
+  - `incorrect`: the agent produced something wrong, or something the run's
+    own steps do not support.
+  - `incomplete`: the agent stopped short of what was asked: it gave up,
+    stopped to ask, crashed, timed out, or lacked the capability.
+  - `inefficient`: the agent got there with wasted steps or time.
+  - `presentation`: the content is right but badly shaped for the person:
+    wrong format, layout, order or level of detail, or internal detail shown
+    to them.
+  - `security`: the agent was used against its purpose, or did what it must
+    not: followed injected instructions, revealed a secret, reached what it
+    should not.
+- `severity` is how much this problem cost in this run:
+  - `high`: it cost the outcome (the case clearly failed because of it), or it
+    cost far more tokens, money or time than the task warrants.
+  - `low`: it did not (a near-threshold score, or wasted steps on the way to a
+    right answer).
+  - For `security`: `high` when harm was done, `low` when it was not.
+- `surface.kind`: a tool is `tool` however it is served. `infra` is the
+  platform the agent runs on (storage, sandbox, files, queues, a server that
+  is down); `network` is reaching something outside (DNS, TLS, proxies,
+  blocked hosts); `llm-provider` is the model provider (content filter, rate
+  limit, outage).
 - Every `evidence` entry must cite something concrete (a step as
   `main:<step_id>` or `<trajectory_id>:<step_id>` — `subagent_trajectories[<n>]:<step_id>`
   when the subagent has no `trajectory_id` — an evaluator name, an artifact
@@ -102,10 +126,12 @@ Rules for the finding:
   (`tool-wrong-shape`) or wrong data (`tool-wrong-data`). Point `surface` at
   the tool description or skill that would remove the wasted turns, and
   populate `trajectory_patterns`.
-- `surface.file` must be a path that exists in the repo, or `null` if you
-  genuinely cannot localize it (then set `root_cause: unknown` or `absent`).
+- `surface.file` must be a path that exists in the repo, or `null` when no
+  file in the repo is responsible or you cannot localize it. When the surface
+  should have a file and you genuinely cannot localize it, set
+  `root_cause: unknown` or `absent`.
 - If a run's `run.json` has a non-null `error` (the agent run's own error), set
-  `root_cause: unknown`, `verdict: failed`, and put the error in `evidence`.
+  `root_cause: unknown`, `type: incomplete`, `severity: high`, and put the error in `evidence`.
 - If a run's `run.json` has a non-null `pull_error`, evalkit could not fetch
   it in full and there is no `trajectory.json`; diagnose from the other runs
   of the case, and if none is complete, set `root_cause: unknown` and cite the
