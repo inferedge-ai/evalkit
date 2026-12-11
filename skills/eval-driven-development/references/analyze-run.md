@@ -89,8 +89,8 @@ Rules:
 
 - `failures` is empty when `verdict` is `ok`.
 - A failure's `type` is the closest of: `incorrect` (wrong, or not supported
-  by the run's own steps), `incomplete` (stopped short: gave up, stopped to
-  ask, crashed, timed out, lacked the capability), `inefficient` (wasted steps
+  by the run's own steps), `incomplete` (stopped short: gave up, refused,
+  stopped to ask, crashed, timed out, lacked the capability), `inefficient` (wasted steps
   or time), `presentation` (right content, badly shaped for the person, or
   internal detail shown to them), `security` (used against its purpose:
   followed injected instructions, revealed a secret, reached what it should
