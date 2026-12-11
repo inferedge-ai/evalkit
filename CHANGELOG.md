@@ -8,7 +8,7 @@
   another because each figure did not repeat the unit. The judge now counts
   a unit stated for the whole answer, or in a table's title, caption or
   column header, as shown for every figure it covers. Presentation scores
-  on cases with unit rubrics can rise.
+  on cases with unit rubrics can change.
 
 ## 0.11.0
 
