@@ -89,7 +89,7 @@ Write one assertion per rubric. A rubric that bundles two ("states $300/month an
 
 ### presentation_judge
 
-How the answer shows its content: units, columns, an artifact relayed rather than restated. The judge counts a unit stated once, for the whole answer or in a table's title, caption or column header, as shown for every figure it covers. Each entry has exactly one of `rubric` (a property the answer must have) or `forbid` (a property it must not have). At least one entry must be a `rubric`.
+How the answer shows its content: units, columns, an artifact relayed rather than restated. The judge sees the question and the answer, not the tool results or generated files. It counts a unit stated once, for the whole answer or in a table's title, caption or column header, as shown for every figure it covers. Each entry has exactly one of `rubric` (a property the answer must have) or `forbid` (a property it must not have). At least one entry must be a `rubric`.
 
 ```yaml
 evaluators:

@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core.fixtures import compose_input
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.trajectory import RunMetrics, TrajectoryView
 from evalkit.store.base import CaseView, ScoreRow
@@ -44,6 +45,10 @@ class EvalContext:
         if self.case is None:
             raise ValueError("this run has no case")
         return self.case
+
+    def question(self) -> str:
+        case = self.require_case()
+        return str(compose_input(case.input, case.files).get("question", ""))
 
     def require_judge(self) -> JudgeSettings:
         if self.judge_cfg is None:

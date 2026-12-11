@@ -9,6 +9,11 @@
   a unit stated for the whole answer, or in a table's title, caption or
   column header, as shown for every figure it covers. Presentation scores
   on cases with unit rubrics can change.
+- **Evaluators:** `presentation_judge` now sees the case's question as well
+  as the answer, as `answer_rubrics` and `trajectory_rubrics` do. A rubric
+  about "the requested figures" is graded on the figures the question asked
+  for; before, the judge could not tell which those were and graded every
+  figure in the answer.
 
 ## 0.11.0
 
