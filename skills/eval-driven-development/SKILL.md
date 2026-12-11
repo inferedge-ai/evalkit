@@ -28,7 +28,7 @@ guessing. Loop 1 leans on `sync`, `run`, `runs pull --experiment` and
 | Experiment | One run of one dataset (or a case subset) against one agent. Referenced by id or name. |
 | Run | One case executed once against the agent, in a fresh session. |
 | Case | One eval question: input, expected behaviour, evaluator config. A YAML document. |
-| Surface | The part of the agent where a problem's root cause is: a skill, a tool description, a prompt, or a data source. The fix usually lands there. |
+| Surface | The part of the agent where a problem's root cause is: a skill, a tool description, a prompt, a data source, or the infrastructure, network or model provider the agent runs on. The fix usually lands there. |
 | Working set | The failing case ids plus sibling cases that exercise the same surfaces; what Step 6 re-runs. |
 | Run directory | One run pulled by `evalkit runs pull` — `runs/<run_id>/` with `run.json`, `trajectory.json`, `case.json`, `evaluations.json`; `files.json` and `files/` only after `evalkit runs files`. |
 | Finding | The one JSON diagnosis Step 4 produces per failing case. |

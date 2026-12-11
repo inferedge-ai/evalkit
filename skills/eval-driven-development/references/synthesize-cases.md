@@ -38,7 +38,9 @@ case YAML the new cases will join), and the path to write
 5. Rank by score, highest first. Within the same score, unfixed patterns come
    before fixed ones.
 6. Propose 2–3 varied cases per pattern from the observations' case seeds.
-7. Write the plan.
+7. Write the plan. A surface with `file: null` is "no repo file" when no
+   file in the repo is responsible, and "not located" when one should be but
+   was not found.
 
 ## Case plan format
 
@@ -49,7 +51,7 @@ case YAML the new cases will join), and the path to write
 
 ## Pattern 1 — <plain name>   [<k> of <N> runs · impact <i>]
 Runs: <run_id>, <run_id>, …
-Surface: <kind> <file or "not located">
+Surface: <kind> <file, "not located", or "no repo file">
 Already covered by: none | <case id> (partly: <what is missing>)
 Fixed since the runs: no | yes, <sha> "<what changed>" (expected green)
 Proposed cases:

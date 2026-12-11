@@ -46,8 +46,9 @@ trajectory alone.
    `degraded` (they got it, with real waste or friction), `ok` (no failure),
    `unclear` (the trajectory does not show enough to judge). Record `ok` runs
    too; synthesis needs them.
-5. For each failure, trace the surface (skill, tool, prompt, data source) in
-   the repo and name the file when you can.
+5. For each failure, trace the surface (skill, tool, prompt, data source,
+   infrastructure, network, model provider) in the repo and name the file
+   when you can.
 6. **The run is history.** It shows the agent as of `run.json` /
    `index.json` `created_at`. Check what changed since:
    `git log --since=<created_at> -- <surface files>` and

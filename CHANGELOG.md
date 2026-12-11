@@ -8,7 +8,9 @@
   run analysis carry `type` in place of `kind`. Surface kinds drop `mcp` (a
   tool is `tool` however it is served) and gain `infra`, `network` and
   `llm-provider`. A surface is now defined as where a problem's root cause
-  is; the fix usually lands there.
+  is; the fix usually lands there. Anything that reads a finding's `verdict`
+  or a failure's `kind` from the skill's output must switch to `severity` and
+  `type`.
 
 ## 0.11.0
 

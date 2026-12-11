@@ -58,7 +58,7 @@ Use this vocabulary everywhere — code, specs, PRs, UI copy.
 | Promotion | Approving a case in a suite of a promotion source adds that version, approved, to the same-named suite of the promotion target, with the source workspace's overlays for it. A whole-dataset sync of the source that removes a case, or changes requested on the version the target holds, removes it from the target; a removed case that comes back at an approved version is promoted again. Each change is recorded as a `dataset_syncs` row with source `promotion`. |
 | Promotion source | A shared workspace an admin linked to a target (`evalkit workspaces promote-to <source> <target>`). One target per source. |
 | Promotion target | The shared workspace that receives promoted cases. Fed by promotion only: `evalkit sync` and review decisions there are refused; comments stay open. One source per target, no chains. |
-| Surface | The part of the agent where a problem's root cause is: a skill, a tool description, a prompt, or a data source. The fix usually lands there. |
+| Surface | The part of the agent where a problem's root cause is: a skill, a tool description, a prompt, a data source, or the infrastructure, network or model provider the agent runs on. The fix usually lands there. |
 | EDD | Eval-driven development: author case → run (red) → diagnose → fix agent → re-run (green). |
 | Experiment runner | evalkit's own two-phase engine (never "harness"). |
 | Phoenix | Arize Phoenix, usable as a trace source. |

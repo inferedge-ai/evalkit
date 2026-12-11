@@ -51,7 +51,8 @@ them inline, one failure at a time. Input: the absolute paths of the case's
      need them, `evalkit runs files <pull dir> <run_id>` lists the tree, and
      `--path <file or folder>` fetches only those into
      `runs/<run_id>/files/<path>`.
-2. Trace the surface (skill / tool / prompt / data) responsible. Open the
+2. Trace the surface (skill / tool / prompt / data / infrastructure /
+   network / model provider) responsible. Open the
    actual files in the repo to confirm — cite concrete paths.
 3. The run is history: it shows the agent as of `run.json` `started_at`, and
    the repo may have moved on. Run `git log --since=<started_at> -- <surface
