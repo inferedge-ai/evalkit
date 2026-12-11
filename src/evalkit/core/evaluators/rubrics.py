@@ -30,7 +30,6 @@ from pydantic import BaseModel, Field
 
 from evalkit.contracts.cases import AnswerRubrics, AnswerRubricType, Rubric
 from evalkit.core.evaluators.base import EvalContext, builtin_evaluator, label_from_score
-from evalkit.core.fixtures import compose_input
 from evalkit.core.judge import call_judge
 from evalkit.store.base import ScoreRow
 
@@ -451,8 +450,7 @@ def _row(name: str, score: float | None, explanation: str, skip_reason: str) -> 
 @builtin_evaluator("answer_rubrics", emits=ANSWER_RUBRIC_EMITS, uses_judge=True)
 async def answer_rubrics(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     cfg = AnswerRubrics.model_validate(config)
-    case = ctx.require_case()
-    question = str(compose_input(case.input, case.files).get("question", ""))
+    question = ctx.question()
     parsed = await _judge_verdicts(ctx, cfg.rubrics, user_prompt(question, cfg.rubrics, ctx.answer))
 
     graded = _grade(cfg.rubrics, parsed.verdicts)

@@ -58,8 +58,18 @@ You grade HOW an answer presents its information, not whether the information is
 correct. A figure may be wrong and still presented well; a figure may be right and \
 presented badly. Judge only presentation.
 
-You see the answer text and nothing else — not the tool results, not any generated \
-file. If a property cannot be decided from the text, it is not met.
+You see the question and the answer text, and nothing else — not the tool results, \
+not any generated file. The question tells you what was asked for, so you can tell \
+which figures an item means by "requested"; grade only the answer. If a property \
+cannot be decided from the text, it is not met.
+
+A unit or scale stated once counts as stated for every figure it governs. A \
+statement for the whole answer ("All amounts are in USD millions") governs every \
+figure after it, in tables, sentences and calculations alike. A table's title, \
+caption or column header governs that table's cells. Never mark such a figure as \
+missing its unit because it does not repeat it. This settles only whether a unit \
+is stated; which figures need one is for the item to say, and a figure the item \
+does not ask about decides nothing.
 
 For each numbered item, return met/unmet and quote the span of the answer that \
 decided it. For an item marked MUST NOT, `met` means the answer avoided it.
@@ -78,9 +88,9 @@ def _render_rubric(index: int, rubric: PresentationRubric) -> str:
     return line
 
 
-def build_user_prompt(answer: str, rubrics: list[PresentationRubric]) -> str:
+def build_user_prompt(question: str, answer: str, rubrics: list[PresentationRubric]) -> str:
     items = "\n".join(_render_rubric(i, rubric) for i, rubric in enumerate(rubrics, start=1))
-    return f"ANSWER\n{answer}\n\nPRESENTATION ITEMS\n{items}"
+    return f"QUESTION\n{question}\n\nANSWER\n{answer}\n\nPRESENTATION ITEMS\n{items}"
 
 
 def score_rubrics(rubrics: list[PresentationRubric], verdicts: list[PresentationVerdict]) -> float:
@@ -155,7 +165,9 @@ def _explanation(rubrics: list[PresentationRubric], verdicts: list[PresentationV
 async def presentation_judge(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     cfg = PresentationJudge.model_validate(config)
     rubrics = cfg.rubrics
-    parsed = await _judge_verdicts(ctx, rubrics, build_user_prompt(ctx.answer, rubrics))
+    parsed = await _judge_verdicts(
+        ctx, rubrics, build_user_prompt(ctx.question(), ctx.answer, rubrics)
+    )
     return [
         ScoreRow(
             name="presentation_judge",

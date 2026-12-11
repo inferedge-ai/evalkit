@@ -20,7 +20,6 @@ from pydantic import BaseModel, Field
 from evalkit.contracts.atif import Trajectory
 from evalkit.contracts.cases import TrajectoryRubrics
 from evalkit.core.evaluators.base import EvalContext, builtin_evaluator, neutral_skip
-from evalkit.core.fixtures import compose_input
 from evalkit.core.judge import call_judge
 from evalkit.store.base import ScoreRow
 
@@ -183,8 +182,7 @@ async def trajectory_rubrics(ctx: EvalContext, config: dict[str, Any]) -> list[S
         return [neutral_skip(SCORE_NAME, "no trajectory recorded for this run")]
 
     trajectory = trajectory_json(ctx.trajectory_view.trajectory)
-    case = ctx.require_case()
-    question = str(compose_input(case.input, case.files).get("question", ""))
+    question = ctx.question()
     parsed = await _judge(
         ctx, user_prompt(question, cfg.rubrics, trajectory, ctx.answer), len(cfg.rubrics)
     )
