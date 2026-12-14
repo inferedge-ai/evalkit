@@ -76,7 +76,10 @@ export function PageHeader({
       </div>
       {actions && (
         <div
-          className={cn("flex flex-wrap items-center gap-2", !inColumn && "p-2")}
+          className={cn(
+            "flex flex-wrap items-center gap-2",
+            !inColumn && "p-2",
+          )}
         >
           {actions}
         </div>
