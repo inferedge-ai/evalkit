@@ -254,6 +254,7 @@ test("someone who never picked a theme gets the system's and follows it until th
 
   await pickTheme(user, "System");
   await reloadPage();
+  expect(document.documentElement).not.toHaveClass("dark");
   setSystemDark(true);
   expect(document.documentElement).toHaveClass("dark");
 });

@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { cn } from "@/lib/utils";
 
 // Settings pages sit in a centred column, with the title at its top instead of a bar.
 export const SettingsColumnContext = createContext(false);
@@ -24,14 +25,16 @@ export function PageHeader({
   const inColumn = useContext(SettingsColumnContext);
   return (
     <header
-      className={
-        inColumn
-          ? "flex min-h-9 w-full shrink-0 flex-wrap items-center gap-2"
-          : "flex min-h-12 w-full shrink-0 flex-wrap items-center border-b bg-card px-3"
-      }
+      className={cn(
+        "flex w-full shrink-0 flex-wrap items-center",
+        inColumn ? "min-h-9 gap-2" : "min-h-12 border-b bg-card px-3",
+      )}
     >
       <div
-        className={`flex min-w-0 grow flex-col justify-center gap-0.5 overflow-hidden ${inColumn ? "" : "p-2"}`}
+        className={cn(
+          "flex min-w-0 grow flex-col justify-center gap-0.5 overflow-hidden",
+          !inColumn && "p-2",
+        )}
       >
         {breadcrumbs && (
           <nav
@@ -55,7 +58,10 @@ export function PageHeader({
           </nav>
         )}
         <h1
-          className={`truncate font-semibold ${inColumn ? "text-xl" : "text-base"}`}
+          className={cn(
+            "truncate font-semibold",
+            inColumn ? "text-title" : "text-base",
+          )}
         >
           {title}
         </h1>
@@ -70,7 +76,7 @@ export function PageHeader({
       </div>
       {actions && (
         <div
-          className={`flex flex-wrap items-center gap-2 ${inColumn ? "" : "p-2"}`}
+          className={cn("flex flex-wrap items-center gap-2", !inColumn && "p-2")}
         >
           {actions}
         </div>

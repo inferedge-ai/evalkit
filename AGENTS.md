@@ -388,8 +388,9 @@ await run_worker(
   have the file, even empty: `vite build` fails without it.
 - `useTheme` from `@/shell/theme` returns `theme`, the theme on screen
   (`light` or `dark`), and `choice`, what the person picked: a `ThemeChoice`,
-  `system`, `light` or `dark`. Someone who never picked one is on `system`
-  and follows their operating system's setting as it changes. `setChoice`
+  `system`, `light` or `dark`, saved in the browser. With nothing saved it is
+  `system`, which follows the operating system's setting as it changes.
+  `setChoice`
   picks one, as the account menu's System, Light and Dark do, and `toggle`
   picks the opposite of the theme on screen.
 - A `NavItem` may set `icon`, a `lucide-react` icon; the collapsed sidebar
@@ -402,7 +403,9 @@ await run_worker(
   renders at `/settings/<name>` inside the Settings area, with its sidebar,
   after evalkit's own items in that section, in a centred column
   (`max-w-4xl`). A Workspace page is about the workspace the person has
-  open: read it with `useWorkspace` from `@/shell/workspace`. A name is
+  open: read it with `useWorkspace` from `@/shell/workspace`. Switching
+  workspace mounts the page again, so its state starts from the new
+  workspace. A name is
   lowercase letters, digits and dashes. evalkit drops a page whose name
   isn't, is one of its own (`workspace`, `users`, `workspaces`,
   `trace-sources` and `llm-providers`), or is already taken by an earlier

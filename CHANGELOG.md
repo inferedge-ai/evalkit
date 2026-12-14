@@ -2,12 +2,16 @@
 
 ## Unreleased
 
-- **Extending evalkit:** A package's extensions folder must have
-  `styles.css`, which evalkit's stylesheet imports after Tailwind, shadcn's
-  variants and the fonts; an empty file will do, and `vite build` fails
-  without it. The package's own CSS, such as a component library's
-  `@source` and `@theme` rules, goes there and joins evalkit's Tailwind
-  build.
+### Before you upgrade
+
+- **Extending evalkit:** Add `styles.css` to your extensions folder; an empty
+  file will do, and `vite build` fails without it. evalkit's stylesheet
+  imports it after Tailwind, shadcn's variants and the fonts, so the
+  package's own CSS, such as a component library's `@source` and `@theme`
+  rules, goes there and joins evalkit's Tailwind build.
+
+### Features
+
 - **Extending evalkit:** `UiExtensions` takes `workspaceSettings`, optional:
   Settings pages listed in the Workspace section after the workspace's own,
   at `/settings/<name>`, for everyone who can open Settings. Names are
@@ -18,8 +22,17 @@
   Dark mode or Light mode item. Someone who never picked a theme gets their
   operating system's and follows it as it changes; a browser that has
   already saved light or dark keeps it until the person picks System.
+
+### Improvements
+
 - **Web UI:** Settings pages sit in a centred column, with each page's title
   and buttons at the top of the column instead of a bar across the page.
+
+### Fixes
+
+- **Web UI:** Switching workspace while on a Settings page opens that page
+  afresh for the new workspace. Before, a form or dialog opened for the old
+  workspace stayed open, with what had been typed into it.
 
 ## 0.11.0
 
