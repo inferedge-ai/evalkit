@@ -11,7 +11,7 @@ type Theme = "light" | "dark";
 
 export type ThemeChoice = "system" | Theme;
 
-const KEY = "devtools.theme";
+const KEY = "evalkit.theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 const Ctx = createContext<{

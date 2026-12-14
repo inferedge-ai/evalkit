@@ -88,7 +88,7 @@ async function openSettingsFromMenu() {
 }
 
 beforeEach(() => {
-  localStorage.setItem("devtools.theme", "light");
+  localStorage.setItem("evalkit.theme", "light");
   stubServer(() => undefined);
   wrapper.accountSettings = [
     { name: "profile", label: "Profile", element: <p>Profile page</p> },
@@ -258,6 +258,39 @@ test("a wrapper's workspace page starts again from the new workspace after a swi
   await vi.waitFor(() =>
     expect(screen.getByLabelText("Token name")).toHaveValue("prod-ci"),
   );
+});
+
+function ProfileForm() {
+  const { workspace } = useWorkspace();
+  const [name, setName] = useState("");
+  return (
+    <>
+      <p>Opened from @{workspace.name}</p>
+      <input
+        aria-label="Display name"
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+      />
+    </>
+  );
+}
+
+test("an account page keeps what was typed when the person switches workspace", async () => {
+  stubServer((url) =>
+    url.endsWith("/api/workspaces?include_archived=true")
+      ? Response.json([devWorkspace, { ...devWorkspace, id: 3, name: "prod" }])
+      : undefined,
+  );
+  wrapper.accountSettings = [
+    { name: "profile", label: "Profile", element: <ProfileForm /> },
+  ];
+  openApp(writer, "/settings/profile");
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("Display name"), "Ada");
+  await user.click(screen.getByRole("button", { name: "workspace" }));
+  await user.click(await screen.findByRole("option", { name: /@prod/ }));
+  expect(await screen.findByText("Opened from @prod")).toBeInTheDocument();
+  expect(screen.getByLabelText("Display name")).toHaveValue("Ada");
 });
 
 test("a wrapper's page name can't reach into evalkit's pages", async () => {

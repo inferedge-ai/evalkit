@@ -384,8 +384,11 @@ await run_worker(
 - evalkit's stylesheet imports `ui/src/extensions/styles.css` after Tailwind,
   `tw-animate-css`, shadcn's `@custom-variant`s and the fonts, so the
   `@import`, `@source` and `@theme` rules in it join evalkit's Tailwind build.
-  Put the CSS of a component library your pages use there. The folder must
-  have the file, even empty: `vite build` fails without it.
+  Put the CSS of a component library your pages use there. Plain CSS rules,
+  such as a library's reset, go in `@layer components` (or
+  `@import "…" layer(components)`): CSS outside a layer beats every Tailwind
+  utility in the app. `@source` and `@theme` can't go in a layer. The folder
+  must have the file, even empty: `vite build` fails without it.
 - `useTheme` from `@/shell/theme` returns `theme`, the theme on screen
   (`light` or `dark`), and `choice`, what the person picked: a `ThemeChoice`,
   `system`, `light` or `dark`, saved in the browser. With nothing saved it is
@@ -404,8 +407,8 @@ await run_worker(
   after evalkit's own items in that section, in a centred column
   (`max-w-4xl`). A Workspace page is about the workspace the person has
   open: read it with `useWorkspace` from `@/shell/workspace`. Switching
-  workspace mounts the page again, so its state starts from the new
-  workspace. A name is
+  workspace mounts a Workspace page again, so its state starts from the new
+  workspace; account and organization pages keep theirs. A name is
   lowercase letters, digits and dashes. evalkit drops a page whose name
   isn't, is one of its own (`workspace`, `users`, `workspaces`,
   `trace-sources` and `llm-providers`), or is already taken by an earlier

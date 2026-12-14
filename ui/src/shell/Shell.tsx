@@ -117,8 +117,7 @@ export function Shell() {
           {inSettings ? (
             <SettingsColumnContext.Provider value={true}>
               <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 sm:p-8 [&>.page]:p-0">
-                {/* A workspace switch keeps Settings open, so its page starts again for the new workspace. */}
-                <Outlet key={workspace.name} />
+                <Outlet />
               </div>
             </SettingsColumnContext.Provider>
           ) : (

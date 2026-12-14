@@ -93,7 +93,7 @@ function stubBrowser(width: number) {
 }
 
 beforeEach(() => {
-  localStorage.setItem("devtools.theme", "light");
+  localStorage.setItem("evalkit.theme", "light");
   stubBrowser(1440);
 });
 

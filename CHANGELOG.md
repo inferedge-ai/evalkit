@@ -19,9 +19,9 @@
 - **Extending evalkit:** `useTheme` also returns `choice` (`system`,
   `light` or `dark`, a `ThemeChoice`) and `setChoice`.
 - **Web UI:** The account menu offers System, Light and Dark instead of a
-  Dark mode or Light mode item. Someone who never picked a theme gets their
-  operating system's and follows it as it changes; a browser that has
-  already saved light or dark keeps it until the person picks System.
+  Dark mode or Light mode item. Everyone starts on System, which follows the
+  operating system's setting as it changes, including people who switched
+  theme in an earlier version; a theme picked from the menu is kept.
 
 ### Improvements
 
@@ -30,9 +30,10 @@
 
 ### Fixes
 
-- **Web UI:** Switching workspace while on a Settings page opens that page
-  afresh for the new workspace. Before, a form or dialog opened for the old
-  workspace stayed open, with what had been typed into it.
+- **Web UI:** Switching workspace while on one of the workspace's Settings
+  pages opens that page afresh for the new workspace. Before, a form or
+  dialog opened for the old workspace stayed open, with what had been typed
+  into it.
 
 ## 0.11.0
 
