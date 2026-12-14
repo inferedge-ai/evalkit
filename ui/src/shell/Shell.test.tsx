@@ -237,23 +237,23 @@ test("someone who never picked a theme gets the system's and follows it until th
   const setSystemDark = stubSystemTheme(true);
   const user = userEvent.setup();
   let app = renderApp(member, "/datasets");
-  const reload = async () => {
+  const reloadPage = async () => {
     app.unmount();
     app = renderApp(member, "/datasets");
     await screen.findByText("Datasets page");
   };
   await screen.findByText("Datasets page");
   expect(document.documentElement).toHaveClass("dark");
-  await reload();
+  await reloadPage();
   setSystemDark(false);
   expect(document.documentElement).not.toHaveClass("dark");
 
   await pickTheme(user, "Dark");
-  await reload();
+  await reloadPage();
   expect(document.documentElement).toHaveClass("dark");
 
   await pickTheme(user, "System");
-  await reload();
+  await reloadPage();
   setSystemDark(true);
   expect(document.documentElement).toHaveClass("dark");
 });
