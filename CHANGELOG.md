@@ -34,6 +34,9 @@
   pages opens that page afresh for the new workspace. Before, a form or
   dialog opened for the old workspace stayed open, with what had been typed
   into it.
+- **Web UI:** In dark mode, checkboxes, text fields, selects and switches
+  show on a muted or highlighted row. Their outline was the same grey as the
+  row, so an unticked checkbox on a striped table row couldn't be seen.
 
 ## 0.11.0
 
