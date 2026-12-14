@@ -17,8 +17,8 @@ function MovedWorkspaceTab() {
 }
 
 export function renderSettingsRoutes() {
-  const { account, organization } = getWrapperSettings();
-  const wrapperPages = [...account, ...organization];
+  const { account, workspace, organization } = getWrapperSettings();
+  const wrapperPages = [...account, ...workspace, ...organization];
   return (
     <>
       <Route path="/settings" element={<FirstSettingsPage />} />

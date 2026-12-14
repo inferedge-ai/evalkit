@@ -29,6 +29,7 @@ const wrapper = vi.hoisted(() => ({
   routes: [],
   nav: [],
   accountSettings: [] as SettingsPage[],
+  workspaceSettings: undefined as SettingsPage[] | undefined,
   organizationSettings: [] as SettingsPage[],
 }));
 vi.mock("../extensions", () => ({ extensions: wrapper }));
@@ -102,6 +103,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  wrapper.workspaceSettings = undefined;
   closePage();
   setSessionForTest(undefined);
   resetProvidersForTest();
@@ -207,6 +209,22 @@ test("a wrapper's page can't take a name another of its pages uses", async () =>
     "LLM providers",
     "Team",
   ]);
+});
+
+test("a wrapper's workspace page is listed after the workspace and opens inside Settings", async () => {
+  wrapper.workspaceSettings = [
+    {
+      name: "agent-tokens",
+      label: "Agent tokens",
+      element: <p>Agent tokens page</p>,
+    },
+  ];
+  openApp(writer, "/settings/agent-tokens");
+  expect(await screen.findByText("Agent tokens page")).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Back to evalkit" }),
+  ).toBeInTheDocument();
+  expect(links("Workspace")).toEqual(["@dev", "Agent tokens"]);
 });
 
 test("a wrapper's page name can't reach into evalkit's pages", async () => {

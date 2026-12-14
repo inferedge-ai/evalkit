@@ -1,13 +1,29 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ReactNode } from "react";
 
 type Theme = "light" | "dark";
 
-const KEY = "devtools.theme";
+export type ThemeChoice = "system" | Theme;
 
-const Ctx = createContext<{ theme: Theme; toggle: () => void }>({
+const KEY = "devtools.theme";
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+
+const Ctx = createContext<{
+  theme: Theme;
+  toggle: () => void;
+  choice: ThemeChoice;
+  setChoice: (choice: ThemeChoice) => void;
+}>({
   theme: "light",
   toggle: () => {},
+  choice: "system",
+  setChoice: () => {},
 });
 
 export function useTheme() {
@@ -18,25 +34,42 @@ export function monacoTheme(theme: Theme): string {
   return theme === "dark" ? "vs-dark" : "light";
 }
 
+function subscribeToSystemTheme(onChange: () => void) {
+  const query = matchMedia(DARK_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function readSystemTheme(): Theme {
+  return matchMedia(DARK_QUERY).matches ? "dark" : "light";
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>(() => {
+  const [choice, setChoice] = useState<ThemeChoice>(() => {
     const saved = localStorage.getItem(KEY);
-    if (saved === "light" || saved === "dark") return saved;
-    return matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
+    return saved === "light" || saved === "dark" ? saved : "system";
   });
+  const systemTheme = useSyncExternalStore(
+    subscribeToSystemTheme,
+    readSystemTheme,
+  );
+  const theme = choice === "system" ? systemTheme : choice;
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
-    localStorage.setItem(KEY, theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(KEY, choice);
+  }, [choice]);
 
   return (
     <Ctx.Provider
       value={{
         theme,
-        toggle: () => setTheme((t) => (t === "dark" ? "light" : "dark")),
+        toggle: () => setChoice(theme === "dark" ? "light" : "dark"),
+        choice,
+        setChoice,
       }}
     >
       {children}

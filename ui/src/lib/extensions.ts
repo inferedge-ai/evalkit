@@ -34,6 +34,7 @@ export type UiExtensions = {
   landingPage: ReactElement | null;
   nav: NavItem[];
   accountSettings: SettingsPage[];
+  workspaceSettings?: SettingsPage[];
   organizationSettings: SettingsPage[];
   useRunSidebar?: (run: RunRef) => RunSidebarSection[];
 };

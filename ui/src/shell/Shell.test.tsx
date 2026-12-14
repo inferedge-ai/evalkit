@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -48,6 +48,36 @@ const workspace: WorkspaceInfo = {
 
 Element.prototype.scrollIntoView = () => {};
 
+const DARK_QUERY = "(prefers-color-scheme: dark)";
+
+function stubSystemTheme(dark: boolean) {
+  const listeners = new Set<() => void>();
+  let systemDark = dark;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return query === DARK_QUERY && systemDark;
+    },
+    media: query,
+    addEventListener: (_: string, listener: () => void) =>
+      listeners.add(listener),
+    removeEventListener: (_: string, listener: () => void) =>
+      listeners.delete(listener),
+  }));
+  return (nextDark: boolean) => {
+    systemDark = nextDark;
+    act(() => listeners.forEach((listener) => listener()));
+  };
+}
+
+async function pickTheme(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.click(await screen.findByRole("button", { name: "akshat" }));
+  await user.click(await screen.findByRole("menuitemradio", { name }));
+  await user.keyboard("{Escape}");
+}
+
 function stubBrowser(width: number) {
   vi.stubGlobal("innerWidth", width);
   vi.stubGlobal(
@@ -71,6 +101,7 @@ afterEach(() => {
   queryClient.clear();
   vi.unstubAllGlobals();
   localStorage.clear();
+  document.documentElement.classList.remove("dark");
   document.cookie = `${SIDEBAR_COOKIE_NAME}=; path=/; max-age=0`;
 });
 
@@ -191,13 +222,36 @@ test("the profile menu shows who is signed in, switches the theme and signs out"
   await user.click(await screen.findByRole("button", { name: "akshat" }));
   const menu = await screen.findByRole("menu");
   expect(within(menu).getByText("akshat@example.com")).toBeInTheDocument();
-  await user.click(within(menu).getByRole("menuitem", { name: "Dark mode" }));
+  await user.keyboard("{Escape}");
+  await pickTheme(user, "Dark");
   expect(document.documentElement).toHaveClass("dark");
 
   await user.click(screen.getByRole("button", { name: "akshat" }));
   await user.click(await screen.findByRole("menuitem", { name: "Sign out" }));
   expect(await screen.findByText("login page")).toBeInTheDocument();
   expect(isSignedOut()).toBe(true);
+});
+
+test("someone who never picked a theme gets the system's and follows it until they pick one", async () => {
+  localStorage.clear();
+  const setSystemDark = stubSystemTheme(true);
+  const user = userEvent.setup();
+  const { unmount } = renderApp(member, "/datasets");
+  await screen.findByText("Datasets page");
+  expect(document.documentElement).toHaveClass("dark");
+  setSystemDark(false);
+  expect(document.documentElement).not.toHaveClass("dark");
+
+  await pickTheme(user, "Dark");
+  unmount();
+  renderApp(member, "/datasets");
+  await screen.findByText("Datasets page");
+  expect(document.documentElement).toHaveClass("dark");
+
+  await pickTheme(user, "System");
+  expect(document.documentElement).not.toHaveClass("dark");
+  setSystemDark(true);
+  expect(document.documentElement).toHaveClass("dark");
 });
 
 test("on a phone the top bar opens the navigation on any page, and picking a page closes it", async () => {

@@ -78,6 +78,7 @@ const EVALKIT_SETTINGS = [WORKSPACE_SETTINGS, ...ORGANIZATION_SETTINGS].map(
 
 export function getWrapperSettings(): {
   account: SettingsPage[];
+  workspace: SettingsPage[];
   organization: SettingsPage[];
 } {
   const taken = new Set(EVALKIT_SETTINGS);
@@ -89,6 +90,7 @@ export function getWrapperSettings(): {
   };
   return {
     account: extensions.accountSettings.filter(claim),
+    workspace: (extensions.workspaceSettings ?? []).filter(claim),
     organization: extensions.organizationSettings.filter(claim),
   };
 }
@@ -120,7 +122,10 @@ function getSettingsSections(
     },
     {
       label: "Workspace",
-      items: [{ ...WORKSPACE_SETTINGS, label: `@${workspace}` }],
+      items: [
+        { ...WORKSPACE_SETTINGS, label: `@${workspace}` },
+        ...wrapperSettings.workspace.map(toSettingsItem),
+      ],
     },
   ];
   if (isAdmin)

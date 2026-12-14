@@ -1,5 +1,9 @@
+import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+
+// Settings pages sit in a centred column, with the title at its top instead of a bar.
+export const SettingsColumnContext = createContext(false);
 
 interface Crumb {
   label: string;
@@ -17,9 +21,18 @@ export function PageHeader({
   breadcrumbs?: Crumb[];
   actions?: ReactNode;
 }) {
+  const inColumn = useContext(SettingsColumnContext);
   return (
-    <header className="flex min-h-12 w-full shrink-0 flex-wrap items-center border-b bg-card px-3">
-      <div className="flex min-w-0 grow flex-col justify-center gap-0.5 overflow-hidden p-2">
+    <header
+      className={
+        inColumn
+          ? "flex min-h-9 w-full shrink-0 flex-wrap items-center gap-2"
+          : "flex min-h-12 w-full shrink-0 flex-wrap items-center border-b bg-card px-3"
+      }
+    >
+      <div
+        className={`flex min-w-0 grow flex-col justify-center gap-0.5 overflow-hidden ${inColumn ? "" : "p-2"}`}
+      >
         {breadcrumbs && (
           <nav
             aria-label="Breadcrumb"
@@ -41,7 +54,11 @@ export function PageHeader({
             ))}
           </nav>
         )}
-        <h1 className="truncate text-base font-semibold">{title}</h1>
+        <h1
+          className={`truncate font-semibold ${inColumn ? "text-xl" : "text-base"}`}
+        >
+          {title}
+        </h1>
         {description && (
           <p
             className="line-clamp-2 w-0 min-w-full text-xs text-muted-foreground sm:line-clamp-1"
@@ -52,7 +69,11 @@ export function PageHeader({
         )}
       </div>
       {actions && (
-        <div className="flex flex-wrap items-center gap-2 p-2">{actions}</div>
+        <div
+          className={`flex flex-wrap items-center gap-2 ${inColumn ? "" : "p-2"}`}
+        >
+          {actions}
+        </div>
       )}
     </header>
   );
