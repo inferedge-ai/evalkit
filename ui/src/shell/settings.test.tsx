@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -24,11 +25,13 @@ import {
 import { MeContext } from "./capabilities";
 import { ShellOrBare, WorkspaceOrPublic } from "./layout";
 import { ThemeProvider } from "./theme";
+import { useWorkspace } from "./workspace";
 
 const wrapper = vi.hoisted(() => ({
   routes: [],
   nav: [],
   accountSettings: [] as SettingsPage[],
+  workspaceSettings: undefined as SettingsPage[] | undefined,
   organizationSettings: [] as SettingsPage[],
 }));
 vi.mock("../extensions", () => ({ extensions: wrapper }));
@@ -85,7 +88,7 @@ async function openSettingsFromMenu() {
 }
 
 beforeEach(() => {
-  localStorage.setItem("devtools.theme", "light");
+  localStorage.setItem("evalkit.theme", "light");
   stubServer(() => undefined);
   wrapper.accountSettings = [
     { name: "profile", label: "Profile", element: <p>Profile page</p> },
@@ -102,6 +105,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  wrapper.workspaceSettings = undefined;
   closePage();
   setSessionForTest(undefined);
   resetProvidersForTest();
@@ -207,6 +211,86 @@ test("a wrapper's page can't take a name another of its pages uses", async () =>
     "LLM providers",
     "Team",
   ]);
+});
+
+test("a wrapper's workspace page is listed after the workspace and opens inside Settings", async () => {
+  wrapper.workspaceSettings = [
+    {
+      name: "agent-tokens",
+      label: "Agent tokens",
+      element: <p>Agent tokens page</p>,
+    },
+  ];
+  openApp(writer, "/settings/agent-tokens");
+  expect(await screen.findByText("Agent tokens page")).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "Back to evalkit" }),
+  ).toBeInTheDocument();
+  expect(links("Workspace")).toEqual(["@dev", "Agent tokens"]);
+});
+
+function TokenForm() {
+  const { workspace } = useWorkspace();
+  const [name, setName] = useState(`${workspace.name}-ci`);
+  return (
+    <input
+      aria-label="Token name"
+      value={name}
+      onChange={(event) => setName(event.target.value)}
+    />
+  );
+}
+
+test("a wrapper's workspace page starts again from the new workspace after a switch", async () => {
+  stubServer((url) =>
+    url.endsWith("/api/workspaces?include_archived=true")
+      ? Response.json([devWorkspace, { ...devWorkspace, id: 3, name: "prod" }])
+      : undefined,
+  );
+  wrapper.workspaceSettings = [
+    { name: "agent-tokens", label: "Agent tokens", element: <TokenForm /> },
+  ];
+  openApp(writer, "/settings/agent-tokens");
+  expect(await screen.findByLabelText("Token name")).toHaveValue("dev-ci");
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "workspace" }));
+  await user.click(await screen.findByRole("option", { name: /@prod/ }));
+  await vi.waitFor(() =>
+    expect(screen.getByLabelText("Token name")).toHaveValue("prod-ci"),
+  );
+});
+
+function ProfileForm() {
+  const { workspace } = useWorkspace();
+  const [name, setName] = useState("");
+  return (
+    <>
+      <p>Opened from @{workspace.name}</p>
+      <input
+        aria-label="Display name"
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+      />
+    </>
+  );
+}
+
+test("an account page keeps what was typed when the person switches workspace", async () => {
+  stubServer((url) =>
+    url.endsWith("/api/workspaces?include_archived=true")
+      ? Response.json([devWorkspace, { ...devWorkspace, id: 3, name: "prod" }])
+      : undefined,
+  );
+  wrapper.accountSettings = [
+    { name: "profile", label: "Profile", element: <ProfileForm /> },
+  ];
+  openApp(writer, "/settings/profile");
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText("Display name"), "Ada");
+  await user.click(screen.getByRole("button", { name: "workspace" }));
+  await user.click(await screen.findByRole("option", { name: /@prod/ }));
+  expect(await screen.findByText("Opened from @prod")).toBeInTheDocument();
+  expect(screen.getByLabelText("Display name")).toHaveValue("Ada");
 });
 
 test("a wrapper's page name can't reach into evalkit's pages", async () => {

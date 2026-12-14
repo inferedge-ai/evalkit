@@ -1,5 +1,6 @@
 import { startTransition, useEffect, useState } from "react";
 import { Lockup } from "@/components/widgets/Logo";
+import { SettingsColumnContext } from "@/components/widgets/PageHeader";
 import {
   NavLink,
   Outlet,
@@ -11,6 +12,7 @@ import {
   ArrowLeft,
   ChevronRight,
   LogOut,
+  Monitor,
   Moon,
   Puzzle,
   Search,
@@ -21,7 +23,11 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -108,7 +114,15 @@ export function Shell() {
           <BrandLink />
         </header>
         <div className="min-h-0 flex-1 overflow-auto">
-          <Outlet />
+          {inSettings ? (
+            <SettingsColumnContext.Provider value={true}>
+              <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4 sm:p-8 [&>.page]:p-0">
+                <Outlet />
+              </div>
+            </SettingsColumnContext.Provider>
+          ) : (
+            <Outlet />
+          )}
         </div>
       </SidebarInset>
       <JumpPalette />
@@ -328,7 +342,7 @@ function WorkspaceSwitcher() {
 function ProfileMenu({ me }: { me: Me }) {
   const navigate = useNavigate();
   const clearMe = useClearMe();
-  const { theme, toggle } = useTheme();
+  const { choice, setChoice } = useTheme();
   const initials = me.username.slice(0, 2).toUpperCase();
   return (
     <SidebarMenuItem>
@@ -376,10 +390,25 @@ function ProfileMenu({ me }: { me: Me }) {
             <Settings />
             Settings
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={toggle}>
-            {theme === "dark" ? <Sun /> : <Moon />}
-            {theme === "dark" ? "Light mode" : "Dark mode"}
-          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Theme</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={choice} onValueChange={setChoice}>
+              <DropdownMenuRadioItem value="system">
+                <Monitor />
+                System
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="light">
+                <Sun />
+                Light
+              </DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="dark">
+                <Moon />
+                Dark
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+          <DropdownMenuSeparator />
           <DropdownMenuItem
             onClick={() =>
               logout().finally(() =>

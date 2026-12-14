@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+### Before you upgrade
+
+- **Extending evalkit:** Add `styles.css` to your extensions folder; an empty
+  file will do, and `vite build` fails without it. evalkit's stylesheet
+  imports it after Tailwind, shadcn's variants and the fonts, so the
+  package's own CSS, such as a component library's `@source` and `@theme`
+  rules, goes there and joins evalkit's Tailwind build.
+
+### Features
+
+- **Extending evalkit:** `UiExtensions` takes `workspaceSettings`, optional:
+  Settings pages listed in the Workspace section after the workspace's own,
+  at `/settings/<name>`, for everyone who can open Settings. Names are
+  claimed after `accountSettings` and before `organizationSettings`.
+- **Extending evalkit:** `useTheme` also returns `choice` (`system`,
+  `light` or `dark`, a `ThemeChoice`) and `setChoice`.
+- **Web UI:** The account menu offers System, Light and Dark instead of a
+  Dark mode or Light mode item. Everyone starts on System, which follows the
+  operating system's setting as it changes, including people who switched
+  theme in an earlier version; a theme picked from the menu is kept.
+
+### Improvements
+
+- **Web UI:** Settings pages sit in a centred column, with each page's title
+  and buttons at the top of the column instead of a bar across the page.
+
+### Fixes
+
+- **Web UI:** Switching workspace while on one of the workspace's Settings
+  pages opens that page afresh for the new workspace. Before, a form or
+  dialog opened for the old workspace stayed open, with what had been typed
+  into it.
+
 ## 0.11.0
 
 _Released 2026-12-09._ A server can offer its own LLM gateway to every tenant

@@ -10,7 +10,7 @@ function ThemeButton() {
 }
 
 test("switching to dark mode puts the dark class on the page and keeps it", async () => {
-  localStorage.setItem("devtools.theme", "light");
+  localStorage.setItem("evalkit.theme", "light");
   render(
     <ThemeProvider>
       <ThemeButton />
@@ -21,5 +21,5 @@ test("switching to dark mode puts the dark class on the page and keeps it", asyn
   await userEvent.click(screen.getByRole("button", { name: "light" }));
 
   expect(document.documentElement).toHaveClass("dark");
-  expect(localStorage.getItem("devtools.theme")).toBe("dark");
+  expect(localStorage.getItem("evalkit.theme")).toBe("dark");
 });

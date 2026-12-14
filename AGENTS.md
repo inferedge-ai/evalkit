@@ -335,7 +335,9 @@ await run_worker(
   sidebar. Start each page with `PageHeader` from
   `@/components/widgets/PageHeader` (title, description, breadcrumbs,
   actions), and show an empty state with `Empty` from
-  `@/components/widgets/Empty`.
+  `@/components/widgets/Empty`. On a Settings page, `PageHeader` puts the
+  title and actions at the top of the page's column instead of a bar across
+  the page.
 - `publicRoutes` render for everyone, as evalkit's `/docs` pages do: on
   their own for a signed-out visitor, and inside the app shell for a
   signed-in person. They suit pages such as terms of use or pricing; their
@@ -379,20 +381,41 @@ await run_worker(
 - Pages may use the shadcn components in `@/components/ui/` (`Button`,
   `buttonVariants`, `Card` and the rest), which keep shadcn's names and
   props.
+- evalkit's stylesheet imports `ui/src/extensions/styles.css` after Tailwind,
+  `tw-animate-css`, shadcn's `@custom-variant`s and the fonts, so the
+  `@import`, `@source` and `@theme` rules in it join evalkit's Tailwind build.
+  Put the CSS of a component library your pages use there. Plain CSS rules,
+  such as a library's reset, go in `@layer components` (or
+  `@import "…" layer(components)`): CSS outside a layer beats every Tailwind
+  utility in the app. `@source` and `@theme` can't go in a layer. The folder
+  must have the file, even empty: `vite build` fails without it.
+- `useTheme` from `@/shell/theme` returns `theme`, the theme on screen
+  (`light` or `dark`), and `choice`, what the person picked: a `ThemeChoice`,
+  `system`, `light` or `dark`, saved in the browser. With nothing saved it is
+  `system`, which follows the operating system's setting as it changes.
+  `setChoice`
+  picks one, as the account menu's System, Light and Dark do, and `toggle`
+  picks the opposite of the theme on screen.
 - A `NavItem` may set `icon`, a `lucide-react` icon; the collapsed sidebar
   shows a puzzle piece for one without. `nav` items get a sidebar section of
   their own after Observe; one that sets `section` (`"Evaluate"` or
   `"Observe"`) goes at the end of that section instead.
-- Settings pages go in `accountSettings` (everyone) and
-  `organizationSettings` (admins only). Each is a `SettingsPage`: `name`,
-  `label`, optional `icon` and `element`. The page renders at
-  `/settings/<name>` inside the Settings area, with its sidebar, after
-  evalkit's own items in that section. A name is lowercase letters, digits
-  and dashes. evalkit drops a page whose name isn't, is one of its own
-  (`workspace`, `users`, `workspaces`, `trace-sources` and
-  `llm-providers`), or is already taken by an earlier page in either list,
-  `accountSettings` first. `organizationSettings` only hides the item from
-  non-admins; the page and its endpoints must check admin themselves.
+- Settings pages go in `accountSettings` (everyone), `workspaceSettings`
+  (everyone, optional) and `organizationSettings` (admins only). Each is a
+  `SettingsPage`: `name`, `label`, optional `icon` and `element`. The page
+  renders at `/settings/<name>` inside the Settings area, with its sidebar,
+  after evalkit's own items in that section, in a centred column
+  (`max-w-4xl`). A Workspace page is about the workspace the person has
+  open: read it with `useWorkspace` from `@/shell/workspace`. Switching
+  workspace mounts a Workspace page again, so its state starts from the new
+  workspace; account and organization pages keep theirs. A name is
+  lowercase letters, digits and dashes. evalkit drops a page whose name
+  isn't, is one of its own (`workspace`, `users`, `workspaces`,
+  `trace-sources` and `llm-providers`), or is already taken by an earlier
+  page in the three lists, `accountSettings` first, then
+  `workspaceSettings`. `organizationSettings` only hides the item from
+  non-admins, and `workspaceSettings` checks nothing; the page and its
+  endpoints must check who may use them.
 - Every `nav` item and every Settings page the person can see is a page in
   ⌘K search.
 - `useRunSidebar`, optional, is a React hook the agent run page
@@ -412,7 +435,9 @@ await run_worker(
 - Keep the folder path, the `extensions` export, `UiExtensions`,
   `useRunSidebar`, `RunRef`, `RunSidebarSection`, `RunSidebarItem`,
   `TrajectoryViewer`'s `doc` and `sections`, `AtifTrajectory`,
-  `PageHeader`, `Empty`, `SignInLink`, `useOptionalMe`, `useTheme`,
+  `workspaceSettings`, `ui/src/extensions/styles.css`, `useWorkspace`,
+  `PageHeader`, `Empty`, `SignInLink`, `useOptionalMe`, `useTheme` (and its
+  `theme`, `toggle`, `choice` and `setChoice`), `ThemeChoice`,
   `Lockup`, `/favicon.svg`, `/login`'s `next` and `prompt`, `getApiToken`,
   `auth.oidc.ui_resources`, `SIGNED_IN`, `get_config`,
   `get_allow_private_endpoints`, `resolve_allow_private_endpoints`,

@@ -160,7 +160,8 @@ Make your agent a token for sending traces:
 evalkit tokens create --agent myagent
 ```
 
-On hosted evalkit you can also make it in the UI: Settings › API keys.
+On hosted evalkit you can also make it in the UI: Settings › Agent tokens, in
+the Workspace section.
 
 Export it in every shell that runs your agent:
 
