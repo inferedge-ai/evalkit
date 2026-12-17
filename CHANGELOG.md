@@ -27,6 +27,12 @@
 
 - **Web UI:** Settings pages sit in a centred column, with each page's title
   and buttons at the top of the column instead of a bar across the page.
+- **Web UI:** Settings has an App settings section for admins, with
+  Workspaces, LLM providers and Trace sources, which were under Organization.
+  Organization keeps Users and the pages a package adds. The sections are now
+  in the order Account, Organization, App settings, Workspace, so Settings
+  opens on Users for an admin when no package adds an Account page. Page
+  addresses are unchanged.
 
 ### Fixes
 

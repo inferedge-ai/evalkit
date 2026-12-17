@@ -49,7 +49,7 @@ your agent:
 
 ### Set it up
 
-An admin runs these once. In the web UI, Settings › Organization ›
+An admin runs these once. In the web UI, Settings › App settings ›
 Workspaces creates workspaces too, and lists them with each one's member
 count.
 

@@ -74,6 +74,13 @@ function openApp(me: Me, path: string) {
   );
 }
 
+function sections() {
+  return screen
+    .getAllByRole("group")
+    .map((group) => group.getAttribute("aria-label"))
+    .filter((name) => name !== null);
+}
+
 function links(section: string) {
   return within(screen.getByRole("group", { name: section }))
     .getAllByRole("link")
@@ -122,30 +129,46 @@ test("a member opens Settings from the account menu and lands on the first page 
   expect(links("Account")).toEqual(["Profile"]);
   expect(links("Workspace")).toEqual(["@dev"]);
   expect(screen.queryByRole("group", { name: "Organization" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "App settings" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Team" })).toBeNull();
 });
 
-test("without a wrapper's pages, Settings lands on the workspace's settings", async () => {
-  wrapper.accountSettings = [];
-  openApp(writer, "/settings");
-  await vi.waitFor(() =>
-    expect(where()).toBe("/settings/workspace/evaluators"),
-  );
-  expect(screen.queryByRole("group", { name: "Account" })).toBeNull();
-});
+test.each([
+  ["a member", writer, "/settings/workspace/evaluators", ["Workspace"]],
+  [
+    "an admin",
+    admin,
+    "/settings/users",
+    ["Organization", "App settings", "Workspace"],
+  ],
+])(
+  "without a wrapper's pages, Settings opens for %s on the first page they can see",
+  async (_, me, first, sidebar) => {
+    wrapper.accountSettings = [];
+    wrapper.organizationSettings = [];
+    openApp(me, "/settings");
+    await vi.waitFor(() => expect(where()).toBe(first));
+    expect(sections()).toEqual(sidebar);
+  },
+);
 
-test("an admin's Organization section lists evalkit's pages, then the wrapper's, inside the Settings shell", async () => {
+test("an admin sees who can sign in under Organization and evalkit's setup under App settings", async () => {
   openApp(admin, "/settings/team");
   expect(await screen.findByText("Team page")).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: "Back to evalkit" }),
   ).toBeInTheDocument();
-  expect(links("Organization")).toEqual([
-    "Users",
+  expect(links("Organization")).toEqual(["Users", "Team"]);
+  expect(links("App settings")).toEqual([
     "Workspaces",
-    "Trace sources",
     "LLM providers",
-    "Team",
+    "Trace sources",
+  ]);
+  expect(sections()).toEqual([
+    "Account",
+    "Organization",
+    "App settings",
+    "Workspace",
   ]);
 });
 
@@ -204,13 +227,7 @@ test("a wrapper's page can't take a name another of its pages uses", async () =>
   openApp(admin, "/settings/profile");
   expect(await screen.findByText("Profile page")).toBeInTheDocument();
   expect(links("Account")).toEqual(["Profile"]);
-  expect(links("Organization")).toEqual([
-    "Users",
-    "Workspaces",
-    "Trace sources",
-    "LLM providers",
-    "Team",
-  ]);
+  expect(links("Organization")).toEqual(["Users", "Team"]);
 });
 
 test("a wrapper's workspace page is listed after the workspace and opens inside Settings", async () => {
@@ -366,7 +383,7 @@ test("⌘K finds an admin's Settings pages and opens them in the Settings shell"
     "LLM",
   );
   expect(
-    within(search).getByText("Go to Settings › Organization › LLM providers"),
+    within(search).getByText("Go to Settings › App settings › LLM providers"),
   ).toBeInTheDocument();
   await user.keyboard("{Enter}");
   await vi.waitFor(() => expect(where()).toBe("/settings/llm-providers"));
@@ -391,7 +408,7 @@ test("⌘K offers a member no admin Settings pages", async () => {
     within(search).getByText("Go to Settings › Account › Profile"),
   ).toBeInTheDocument();
   expect(
-    within(search).queryByText("Go to Settings › Organization › LLM providers"),
+    within(search).queryByText("Go to Settings › App settings › LLM providers"),
   ).toBeNull();
 });
 
@@ -421,21 +438,37 @@ test.each([
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Users" })).toBeNull();
     expect(where()).toBe("/settings/users");
-    expect(links("Organization")).toEqual([
-      "Workspaces",
-      "Trace sources",
-      "LLM providers",
-      "Team",
-    ]);
+    expect(links("Organization")).toEqual(["Team"]);
     const search = await searchPages("Settings");
     expect(
-      within(search).getByText("Go to Settings › Organization › Workspaces"),
+      within(search).getByText("Go to Settings › App settings › Workspaces"),
     ).toBeInTheDocument();
     expect(
       within(search).queryByText("Go to Settings › Organization › Users"),
     ).toBeNull();
   },
 );
+
+test("with password login off and no wrapper's pages, an admin opens Settings on Workspaces", async () => {
+  wrapper.accountSettings = [];
+  wrapper.organizationSettings = [];
+  let answerProviders: (answer: Response) => void = () => {};
+  const providers = new Promise<Response>((resolve) => {
+    answerProviders = resolve;
+  });
+  setSessionForTest(null);
+  stubServer((url) =>
+    url.endsWith("/api/auth/providers") ? providers : undefined,
+  );
+  openApp(admin, "/settings");
+  await screen.findByRole("link", { name: "Back to evalkit" });
+  answerProviders(Response.json({ password: "none", oidc: null }));
+  expect(
+    await screen.findByRole("heading", { name: "Workspaces" }),
+  ).toBeInTheDocument();
+  expect(where()).toBe("/settings/workspaces");
+  expect(sections()).toEqual(["App settings", "Workspace"]);
+});
 
 test("with password login for admins, an admin opens the Users page from the sidebar and ⌘K", async () => {
   stubPasswordLogin(200, "admin");

@@ -65,16 +65,17 @@ const USERS_SETTINGS: NavItem = {
   icon: Users,
 };
 
-const ORGANIZATION_SETTINGS: NavItem[] = [
-  USERS_SETTINGS,
+const APP_SETTINGS: NavItem[] = [
   { to: "/settings/workspaces", label: "Workspaces", icon: Layers },
-  { to: "/settings/trace-sources", label: "Trace sources", icon: Waypoints },
   { to: "/settings/llm-providers", label: "LLM providers", icon: BrainCircuit },
+  { to: "/settings/trace-sources", label: "Trace sources", icon: Waypoints },
 ];
 
-const EVALKIT_SETTINGS = [WORKSPACE_SETTINGS, ...ORGANIZATION_SETTINGS].map(
-  (item) => item.to,
-);
+const EVALKIT_SETTINGS = [
+  WORKSPACE_SETTINGS,
+  USERS_SETTINGS,
+  ...APP_SETTINGS,
+].map((item) => item.to);
 
 export function getWrapperSettings(): {
   account: SettingsPage[];
@@ -115,11 +116,22 @@ function getSettingsSections(
   usersPage: boolean,
 ): NavSection[] {
   const wrapperSettings = getWrapperSettings();
+  const adminSections: NavSection[] = [
+    {
+      label: "Organization",
+      items: [
+        ...(usersPage ? [USERS_SETTINGS] : []),
+        ...wrapperSettings.organization.map(toSettingsItem),
+      ],
+    },
+    { label: "App settings", items: APP_SETTINGS },
+  ];
   const sections: NavSection[] = [
     {
       label: "Account",
       items: wrapperSettings.account.map(toSettingsItem),
     },
+    ...(isAdmin ? adminSections : []),
     {
       label: "Workspace",
       items: [
@@ -128,15 +140,5 @@ function getSettingsSections(
       ],
     },
   ];
-  if (isAdmin)
-    sections.push({
-      label: "Organization",
-      items: [
-        ...ORGANIZATION_SETTINGS.filter(
-          (item) => usersPage || item !== USERS_SETTINGS,
-        ),
-        ...wrapperSettings.organization.map(toSettingsItem),
-      ],
-    });
   return sections.filter((section) => section.items.length > 0);
 }
