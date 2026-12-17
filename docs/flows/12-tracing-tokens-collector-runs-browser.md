@@ -32,9 +32,9 @@ sequenceDiagram
     A->>S: OTLP/HTTP POST spans (protobuf or JSON, optional gzip)
     S->>S: check size and token; group spans by evalkit.agent<br/>(span attribute, then resource attribute, then X-Evalkit-Agent header)
     S->>S: each named agent must be in the token's workspace, exist and be live
-    S->>S: spans that name no agent, per trace: the agent already holding the trace (no root in the batch),<br/>else auto agent #lt;service.name#gt;:#lt;root span name#gt; in the token's workspace, created with a detected preset
+    S->>S: spans that name no agent, per trace: the agent already holding the trace,<br/>else, when a span maps to kind llm, auto agent #lt;service.name#gt;:#lt;root span name#gt; in the token's workspace, created with a detected preset,<br/>else refused
     S->>S: session id from each agent's active mapping;<br/>a root LLM span without one takes its trace id
-    S-->>A: 200
+    S-->>A: 200 (with partial_success: rejected_spans, error_message when spans were refused)
   end
   D->>CLI: evalkit tokens list --workspace dev / revoke #lt;id#gt; --workspace dev
   CLI->>S: GET / DELETE /api/workspaces/dev/tracing-tokens
@@ -74,7 +74,7 @@ sequenceDiagram
 - The secret reads `ekt_<tenant>_<workspace>_<secret>` (`ekt_default_dev_…` on a single-tenant server). `tokens list` and the UI show it up to the first 8 characters of the secret, then `…`, never the whole secret.
 - The token never expires and only works on the collector.
 - A token exports spans for any agent of its workspace. A bare agent name means an agent in that workspace. One batch may name several agents.
-- The collector never creates a named agent: it must exist first. Spans that name no agent get an auto agent, created on the first batch.
+- The collector never creates a named agent: it must exist first. Spans that name no agent get an auto agent, created on the first batch, when their trace holds an LLM span. Other unnamed spans are refused through OTLP partial success: the response is 200 with `rejected_spans` and `error_message`, and the batch's other spans are stored.
 - Anyone who can read the workspace lists its tokens. Only writers of the workspace mint and revoke them, and any writer may revoke any token of the workspace, not only their own.
 - Token names are unique among the workspace's live tokens; a revoked token's name can be reused.
 - Archiving a user, or removing them as a writer, leaves the tracing tokens they minted working: tokens belong to the workspace. Revoke one with `evalkit tokens revoke <id> --workspace <ws>`.

@@ -5,6 +5,7 @@ from evalkit.core.traces.auto_agent import (
     detect_preset,
     find_earliest,
     find_root,
+    holds_llm_span,
 )
 from tests.core.traces.test_mapping import raw
 
@@ -44,3 +45,12 @@ def test_the_preset_is_openinference_when_a_span_carries_its_attributes():
     assert detect_preset([raw({}), raw({"openinference.span.kind": "LLM"})]) == "openinference"
     assert detect_preset([raw({"llm.model_name": "m"})]) == "openinference"
     assert detect_preset([raw({})]) == "gen_ai"
+
+
+def test_a_trace_holds_an_llm_span_when_one_maps_to_llm_under_its_preset():
+    http = raw({"http.method": "GET"}, name="GET /health")
+    assert not holds_llm_span([http])
+    assert holds_llm_span([http, raw({"gen_ai.operation.name": "chat"})])
+    assert not holds_llm_span([raw({"gen_ai.operation.name": "embeddings"})])
+    assert holds_llm_span([raw({"openinference.span.kind": "LLM"})])
+    assert not holds_llm_span([raw({"openinference.span.kind": "CHAIN"})])

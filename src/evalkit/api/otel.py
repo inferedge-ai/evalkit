@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
+from google.protobuf.json_format import MessageToDict
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
@@ -35,6 +36,7 @@ from evalkit.core.traces.auto_agent import (
     detect_preset,
     find_earliest,
     find_root,
+    holds_llm_span,
 )
 from evalkit.core.traces.mapping import read_session_id
 from evalkit.core.traces.presets import read_preset
@@ -334,22 +336,28 @@ def _group_by_trace(spans: list[RawSpan]) -> dict[str, list[RawSpan]]:
 
 async def _resolve_unnamed(
     spans: list[RawSpan], ws: WorkspaceRef, created_by: int | None, stores: TenantStores
-) -> Resolved:
+) -> tuple[Resolved, int]:
     _check_workspace_live(ws, None)
     by_trace = _group_by_trace(spans)
-    roots = {trace_id: find_root(group) for trace_id, group in by_trace.items()}
-    holders = await stores.spans.find_trace_agents(
-        ws.id, [trace_id for trace_id, root in roots.items() if root is None]
-    )
+    holders = await stores.spans.find_trace_agents(ws.id, list(by_trace))
     by_holder: dict[int, list[RawSpan]] = {}
     by_name: dict[str, list[RawSpan]] = {}
+    rejected = 0
     for trace_id, group in by_trace.items():
         holder = holders.get(trace_id)
         if holder is not None:
             by_holder.setdefault(holder, []).extend(group)
-        else:
-            name = build_auto_agent_name(roots[trace_id] or find_earliest(group))
+        elif holds_llm_span(group):
+            name = build_auto_agent_name(find_root(group) or find_earliest(group))
             by_name.setdefault(name, []).extend(group)
+        else:
+            rejected += len(group)
+    if rejected:
+        LOGGER.info(
+            "otel spans refused: workspace=%s spans=%s reason=no agent and no llm span",
+            ws.name,
+            rejected,
+        )
     resolved = [
         (_live(await stores.agents.get_by_id(agent_id), ws), group)
         for agent_id, group in by_holder.items()
@@ -360,7 +368,7 @@ async def _resolve_unnamed(
             _live(existing, ws)
     for name, group in by_name.items():
         resolved.append((await _ensure_auto_agent(name, group, ws, created_by, stores), group))
-    return resolved
+    return resolved, rejected
 
 
 async def _ensure_auto_agent(
@@ -383,7 +391,7 @@ async def _resolve_for_workspace(
     workspace_id: int,
     groups: dict[str | None, list[RawSpan]],
     stores: TenantStores,
-) -> Resolved:
+) -> tuple[Resolved, int]:
     ws = await stores.workspaces.get_by_id(workspace_id)
     by_ref: dict[Reference, list[RawSpan]] = {}
     for named, spans in groups.items():
@@ -393,14 +401,15 @@ async def _resolve_for_workspace(
         (await _load_workspace_agent(ref, ws, stores), spans) for ref, spans in by_ref.items()
     ]
     unnamed = groups.get(None)
-    if unnamed:
-        resolved += await _resolve_unnamed(unnamed, ws, None, stores)
-    return resolved
+    if not unnamed:
+        return resolved, 0
+    auto, rejected = await _resolve_unnamed(unnamed, ws, None, stores)
+    return resolved + auto, rejected
 
 
 async def _resolve_for_user(
     user: User, groups: dict[str | None, list[RawSpan]], stores: TenantStores
-) -> Resolved:
+) -> tuple[Resolved, int]:
     async with stores.session() as session:
         actor = await load_actor(session, user)
     by_ref: dict[Reference, list[RawSpan]] = {}
@@ -409,19 +418,20 @@ async def _resolve_for_user(
             by_ref.setdefault(_user_agent(named, user), []).extend(spans)
     resolved = [(await _user_record(ref, actor, stores), spans) for ref, spans in by_ref.items()]
     unnamed = groups.get(None)
-    if unnamed:
-        ws = await workspace_ref(stores, user.username)
-        if not can_write(actor, ws):
-            raise Rejected(403, f"you cannot export traces to @{ws.name}", "forbidden", None)
-        resolved += await _resolve_unnamed(unnamed, ws, user.id, stores)
-    return resolved
+    if not unnamed:
+        return resolved, 0
+    ws = await workspace_ref(stores, user.username)
+    if not can_write(actor, ws):
+        raise Rejected(403, f"you cannot export traces to @{ws.name}", "forbidden", None)
+    auto, rejected = await _resolve_unnamed(unnamed, ws, user.id, stores)
+    return resolved + auto, rejected
 
 
 async def _resolve(
     principal: Principal,
     groups: dict[str | None, list[RawSpan]],
     stores: TenantStores,
-) -> Resolved:
+) -> tuple[Resolved, int]:
     if principal.workspace_id is not None:
         return await _resolve_for_workspace(principal.workspace_id, groups, stores)
     if principal.agent_id is not None:
@@ -429,7 +439,7 @@ async def _resolve(
         for named in groups:
             _token_agent(named, bound)
         _live(bound, await workspace_ref(stores, bound.workspace))
-        return [(bound, [span for spans in groups.values() for span in spans])]
+        return [(bound, [span for spans in groups.values() for span in spans])], 0
     assert principal.user is not None
     return await _resolve_for_user(principal.user, groups, stores)
 
@@ -458,7 +468,8 @@ async def export_traces(
     groups: dict[str | None, list[RawSpan]] = {}
     for span in spans:
         groups.setdefault(_named_agent(span, header), []).append(span)
-    for record, agent_spans in await _resolve(principal, groups, stores):
+    resolved, rejected = await _resolve(principal, groups, stores)
+    for record, agent_spans in resolved:
         active = await stores.mappings.active(record.id)
         document = MappingDocument.model_validate(active.document) if active else None
         if document is None:
@@ -469,8 +480,13 @@ async def export_traces(
         for span in agent_spans:
             span.session_id_hint = read_session_id(span, document)
         await stores.spans.upsert(record.id, agent_spans)
-    if content_type.startswith(PROTOBUF):
-        return Response(
-            content=ExportTraceServiceResponse().SerializeToString(), media_type=PROTOBUF
+    response = ExportTraceServiceResponse()
+    if rejected:
+        response.partial_success.rejected_spans = rejected
+        response.partial_success.error_message = (
+            f"{rejected} spans name no agent and their traces have no LLM span; name the agent "
+            f"with the {AGENT_ATTRIBUTE} span or resource attribute, or the {AGENT_HEADER} header"
         )
-    return Response(content=b"{}", media_type="application/json")
+    if content_type.startswith(PROTOBUF):
+        return Response(content=response.SerializeToString(), media_type=PROTOBUF)
+    return Response(content=json.dumps(MessageToDict(response)), media_type="application/json")

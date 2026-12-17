@@ -95,10 +95,13 @@ lacks it. That is what a wrong mapping looks like in the check.
 
    A named agent must exist before any span arrives: the collector refuses
    spans for an unknown agent, and neither a token nor the first export
-   creates one. Spans that name no agent are the exception: the collector
-   puts them under an auto agent `<service.name>:<root span name>` it
-   creates in the token's workspace (fine for a plain LLM call, see
-   [Single LLM calls](../evalkit-docs/tracing.md#single-llm-calls)).
+   creates one. Spans that name no agent are the exception: when their
+   trace holds an LLM span, the collector puts them under an auto agent
+   `<service.name>:<root span name>` it creates in the token's workspace
+   (fine for a plain LLM call, see
+   [Single LLM calls](../evalkit-docs/tracing.md#single-llm-calls)). Other
+   unnamed spans are refused through OTLP partial success (`rejected_spans`
+   in the response, a warning in the exporter's log).
 3. **Register the exporter.** Every exporter needs a tracing token of the
    agent's workspace. Ask the developer to mint one (a writer of the
    workspace; the default is their personal workspace), or to open
@@ -131,7 +134,8 @@ lacks it. That is what a wrong mapping looks like in the check.
    block sets `evalkit.agent` on every span started inside it; blocks nest,
    the inner one wins, and it beats the agent `register` names. A span
    started outside any block takes its parent span's agent; one that still
-   names no agent is exported as it is and lands under an auto agent.
+   names no agent is exported as it is: it lands under an auto agent when
+   its trace holds an LLM span, and is refused otherwise.
 
    `register` adds an exporter to the provider that exists; placed before the
    client's setup it creates a second provider and the agent's spans never
@@ -161,7 +165,8 @@ lacks it. That is what a wrong mapping looks like in the check.
    `X-Evalkit-Agent=<agent>` added to `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. The
    collector reads the span attribute first, then the resource attribute,
    then the header. A bare name is an agent in the token's workspace; a span
-   that names no agent lands under an auto agent.
+   that names no agent lands under an auto agent when its trace holds an
+   LLM span, and is refused through OTLP partial success otherwise.
    LLM spans that carry the full input of every call (OpenInference and
    GenAI instrumentations do) are large, so also set
    `OTEL_BSP_MAX_EXPORT_BATCH_SIZE=16` and `OTEL_EXPORTER_OTLP_TIMEOUT=60`

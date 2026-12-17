@@ -49,7 +49,7 @@ with tracing.agent("support-bot"):
     support_bot.answer(question)
 ```
 
-`tracing.agent` sets the `evalkit.agent` attribute on every span started inside the block. Blocks nest, and the inner one wins. A span started outside any block takes its parent span's agent, so work handed to another thread with the trace context keeps it. The span attribute also beats the agent `register` names, so a process can name a default agent in `register` and switch to another inside a block. The name is an agent reference: a bare `billing-bot` means the agent in the token's workspace. Without `agent` in `register`, a span that still names no agent (a web framework's request span started before the block, for example) is exported as it is, and the collector stores it under an auto agent named after it (see [Single LLM calls](#single-llm-calls)).
+`tracing.agent` sets the `evalkit.agent` attribute on every span started inside the block. Blocks nest, and the inner one wins. A span started outside any block takes its parent span's agent, so work handed to another thread with the trace context keeps it. The span attribute also beats the agent `register` names, so a process can name a default agent in `register` and switch to another inside a block. The name is an agent reference: a bare `billing-bot` means the agent in the token's workspace. Without `agent` in `register`, a span that still names no agent (a web framework's request span started before the block, for example) is exported as it is. The collector refuses it through OTLP partial success unless its trace holds an LLM span or already belongs to an agent (see [Single LLM calls](#single-llm-calls)).
 
 ### An existing span pipeline
 
@@ -116,7 +116,7 @@ The collector picks the agent per span: the span's `evalkit.agent` attribute fir
 
 - A tracing token writes any agent of its own workspace. A batch that names an agent in another workspace gets 403.
 - A login token writes agents in workspaces you can write to: your own, or a shared one where you are a writer.
-- A named agent must exist (404 otherwise) and must not be archived (409). The collector creates an agent only for spans that name none: see [Single LLM calls](#single-llm-calls).
+- A named agent must exist (404 otherwise) and must not be archived (409). The collector creates an agent only for LLM traces whose spans name none: see [Single LLM calls](#single-llm-calls).
 
 If any span of a batch is refused, the whole batch is refused.
 
@@ -158,13 +158,19 @@ export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
 export OTEL_SERVICE_NAME=my-app
 ```
 
-The collector stores spans that name no agent under an auto agent:
+The collector takes the spans that name no agent one trace at a time:
+
+- A trace that an agent already holds (an earlier batch brought its root or its LLM span) goes to that agent, whatever its spans are.
+- Otherwise a trace with at least one LLM span goes to an auto agent. A span is an LLM span when the agent's preset (below) reads it as kind `llm`.
+- The collector refuses every other span that names no agent: an HTTP request or a health check with no LLM call under it, for example. The batch still answers 200 and its other spans are stored. The response carries OTLP's partial success: `rejected_spans` is the number refused and `error_message` says why (`<n> spans name no agent and their traces have no LLM span; name the agent with …`). OpenTelemetry exporters log it as a warning.
+
+The auto agent:
 
 - Its name is `<service.name>:<root span name>`, for example `my-app:ChatCompletion` or `my-app:chat gpt-4o`. Without `service.name`, or with the OpenTelemetry default `unknown_service…`, the first part is `unknown`; a root span with no name gives `unknown` too. An `@` or `/` becomes `_`, and the name stops at 150 characters.
 - The collector creates it the first time, in the tracing token's workspace. With a login token it goes to your personal workspace.
-- Its mapping starts from the `openinference` preset when any span of the batch carries `openinference.span.kind` or an `llm.*` attribute, and from `gen_ai` otherwise.
+- Its mapping starts from the `openinference` preset when any span of the trace carries `openinference.span.kind` or an `llm.*` attribute, and from `gen_ai` otherwise.
 - It is a plain OTel agent: rename it, archive it or change its mapping as for any other. While it is archived, a batch for it gets 409.
-- All the spans of one trace in a batch go to one agent, named from the trace's root span. A batch that holds spans of a trace but not its root sends them to the agent that already holds a span of that trace, or else names the agent from the earliest of them.
+- All the spans of one trace in a batch go to one agent, named from the trace's root span, or from the earliest of them when the root is not in the batch.
 - `gen_ai` span names hold the model, so a service that calls two models gets two agents. Name the agent with `evalkit.agent` to keep them together.
 
 One call is one run. A root span that the agent's mapping reads as an LLM call, with no session id, is a session of its own, whose id is the trace id. Spans under it, such as an HTTP client span, join it. This holds for named agents too. Once the session has settled, the next pass stores it as an app run (see [Stored app runs](#stored-app-runs)): its trajectory has the call's messages and one agent step with the model, tokens and answer, and its gauges are read like any other run's.
@@ -204,7 +210,7 @@ Use a tracing token for any exporter outside the process that calls `run_experim
 
 Older agent tokens, each bound to one agent, keep working until they are removed. No command mints them. Find them with `evalkit tokens list --legacy`, move each deployment to a tracing token, then revoke the old one with `evalkit tokens revoke <id> --legacy`.
 
-The collector logs every refused export as `otel export rejected` with the status, the reason (`expired token`, `invalid token`, `unknown agent`, `forbidden`, `too large`, `malformed`) and the agent. OpenTelemetry exporters only log a failed export on their side, so a silent agent is worth checking in both logs.
+The collector logs every refused export as `otel export rejected` with the status, the reason (`expired token`, `invalid token`, `unknown agent`, `forbidden`, `too large`, `malformed`) and the agent. Spans refused through partial success are logged at INFO, once per batch, as `otel spans refused` with the workspace and the count. OpenTelemetry exporters only log a failed export on their side, so a silent agent is worth checking in both logs.
 
 ## Size limits and large spans
 

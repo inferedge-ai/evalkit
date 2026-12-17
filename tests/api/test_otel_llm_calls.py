@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
@@ -7,6 +8,11 @@ from urllib.parse import quote
 
 import httpx2
 import pytest
+from google.protobuf import json_format
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest,
+    ExportTraceServiceResponse,
+)
 from sqlalchemy import select
 
 from evalkit.api.jobs import app_run_services
@@ -15,7 +21,7 @@ from evalkit.core.app_runs import store_app_runs
 from evalkit.db.agents import AgentStore
 from evalkit.db.models import AgentRun, Evaluation, Span
 from tests.api.native_api import api_env, login_as
-from tests.api.test_otel import bearer
+from tests.api.test_otel import PROTO, bearer
 from tests.fake_agents import reference_mapping
 from tests.fake_harness import FakeHarness
 from tests.identity import seed_agent
@@ -205,7 +211,8 @@ async def test_spans_of_a_trace_without_its_root_join_the_agent_holding_the_trac
     root = span(span_id="1" * 16, attributes=llm)
     assert (await send(token, root)).status_code == 200
     child = span(span_id="2" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})
-    assert (await send(token, child)).status_code == 200
+    follow_up = await send(token, child)
+    assert (follow_up.status_code, follow_up.json()) == (200, {})
     stored = await stored_sessions(session_factory)
     chat = await agent_id(session_factory, "chat@admin")
     assert stored == {"1" * 16: (chat, TRACE), "2" * 16: (chat, TRACE)}
@@ -214,6 +221,80 @@ async def test_spans_of_a_trace_without_its_root_join_the_agent_holding_the_trac
     early = span(trace="d" * 32, span_id="6" * 16, parent="5" * 16, name="early", offset=-1_000_000)
     assert (await send(token, orphan, early)).status_code == 200
     assert await auto_agents(api, "admin") == {"demo:early"}
+
+
+HTTP_ONLY = (
+    span(trace="9" * 32, span_id="7" * 16, name="GET /health", attributes={"http.method": "GET"}),
+    span(
+        trace="9" * 32,
+        span_id="8" * 16,
+        parent="7" * 16,
+        name="SELECT",
+        attributes={"db.system": "postgresql"},
+        offset=1_000_000,
+    ),
+)
+REFUSED = (
+    "2 spans name no agent and their traces have no LLM span; name the agent with the "
+    "evalkit.agent span or resource attribute, or the X-Evalkit-Agent header"
+)
+
+
+async def test_an_unnamed_trace_without_an_llm_span_is_refused_through_partial_success(
+    api, token, session_factory, caplog
+):
+    caplog.set_level("INFO", logger="evalkit.api.otel")
+    resp = await send(token, *HTTP_ONLY)
+    assert resp.status_code == 200
+    assert resp.json() == {"partialSuccess": {"rejectedSpans": "2", "errorMessage": REFUSED}}
+    assert await auto_agents(api, "admin") == set()
+    assert await stored_sessions(session_factory) == {}
+    refused = [r.getMessage() for r in caplog.records if "otel spans refused" in r.getMessage()]
+    assert refused == [
+        "otel spans refused: workspace=admin spans=2 reason=no agent and no llm span"
+    ]
+
+
+def protobuf(*resource_spans: dict) -> bytes:
+    payload = json.loads(batch(*resource_spans))
+    for resource in payload["resourceSpans"]:
+        for one in resource["scopeSpans"][0]["spans"]:
+            for key in ("traceId", "spanId", "parentSpanId"):
+                if key in one:
+                    one[key] = base64.b64encode(bytes.fromhex(one[key])).decode()
+    return json_format.ParseDict(payload, ExportTraceServiceRequest()).SerializeToString()
+
+
+async def test_partial_success_in_a_protobuf_response(api, token, session_factory):
+    resp = await token.post("/api/otel/v1/traces", content=protobuf(*HTTP_ONLY), headers=PROTO)
+    assert resp.status_code == 200
+    answer = ExportTraceServiceResponse.FromString(resp.content)
+    assert (answer.partial_success.rejected_spans, answer.partial_success.error_message) == (
+        2,
+        REFUSED,
+    )
+    resp = await token.post("/api/otel/v1/traces", content=protobuf(span()), headers=PROTO)
+    assert not ExportTraceServiceResponse.FromString(resp.content).HasField("partial_success")
+    assert set(await stored_sessions(session_factory)) == {"b" * 16}
+
+
+async def test_a_mixed_batch_stores_named_and_llm_spans_and_refuses_the_rest(
+    api, token, session_factory
+):
+    named = span(
+        trace="5" * 32,
+        span_id="5" * 16,
+        name="turn",
+        attributes={"evalkit.agent": "chat", "openinference.span.kind": "CHAIN"},
+    )
+    resp = await send(token, named, *HTTP_ONLY, span())
+    assert resp.status_code == 200
+    assert resp.json()["partialSuccess"]["rejectedSpans"] == "2"
+    stored = await stored_sessions(session_factory)
+    assert set(stored) == {"5" * 16, "b" * 16}
+    assert stored["5" * 16][0] == await agent_id(session_factory, "chat@admin")
+    assert stored["b" * 16][0] == await agent_id(session_factory, "demo:chat gpt-4o@admin")
+    assert await auto_agents(api, "admin") == {"demo:chat gpt-4o"}
 
 
 async def test_one_trace_in_a_batch_goes_to_one_auto_agent(api, token, session_factory):
