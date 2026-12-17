@@ -400,6 +400,10 @@ await run_worker(
   shows a puzzle piece for one without. `nav` items get a sidebar section of
   their own after Observe; one that sets `section` (`"Evaluate"` or
   `"Observe"`) goes at the end of that section instead.
+- The Settings sidebar has four sections, in this order: Account,
+  Organization (admins only: who can sign in), App settings (admins only:
+  evalkit's setup for every workspace, which takes no pages of yours) and
+  Workspace (the one the person has open).
 - Settings pages go in `accountSettings` (everyone), `workspaceSettings`
   (everyone, optional) and `organizationSettings` (admins only). Each is a
   `SettingsPage`: `name`, `label`, optional `icon` and `element`. The page

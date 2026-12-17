@@ -114,7 +114,7 @@ For Langfuse, the env var holds the public key and secret key joined with a colo
 evalkit trace-sources create langfuse --provider langfuse --url https://cloud.langfuse.com --api-key-env LANGFUSE_KEYS
 ```
 
-In the UI: Settings › Organization › Trace sources.
+In the UI: Settings › App settings › Trace sources.
 
 ![The Trace sources page with a trace source named phoenix](images/quickstart-trace-source.png)
 
