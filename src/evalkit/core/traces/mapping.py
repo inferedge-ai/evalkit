@@ -148,6 +148,16 @@ def session_id_of(attributes: dict[str, Any], active: MappingDocument | None) ->
     return None if value in (None, "") else str(value)
 
 
+def read_session_id(
+    raw: RawSpan, active: MappingDocument | None, esf: EsfSpan | None = None
+) -> str | None:
+    found = session_id_of(raw.attributes, active)
+    if found is not None or raw.parent_span_id is not None:
+        return found
+    kind = (esf or to_esf(raw, mapping_for(raw.attributes, active))).kind
+    return raw.trace_id if kind == "llm" else None
+
+
 def try_json(value: Any) -> Any:
     if not isinstance(value, str):
         return value

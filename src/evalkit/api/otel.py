@@ -30,7 +30,14 @@ from evalkit.api.deps import ConfigDep
 from evalkit.contracts.esf import MappingDocument
 from evalkit.core.access import Actor, WorkspaceRef, can_write
 from evalkit.core.agents import AgentDefinition, UnknownAgent, explicit
-from evalkit.core.traces.mapping import session_id_of
+from evalkit.core.traces.auto_agent import (
+    build_auto_agent_name,
+    detect_preset,
+    find_earliest,
+    find_root,
+)
+from evalkit.core.traces.mapping import read_session_id
+from evalkit.core.traces.presets import read_preset
 from evalkit.core.traces.raw import RawSpan
 from evalkit.core.workspace import Reference, parse_reference, slug
 from evalkit.db.models import User
@@ -50,10 +57,7 @@ SPAN_KINDS = {
     5: "CONSUMER",
 }
 STATUS_CODES = {0: "UNSET", 1: "OK", 2: "ERROR"}
-UNNAMED_AGENT = (
-    f"name the agent with the {AGENT_ATTRIBUTE} span or resource attribute, or the "
-    f"{AGENT_HEADER} header"
-)
+Resolved = list[tuple[AgentDefinition, list[RawSpan]]]
 
 
 def _enum_from_json(value: Any, enum: Any, names: dict[int, str], default: str) -> str:
@@ -269,9 +273,7 @@ def _token_agent(named: str | None, bound: AgentDefinition) -> None:
         )
 
 
-def _user_agent(named: str | None, user: User) -> Reference:
-    if named is None:
-        raise Rejected(400, UNNAMED_AGENT, "malformed", None)
+def _user_agent(named: str, user: User) -> Reference:
     try:
         return parse_reference(named, user.username)
     except ValueError as exc:
@@ -289,17 +291,19 @@ async def _user_record(ref: Reference, actor: Actor, stores: TenantStores) -> Ag
     return _live(agent, ws)
 
 
-def _live(agent: AgentDefinition, ws: WorkspaceRef) -> AgentDefinition:
+def _check_workspace_live(ws: WorkspaceRef, agent: str | None) -> None:
     if ws.archived:
-        raise Rejected(409, f"workspace {ws.name} is archived", "archived", agent.ref)
+        raise Rejected(409, f"workspace {ws.name} is archived", "archived", agent)
+
+
+def _live(agent: AgentDefinition, ws: WorkspaceRef) -> AgentDefinition:
+    _check_workspace_live(ws, agent.ref)
     if agent.archived:
         raise Rejected(409, f"agent {agent.ref} is archived", "archived", agent.ref)
     return agent
 
 
-def _parse_workspace_agent(named: str | None, workspace: str) -> Reference:
-    if named is None:
-        raise Rejected(400, UNNAMED_AGENT, "malformed", None)
+def _parse_workspace_agent(named: str, workspace: str) -> Reference:
     try:
         ref = parse_reference(named, workspace)
     except ValueError as exc:
@@ -321,23 +325,103 @@ async def _load_workspace_agent(
     return _live(agent, ws)
 
 
+def _group_by_trace(spans: list[RawSpan]) -> dict[str, list[RawSpan]]:
+    by_trace: dict[str, list[RawSpan]] = {}
+    for span in spans:
+        by_trace.setdefault(span.trace_id, []).append(span)
+    return by_trace
+
+
+async def _resolve_unnamed(
+    spans: list[RawSpan], ws: WorkspaceRef, created_by: int | None, stores: TenantStores
+) -> Resolved:
+    _check_workspace_live(ws, None)
+    by_trace = _group_by_trace(spans)
+    roots = {trace_id: find_root(group) for trace_id, group in by_trace.items()}
+    holders = await stores.spans.find_trace_agents(
+        ws.id, [trace_id for trace_id, root in roots.items() if root is None]
+    )
+    by_holder: dict[int, list[RawSpan]] = {}
+    by_name: dict[str, list[RawSpan]] = {}
+    for trace_id, group in by_trace.items():
+        holder = holders.get(trace_id)
+        if holder is not None:
+            by_holder.setdefault(holder, []).extend(group)
+        else:
+            name = build_auto_agent_name(roots[trace_id] or find_earliest(group))
+            by_name.setdefault(name, []).extend(group)
+    resolved = [
+        (_live(await stores.agents.get_by_id(agent_id), ws), group)
+        for agent_id, group in by_holder.items()
+    ]
+    for name in by_name:
+        existing = await stores.agents.find(slug(Reference(name, ws.name)))
+        if existing is not None:
+            _live(existing, ws)
+    for name, group in by_name.items():
+        resolved.append((await _ensure_auto_agent(name, group, ws, created_by, stores), group))
+    return resolved
+
+
+async def _ensure_auto_agent(
+    name: str,
+    spans: list[RawSpan],
+    ws: WorkspaceRef,
+    created_by: int | None,
+    stores: TenantStores,
+) -> AgentDefinition:
+    preset = detect_preset(spans)
+    agent, created = await stores.agents.find_or_create_otel(
+        ws, name, mapping=json.loads(read_preset(preset)), created_by=created_by
+    )
+    if created:
+        LOGGER.info("auto agent created: workspace=%s agent=%s preset=%s", ws.name, name, preset)
+    return _live(agent, ws)
+
+
 async def _resolve_for_workspace(
     workspace_id: int,
     groups: dict[str | None, list[RawSpan]],
     stores: TenantStores,
-) -> list[tuple[AgentDefinition, list[RawSpan]]]:
+) -> Resolved:
     ws = await stores.workspaces.get_by_id(workspace_id)
     by_ref: dict[Reference, list[RawSpan]] = {}
     for named, spans in groups.items():
-        by_ref.setdefault(_parse_workspace_agent(named, ws.name), []).extend(spans)
-    return [(await _load_workspace_agent(ref, ws, stores), spans) for ref, spans in by_ref.items()]
+        if named is not None:
+            by_ref.setdefault(_parse_workspace_agent(named, ws.name), []).extend(spans)
+    resolved = [
+        (await _load_workspace_agent(ref, ws, stores), spans) for ref, spans in by_ref.items()
+    ]
+    unnamed = groups.get(None)
+    if unnamed:
+        resolved += await _resolve_unnamed(unnamed, ws, None, stores)
+    return resolved
+
+
+async def _resolve_for_user(
+    user: User, groups: dict[str | None, list[RawSpan]], stores: TenantStores
+) -> Resolved:
+    async with stores.session() as session:
+        actor = await load_actor(session, user)
+    by_ref: dict[Reference, list[RawSpan]] = {}
+    for named, spans in groups.items():
+        if named is not None:
+            by_ref.setdefault(_user_agent(named, user), []).extend(spans)
+    resolved = [(await _user_record(ref, actor, stores), spans) for ref, spans in by_ref.items()]
+    unnamed = groups.get(None)
+    if unnamed:
+        ws = await workspace_ref(stores, user.username)
+        if not can_write(actor, ws):
+            raise Rejected(403, f"you cannot export traces to @{ws.name}", "forbidden", None)
+        resolved += await _resolve_unnamed(unnamed, ws, user.id, stores)
+    return resolved
 
 
 async def _resolve(
     principal: Principal,
     groups: dict[str | None, list[RawSpan]],
     stores: TenantStores,
-) -> list[tuple[AgentDefinition, list[RawSpan]]]:
+) -> Resolved:
     if principal.workspace_id is not None:
         return await _resolve_for_workspace(principal.workspace_id, groups, stores)
     if principal.agent_id is not None:
@@ -347,14 +431,7 @@ async def _resolve(
         _live(bound, await workspace_ref(stores, bound.workspace))
         return [(bound, [span for spans in groups.values() for span in spans])]
     assert principal.user is not None
-    user = principal.user
-    async with stores.session() as session:
-        actor = await load_actor(session, user)
-    refs = {named: _user_agent(named, user) for named in groups}
-    by_ref: dict[Reference, list[RawSpan]] = {}
-    for named, spans in groups.items():
-        by_ref.setdefault(refs[named], []).extend(spans)
-    return [(await _user_record(ref, actor, stores), spans) for ref, spans in by_ref.items()]
+    return await _resolve_for_user(principal.user, groups, stores)
 
 
 @router.post("/traces")
@@ -390,7 +467,7 @@ async def export_traces(
                 record.ref,
             )
         for span in agent_spans:
-            span.session_id_hint = session_id_of(span.attributes, document)
+            span.session_id_hint = read_session_id(span, document)
         await stores.spans.upsert(record.id, agent_spans)
     if content_type.startswith(PROTOBUF):
         return Response(

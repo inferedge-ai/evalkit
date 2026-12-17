@@ -319,6 +319,20 @@ class SpanStore:
             await session.commit()
         return len(spans)
 
+    async def find_trace_agents(self, workspace_id: int, trace_ids: list[str]) -> dict[str, int]:
+        if not trace_ids:
+            return {}
+        span = models.Span
+        async with self._session() as session:
+            rows = await session.execute(
+                select(span.trace_id, span.agent_id)
+                .join(models.Agent, models.Agent.id == span.agent_id)
+                .where(models.Agent.workspace_id == workspace_id, span.trace_id.in_(trace_ids))
+                .order_by(span.trace_id, span.parent_span_id.is_not(None), span.start_time)
+                .distinct(span.trace_id)
+            )
+            return {trace_id: agent_id for trace_id, agent_id in rows.all()}
+
     def _trace_ids_of(self, agent_id: int, session_id: str):
         return select(models.Span.trace_id).where(
             models.Span.agent_id == agent_id,

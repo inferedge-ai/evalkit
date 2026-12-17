@@ -133,7 +133,7 @@ async def test_one_token_exports_for_every_agent_of_its_workspace(api):
 async def test_a_token_refuses_agents_outside_its_workspace(api):
     token = (await api.post(PATH, json={"name": "deploy"})).json()
     client = bearer(api, token["token"])
-    assert await export(client, two_agent_payload(), PROTO) == 400
+    assert await export(client, two_agent_payload(resource_agent="team@canonical"), PROTO) == 403
     assert await export(client, otlp_payload(agent_attr="team@canonical"), PROTO) == 403
     assert await export(client, otlp_payload(agent_attr="ghost"), PROTO) == 404
     assert await span_count(api, "chat@admin", "c-1") == 0

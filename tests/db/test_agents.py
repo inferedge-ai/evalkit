@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from evalkit.contracts.enums import TrajectorySource
@@ -44,6 +46,21 @@ async def test_duplicate_name_in_one_workspace(store, session_factory):
     with pytest.raises(AgentExists):
         await store.create(await workspace_ref(session_factory, "dev"), "ouragent")
     await store.create(await workspace_ref(session_factory, "akshat"), "ouragent")
+
+
+async def test_find_or_create_otel_makes_one_agent_under_a_race(store, session_factory):
+    dev = await workspace_ref(session_factory, "dev")
+    results = await asyncio.gather(
+        *(
+            store.find_or_create_otel(
+                dev, "demo:chat", mapping=reference_mapping(), created_by=None
+            )
+            for _ in range(4)
+        )
+    )
+    assert sorted(created for _, created in results) == [False, False, False, True]
+    assert {agent.id for agent, _ in results} == {(await store.get("demo:chat@dev")).id}
+    assert (await store.get("demo:chat@dev")).trajectory_source is TrajectorySource.OTEL
 
 
 async def test_otel_agent_needs_a_mapping_and_gets_v1_active(store, session_factory):

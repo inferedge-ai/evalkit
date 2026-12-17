@@ -32,7 +32,8 @@ sequenceDiagram
     A->>S: OTLP/HTTP POST spans (protobuf or JSON, optional gzip)
     S->>S: check size and token; group spans by evalkit.agent<br/>(span attribute, then resource attribute, then X-Evalkit-Agent header)
     S->>S: each named agent must be in the token's workspace, exist and be live
-    S->>S: session id from each agent's active mapping
+    S->>S: spans that name no agent, per trace: the agent already holding the trace (no root in the batch),<br/>else auto agent #lt;service.name#gt;:#lt;root span name#gt; in the token's workspace, created with a detected preset
+    S->>S: session id from each agent's active mapping;<br/>a root LLM span without one takes its trace id
     S-->>A: 200
   end
   D->>CLI: evalkit tokens list --workspace dev / revoke #lt;id#gt; --workspace dev
@@ -73,7 +74,7 @@ sequenceDiagram
 - The secret reads `ekt_<tenant>_<workspace>_<secret>` (`ekt_default_dev_…` on a single-tenant server). `tokens list` and the UI show it up to the first 8 characters of the secret, then `…`, never the whole secret.
 - The token never expires and only works on the collector.
 - A token exports spans for any agent of its workspace. A bare agent name means an agent in that workspace. One batch may name several agents.
-- The collector never creates an agent: the agent must exist first.
+- The collector never creates a named agent: it must exist first. Spans that name no agent get an auto agent, created on the first batch.
 - Anyone who can read the workspace lists its tokens. Only writers of the workspace mint and revoke them, and any writer may revoke any token of the workspace, not only their own.
 - Token names are unique among the workspace's live tokens; a revoked token's name can be reused.
 - Archiving a user, or removing them as a writer, leaves the tracing tokens they minted working: tokens belong to the workspace. Revoke one with `evalkit tokens revoke <id> --workspace <ws>`.
@@ -101,7 +102,6 @@ sequenceDiagram
 - Tracing token used on any other API or on `/mcp`: 401.
 - Older agent token used on any other API: 403 `agent tokens may only export traces`.
 - Tracing token batch naming an agent in another workspace: 403 `token is bound to @<ws>, batch names <ref>`.
-- Export without an agent name: 400 `name the agent with the evalkit.agent span or resource attribute, or the X-Evalkit-Agent header`.
 - Login token export for an agent the user cannot write: 403 `you cannot export traces for <agent>`.
 - Batch over `otel.max_batch_bytes` (also after gunzip): 413.
 - Revoked or unknown token: 401.

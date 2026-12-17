@@ -1,0 +1,279 @@
+import asyncio
+import dataclasses
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from urllib.parse import quote
+
+import httpx2
+import pytest
+from sqlalchemy import select
+
+from evalkit.api.jobs import app_run_services
+from evalkit.contracts.enums import TrajectorySource
+from evalkit.core.app_runs import store_app_runs
+from evalkit.db.agents import AgentStore
+from evalkit.db.models import AgentRun, Evaluation, Span
+from tests.api.native_api import api_env, login_as
+from tests.api.test_otel import bearer
+from tests.fake_agents import reference_mapping
+from tests.fake_harness import FakeHarness
+from tests.identity import seed_agent
+
+JSON = {"content-type": "application/json"}
+TRACE = "a" * 32
+START = 1_700_000_000_000_000_000
+CHAT = {
+    "gen_ai.operation.name": "chat",
+    "gen_ai.request.model": "gpt-4o",
+    "gen_ai.input.messages": json.dumps(
+        [{"role": "user", "parts": [{"type": "text", "content": "Capital of France?"}]}]
+    ),
+    "gen_ai.output.messages": json.dumps(
+        [{"role": "assistant", "parts": [{"type": "text", "content": "Paris."}]}]
+    ),
+    "gen_ai.usage.input_tokens": 12,
+    "gen_ai.usage.output_tokens": 3,
+}
+
+
+def otlp_value(value: Any) -> dict:
+    if isinstance(value, int):
+        return {"intValue": str(value)}
+    return {"stringValue": str(value)}
+
+
+def span(
+    *,
+    trace: str = TRACE,
+    span_id: str = "b" * 16,
+    parent: str | None = None,
+    name: str = "chat gpt-4o",
+    service: str | None = "demo",
+    attributes: dict | None = None,
+    offset: int = 0,
+) -> dict:
+    resource = {"service.name": service} if service else {}
+    attributes = CHAT if attributes is None else attributes
+    return {
+        "resource": {
+            "attributes": [{"key": k, "value": otlp_value(v)} for k, v in resource.items()]
+        },
+        "scopeSpans": [
+            {
+                "spans": [
+                    {
+                        "traceId": trace,
+                        "spanId": span_id,
+                        **({"parentSpanId": parent} if parent else {}),
+                        "name": name,
+                        "kind": 3,
+                        "startTimeUnixNano": str(START + offset),
+                        "endTimeUnixNano": str(START + offset + 1_000_000_000),
+                        "attributes": [
+                            {"key": k, "value": otlp_value(v)} for k, v in attributes.items()
+                        ],
+                    }
+                ]
+            }
+        ],
+    }
+
+
+def batch(*resource_spans: dict) -> bytes:
+    return json.dumps({"resourceSpans": list(resource_spans)}).encode()
+
+
+async def send(client: httpx2.AsyncClient, *resource_spans: dict) -> httpx2.Response:
+    return await client.post("/api/otel/v1/traces", content=batch(*resource_spans), headers=JSON)
+
+
+async def auto_agents(client: httpx2.AsyncClient, workspace: str) -> set[str]:
+    listed = (await client.get("/api/agents", params={"workspace": workspace})).json()
+    return {a["name"] for a in listed if ":" in a["name"]}
+
+
+async def stored_sessions(session_factory) -> dict[str, tuple[str, str | None]]:
+    async with session_factory() as session:
+        rows = await session.execute(
+            select(Span.span_id, Span.agent_id, Span.session_id).order_by(Span.span_id)
+        )
+        return {span_id: (agent_id, session_id) for span_id, agent_id, session_id in rows.all()}
+
+
+async def agent_id(session_factory, ref: str) -> int:
+    return (await AgentStore(session_factory, "default").get(ref)).id
+
+
+def path(ref: str) -> str:
+    return quote(ref, safe="@:")
+
+
+@pytest.fixture
+async def api(tmp_path, stub_judges, session_factory):
+    async with api_env(tmp_path, session_factory, FakeHarness()) as (client, _env):
+        await seed_agent(
+            session_factory,
+            "chat",
+            "admin",
+            harness_url=None,
+            trajectory_source=TrajectorySource.OTEL,
+            mapping=reference_mapping(),
+        )
+        yield client
+
+
+@pytest.fixture
+async def token(api) -> httpx2.AsyncClient:
+    minted = (await api.post("/api/workspaces/admin/tracing-tokens", json={"name": "t"})).json()
+    client = bearer(api, minted["token"])
+    yield client
+    await client.aclose()
+
+
+async def test_an_unnamed_llm_call_gets_an_auto_agent_and_its_trace_as_session(
+    api, token, session_factory, caplog
+):
+    caplog.set_level("INFO", logger="evalkit.api.otel")
+    resp = await send(token, span())
+    assert resp.status_code == 200, resp.text
+    assert await auto_agents(api, "admin") == {"demo:chat gpt-4o"}
+    auto = (await api.get(f"/api/agents/{path('demo:chat gpt-4o@admin')}")).json()
+    assert auto["trajectory_source"] == "otel" and auto["workspace_type"] == "personal"
+    mappings = (await api.get(f"/api/agents/{path('demo:chat gpt-4o@admin')}/mappings")).json()
+    assert [m["status"] for m in mappings] == ["active"]
+    assert mappings[0]["document"] == reference_mapping("gen_ai")
+    stored = await stored_sessions(session_factory)
+    assert stored["b" * 16][1] == TRACE
+    created = [r.getMessage() for r in caplog.records if "auto agent created" in r.getMessage()]
+    assert created == ["auto agent created: workspace=admin agent=demo:chat gpt-4o preset=gen_ai"]
+    assert (await send(token, span(trace="c" * 32))).status_code == 200
+    assert len([r for r in caplog.records if "auto agent created" in r.getMessage()]) == 1
+
+
+async def test_without_a_service_name_the_agent_is_unknown_and_openinference_is_detected(
+    api, token
+):
+    llm = {"openinference.span.kind": "LLM", "llm.model_name": "gpt-4o"}
+    default = span(service="unknown_service:python", name="ChatCompletion", attributes=llm)
+    assert (await send(token, default)).status_code == 200
+    ref = path("unknown:ChatCompletion@admin")
+    mappings = (await api.get(f"/api/agents/{ref}/mappings")).json()
+    assert mappings[0]["document"] == reference_mapping("openinference")
+    session = (await api.get(f"/api/agents/{ref}/sessions/{TRACE}/trajectory")).json()
+    assert session["span_count"] == 1
+
+
+async def test_a_named_llm_call_lands_on_its_agent_and_makes_no_auto_agent(
+    api, token, session_factory
+):
+    llm = {"openinference.span.kind": "LLM", "llm.model_name": "m", "evalkit.agent": "chat"}
+    assert (await send(token, span(attributes=llm))).status_code == 200
+    assert await auto_agents(api, "admin") == set()
+    stored = await stored_sessions(session_factory)
+    assert stored["b" * 16] == (await agent_id(session_factory, "chat@admin"), TRACE)
+
+
+async def test_an_agent_session_behind_an_http_root_keeps_its_session_ids(
+    api, token, session_factory
+):
+    named = {"evalkit.agent": "chat"}
+    root = span(span_id="1" * 16, name="POST /chat", attributes=named)
+    child = span(
+        span_id="2" * 16,
+        parent="1" * 16,
+        name="llm",
+        attributes={**named, "openinference.span.kind": "LLM", "session.id": "s-http"},
+        offset=1_000_000,
+    )
+    grandchild = span(
+        span_id="3" * 16,
+        parent="2" * 16,
+        name="llm",
+        attributes={**named, "openinference.span.kind": "LLM"},
+        offset=2_000_000,
+    )
+    assert (await send(token, root, child, grandchild)).status_code == 200
+    stored = await stored_sessions(session_factory)
+    assert [session for _, session in stored.values()] == [None, "s-http", "s-http"]
+
+
+async def test_spans_of_a_trace_without_its_root_join_the_agent_holding_the_trace(
+    api, token, session_factory
+):
+    llm = {"openinference.span.kind": "LLM", "evalkit.agent": "chat"}
+    root = span(span_id="1" * 16, attributes=llm)
+    assert (await send(token, root)).status_code == 200
+    child = span(span_id="2" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})
+    assert (await send(token, child)).status_code == 200
+    stored = await stored_sessions(session_factory)
+    chat = await agent_id(session_factory, "chat@admin")
+    assert stored == {"1" * 16: (chat, TRACE), "2" * 16: (chat, TRACE)}
+    assert await auto_agents(api, "admin") == set()
+    orphan = span(trace="d" * 32, span_id="4" * 16, parent="5" * 16, name="late", attributes={})
+    early = span(trace="d" * 32, span_id="6" * 16, parent="5" * 16, name="early", offset=-1_000_000)
+    assert (await send(token, orphan, early)).status_code == 200
+    assert await auto_agents(api, "admin") == {"demo:early"}
+
+
+async def test_one_trace_in_a_batch_goes_to_one_auto_agent(api, token, session_factory):
+    root = span(span_id="1" * 16)
+    child = span(span_id="2" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})
+    assert (await send(token, child, root)).status_code == 200
+    stored = await stored_sessions(session_factory)
+    auto = await agent_id(session_factory, "demo:chat gpt-4o@admin")
+    assert stored == {"1" * 16: (auto, TRACE), "2" * 16: (auto, TRACE)}
+
+
+async def test_concurrent_batches_for_one_new_name_make_one_agent(api, token, session_factory):
+    first, second = await asyncio.gather(
+        send(token, span(trace="e" * 32)), send(token, span(trace="f" * 32))
+    )
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert await auto_agents(api, "admin") == {"demo:chat gpt-4o"}
+    auto = await agent_id(session_factory, "demo:chat gpt-4o@admin")
+    assert {a for a, _ in (await stored_sessions(session_factory)).values()} == {auto}
+
+
+async def test_a_persons_unnamed_llm_call_lands_in_their_personal_workspace(api):
+    alice = await login_as(api, "alice", "password")
+    assert (await send(alice, span(service="laptop"))).status_code == 200
+    assert await auto_agents(api, "alice") == {"laptop:chat gpt-4o"}
+    assert await auto_agents(api, "admin") == set()
+    await alice.aclose()
+
+
+async def test_an_archived_auto_agent_refuses_the_batch(api, token):
+    assert (await send(token, span())).status_code == 200
+    archived = await api.post(f"/api/agents/{path('demo:chat gpt-4o@admin')}/archive")
+    assert archived.status_code == 200
+    resp = await send(token, span(trace="c" * 32))
+    assert resp.status_code == 409 and "archived" in resp.json()["detail"]
+
+
+async def test_the_app_run_pass_stores_a_single_llm_call_with_its_gauges(
+    api, token, session_factory
+):
+    assert (await send(token, span())).status_code == 200
+    api.app.state.cfg.otel.settle_seconds = 0
+    agent = await AgentStore(session_factory, "default").get("demo:chat gpt-4o@admin")
+    deps = dataclasses.replace(
+        app_run_services(api.app.state).deps("default"),
+        now=lambda: datetime.now(UTC) + timedelta(minutes=1),
+    )
+    result = await store_app_runs(deps, agent)
+    assert result.stored == 1
+    async with session_factory() as session:
+        run = (await session.scalars(select(AgentRun))).one()
+        gauges = {
+            e.name: e.value
+            for e in (
+                await session.scalars(select(Evaluation).where(Evaluation.agent_run_id == run.id))
+            ).all()
+        }
+    assert (run.kind, run.harness_run_id, run.status) == ("app", TRACE, "completed")
+    assert run.trajectory_status == "valid" and run.answer == "Paris."
+    assert gauges["gauge_input_tokens"] == 12 and gauges["gauge_output_tokens"] == 3
+    assert gauges["gauge_total_tool_calls"] == 0
+    trajectory = (await api.get(f"/api/agents/{path(agent.ref)}/runs/{TRACE}/trajectory")).json()
+    assert [s["source"] for s in trajectory["steps"]] == ["user", "agent"]

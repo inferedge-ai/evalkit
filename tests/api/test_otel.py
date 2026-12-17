@@ -236,7 +236,10 @@ async def test_foreign_workspace_unknown_agent_and_size_cap(api):
     ).status_code == 403
     assert (
         await alice.post("/api/otel/v1/traces", content=payload, headers=PROTO)
-    ).status_code == 400
+    ).status_code == 200
+    assert "unknown:evalkit.run@alice" in {
+        a["ref"] for a in (await alice.get("/api/agents")).json()
+    }
     api.app.state.cfg.otel.max_batch_bytes = 10
     own = {**PROTO, "X-Evalkit-Agent": "sdk"}
     assert (await api.post("/api/otel/v1/traces", content=payload, headers=own)).status_code == 413
@@ -355,7 +358,8 @@ async def test_span_attribute_picks_the_agent_and_the_header_is_the_default(api)
 
 async def test_every_named_agent_is_authorized_before_anything_is_stored(api):
     alice = await login_as(api, "alice", "password")
-    assert await export(alice, two_agent_payload(), PROTO) == 400
+    assert await export(alice, two_agent_payload(), PROTO) == 404
+    assert "unknown:turn@alice" not in {a["ref"] for a in (await api.get("/api/agents")).json()}
     foreign = two_agent_payload(resource_agent="sdk@admin")
     assert await export(alice, foreign, {**PROTO, "X-Evalkit-Agent": "mine"}) == 404
     assert await export(alice, otlp_payload(agent_attr="sdk@admin"), PROTO) == 403

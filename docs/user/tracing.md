@@ -49,7 +49,7 @@ with tracing.agent("support-bot"):
     support_bot.answer(question)
 ```
 
-`tracing.agent` sets the `evalkit.agent` attribute on every span started inside the block. Blocks nest, and the inner one wins. A span started outside any block takes its parent span's agent, so work handed to another thread with the trace context keeps it. The span attribute also beats the agent `register` names, so a process can name a default agent in `register` and switch to another inside a block. The name is an agent reference: a bare `billing-bot` means the agent in the token's workspace. Without `agent` in `register`, a span that still names no agent (a web framework's request span started before the block, for example) is not exported, and the SDK logs one warning. Otherwise the collector would refuse the whole batch (400), with every other agent's spans in it.
+`tracing.agent` sets the `evalkit.agent` attribute on every span started inside the block. Blocks nest, and the inner one wins. A span started outside any block takes its parent span's agent, so work handed to another thread with the trace context keeps it. The span attribute also beats the agent `register` names, so a process can name a default agent in `register` and switch to another inside a block. The name is an agent reference: a bare `billing-bot` means the agent in the token's workspace. Without `agent` in `register`, a span that still names no agent (a web framework's request span started before the block, for example) is exported as it is, and the collector stores it under an auto agent named after it (see [Single LLM calls](#single-llm-calls)).
 
 ### An existing span pipeline
 
@@ -116,8 +116,7 @@ The collector picks the agent per span: the span's `evalkit.agent` attribute fir
 
 - A tracing token writes any agent of its own workspace. A batch that names an agent in another workspace gets 403.
 - A login token writes agents in workspaces you can write to: your own, or a shared one where you are a writer.
-- The agent must exist (404 otherwise) and must not be archived (409). The collector never creates agents.
-- A span that names no agent gets 400.
+- A named agent must exist (404 otherwise) and must not be archived (409). The collector creates an agent only for spans that name none: see [Single LLM calls](#single-llm-calls).
 
 If any span of a batch is refused, the whole batch is refused.
 
@@ -148,6 +147,27 @@ When the agent runs behind FastAPI, Express or any other instrumented HTTP serve
 Pydantic AI sets its own `gen_ai.conversation.id` on its spans. Your turn span's id already wins over it in evalkit. Passing yours anyway, `agent.run(question, conversation_id=session_id)`, is optional: it keeps the ids the same in other trace tools.
 
 `evalkit traces check` warns when a session's trace root is outside the session and names the top span the session starts from.
+
+## Single LLM calls
+
+An app that calls a model directly, with no agent framework around it, can send its spans without naming an agent. Instrument the model client (OpenInference's instrumentors, or any instrumentation that writes `gen_ai.*` spans), set `service.name`, and point the exporter at the collector with a tracing token:
+
+```bash
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
+export OTEL_SERVICE_NAME=my-app
+```
+
+The collector stores spans that name no agent under an auto agent:
+
+- Its name is `<service.name>:<root span name>`, for example `my-app:ChatCompletion` or `my-app:chat gpt-4o`. Without `service.name`, or with the OpenTelemetry default `unknown_service…`, the first part is `unknown`; a root span with no name gives `unknown` too. An `@` becomes `_`, and the name stops at 150 characters.
+- The collector creates it the first time, in the tracing token's workspace. With a login token it goes to your personal workspace.
+- Its mapping starts from the `openinference` preset when any span of the batch carries `openinference.span.kind` or an `llm.*` attribute, and from `gen_ai` otherwise.
+- It is a plain OTel agent: rename it, archive it or change its mapping as for any other. While it is archived, a batch for it gets 409.
+- All the spans of one trace in a batch go to one agent, named from the trace's root span. A batch that holds spans of a trace but not its root sends them to the agent that already holds a span of that trace, or else names the agent from the earliest of them.
+- `gen_ai` span names hold the model, so a service that calls two models gets two agents. Name the agent with `evalkit.agent` to keep them together.
+
+One call is one run. A root span that the agent's mapping reads as an LLM call, with no session id, is a session of its own, whose id is the trace id. Spans under it, such as an HTTP client span, join it. This holds for named agents too. Once the session has settled, the next pass stores it as an app run (see [Stored app runs](#stored-app-runs)): its trajectory has the call's messages and one agent step with the model, tokens and answer, and its gauges are read like any other run's.
 
 ## Deployed agents
 

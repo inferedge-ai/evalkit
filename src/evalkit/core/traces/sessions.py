@@ -15,7 +15,7 @@ from evalkit.core.traces.mapping import (
     input_context,
     kind_attributes,
     mapping_for,
-    session_id_of,
+    read_session_id,
     to_esf,
 )
 from evalkit.core.traces.raw import RawSpan
@@ -129,7 +129,7 @@ class SessionBuilder:
                 "resource": {},
             }
         )
-        self._spans.append((head, esf, session_id_of(attributes, self._active_mapping)))
+        self._spans.append((head, esf, read_session_id(raw, self._active_mapping, esf)))
 
     def build(
         self,
