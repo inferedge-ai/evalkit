@@ -33,6 +33,15 @@
   in the order Account, Organization, App settings, Workspace, so Settings
   opens on Users for an admin when no package adds an Account page. Page
   addresses are unchanged.
+- **Docs:** The eval-driven-development skill's findings carry `type`
+  (`incorrect`, `incomplete`, `inefficient`, `presentation` or `security`)
+  and `severity` (`high` or `low`) in place of `verdict`. The failures in a
+  run analysis carry `type` in place of `kind`. Surface kinds drop `mcp` (a
+  tool is `tool` however it is served) and gain `infra`, `network` and
+  `llm-provider`. A surface is now defined as where a problem's root cause
+  is; the fix usually lands there. Anything that reads a finding's `verdict`
+  or a failure's `kind` from the skill's output must switch to `severity` and
+  `type`.
 
 ### Fixes
 
