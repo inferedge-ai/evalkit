@@ -160,7 +160,7 @@ export OTEL_SERVICE_NAME=my-app
 
 The collector stores spans that name no agent under an auto agent:
 
-- Its name is `<service.name>:<root span name>`, for example `my-app:ChatCompletion` or `my-app:chat gpt-4o`. Without `service.name`, or with the OpenTelemetry default `unknown_service…`, the first part is `unknown`; a root span with no name gives `unknown` too. An `@` becomes `_`, and the name stops at 150 characters.
+- Its name is `<service.name>:<root span name>`, for example `my-app:ChatCompletion` or `my-app:chat gpt-4o`. Without `service.name`, or with the OpenTelemetry default `unknown_service…`, the first part is `unknown`; a root span with no name gives `unknown` too. An `@` or `/` becomes `_`, and the name stops at 150 characters.
 - The collector creates it the first time, in the tracing token's workspace. With a login token it goes to your personal workspace.
 - Its mapping starts from the `openinference` preset when any span of the batch carries `openinference.span.kind` or an `llm.*` attribute, and from `gen_ai` otherwise.
 - It is a plain OTel agent: rename it, archive it or change its mapping as for any other. While it is archived, a batch for it gets 409.
