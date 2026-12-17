@@ -449,6 +449,27 @@ test.each([
   },
 );
 
+test("with password login off and no wrapper's pages, an admin opens Settings on Workspaces", async () => {
+  wrapper.accountSettings = [];
+  wrapper.organizationSettings = [];
+  let answerProviders: (answer: Response) => void = () => {};
+  const providers = new Promise<Response>((resolve) => {
+    answerProviders = resolve;
+  });
+  setSessionForTest(null);
+  stubServer((url) =>
+    url.endsWith("/api/auth/providers") ? providers : undefined,
+  );
+  openApp(admin, "/settings");
+  await screen.findByRole("link", { name: "Back to evalkit" });
+  answerProviders(Response.json({ password: "none", oidc: null }));
+  expect(
+    await screen.findByRole("heading", { name: "Workspaces" }),
+  ).toBeInTheDocument();
+  expect(where()).toBe("/settings/workspaces");
+  expect(sections()).toEqual(["App settings", "Workspace"]);
+});
+
 test("with password login for admins, an admin opens the Users page from the sidebar and ⌘K", async () => {
   stubPasswordLogin(200, "admin");
   openApp(admin, "/settings/users");

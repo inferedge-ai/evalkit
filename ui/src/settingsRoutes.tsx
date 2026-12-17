@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import type { ReactNode } from "react";
 import { Navigate, Route, useParams } from "react-router-dom";
+import { usePasswordLogin } from "./auth/oidc";
 import { LlmProvidersPage } from "./pages/LlmProvidersPage";
 import { TraceSourcesPage } from "./pages/TraceSourcesPage";
 import { UsersAdminPage } from "./pages/UsersAdmin";
@@ -17,6 +18,8 @@ function ResetOnWorkspaceSwitch({ children }: { children: ReactNode }) {
 
 function FirstSettingsPage() {
   const [first] = useSettingsSections();
+  // Until it's known, the list may start with a Users page the server doesn't have.
+  if (usePasswordLogin() === undefined) return null;
   return <Navigate to={first.items[0].to} replace />;
 }
 
