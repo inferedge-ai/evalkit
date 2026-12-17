@@ -267,9 +267,9 @@ function RevokeDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Revoke {row?.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            Spans sent with <span className="font-mono">{row?.prefix}…</span>{" "}
-            are refused from now on. Deployments that use it stop sending
-            traces.
+            Deployments that use{" "}
+            <span className="font-mono">{row?.prefix}…</span> keep sending
+            spans, but the collector answers 401 and stores none of them.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
