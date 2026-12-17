@@ -353,7 +353,7 @@ async def _resolve_unnamed(
         else:
             rejected += len(group)
     if rejected:
-        LOGGER.info(
+        LOGGER.warning(
             "otel spans refused: workspace=%s spans=%s reason=no agent and no llm span",
             ws.name,
             rejected,

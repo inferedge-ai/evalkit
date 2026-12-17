@@ -210,7 +210,7 @@ Use a tracing token for any exporter outside the process that calls `run_experim
 
 Older agent tokens, each bound to one agent, keep working until they are removed. No command mints them. Find them with `evalkit tokens list --legacy`, move each deployment to a tracing token, then revoke the old one with `evalkit tokens revoke <id> --legacy`.
 
-The collector logs every refused export as `otel export rejected` with the status, the reason (`expired token`, `invalid token`, `unknown agent`, `forbidden`, `too large`, `malformed`) and the agent. Spans refused through partial success are logged at INFO, once per batch, as `otel spans refused` with the workspace and the count. OpenTelemetry exporters only log a failed export on their side, so a silent agent is worth checking in both logs.
+The collector logs every refused export as `otel export rejected` with the status, the reason (`expired token`, `invalid token`, `unknown agent`, `forbidden`, `too large`, `malformed`) and the agent. Spans refused through partial success are logged as a warning, once per batch, as `otel spans refused` with the workspace and the count. OpenTelemetry exporters only log a failed export on their side, so a silent agent is worth checking in both logs.
 
 ## Size limits and large spans
 
