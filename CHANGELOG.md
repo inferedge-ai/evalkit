@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Before you upgrade
+
+- **Extending evalkit:** Add `styles.css` to your extensions folder; an empty
+  file will do, and `vite build` fails without it. evalkit's stylesheet
+  imports it after Tailwind, shadcn's variants and the fonts, so the
+  package's own CSS, such as a component library's `@source` and `@theme`
+  rules, goes there and joins evalkit's Tailwind build.
+
+### Features
+
+- **Extending evalkit:** `UiExtensions` takes `workspaceSettings`, optional:
+  Settings pages listed in the Workspace section after the workspace's own,
+  at `/settings/<name>`, for everyone who can open Settings. Names are
+  claimed after `accountSettings` and before `organizationSettings`.
+- **Extending evalkit:** `useTheme` also returns `choice` (`system`,
+  `light` or `dark`, a `ThemeChoice`) and `setChoice`.
+- **Web UI:** The account menu offers System, Light and Dark instead of a
+  Dark mode or Light mode item. Everyone starts on System, which follows the
+  operating system's setting as it changes, including people who switched
+  theme in an earlier version; a theme picked from the menu is kept.
+
+### Improvements
+
+- **Web UI:** Settings pages sit in a centred column, with each page's title
+  and buttons at the top of the column instead of a bar across the page.
+- **Web UI:** Settings has an App settings section for admins, with
+  Workspaces, LLM providers and Trace sources, which were under Organization.
+  Organization keeps Users and the pages a package adds. The sections are now
+  in the order Account, Organization, App settings, Workspace, so Settings
+  opens on Users for an admin when no package adds an Account page. Page
+  addresses are unchanged.
 - **Docs:** The eval-driven-development skill's findings carry `type`
   (`incorrect`, `incomplete`, `inefficient`, `presentation` or `security`)
   and `severity` (`high` or `low`) in place of `verdict`. The failures in a
@@ -11,6 +42,16 @@
   is; the fix usually lands there. Anything that reads a finding's `verdict`
   or a failure's `kind` from the skill's output must switch to `severity` and
   `type`.
+
+### Fixes
+
+- **Web UI:** Switching workspace while on one of the workspace's Settings
+  pages opens that page afresh for the new workspace. Before, a form or
+  dialog opened for the old workspace stayed open, with what had been typed
+  into it.
+- **Web UI:** In dark mode, checkboxes, text fields, selects and switches
+  show on a muted or highlighted row. Their outline was the same gray as the
+  row, so an unticked checkbox on a striped table row couldn't be seen.
 
 ## 0.11.0
 
