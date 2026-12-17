@@ -14,6 +14,16 @@ import type {
 import { CopyButton } from "../lib/ui";
 import { useMe } from "../shell/capabilities";
 import { Empty } from "@/components/widgets/Empty";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -203,16 +213,8 @@ function TokenRow({
 }: {
   row: TracingTokenInfo;
   canEdit: boolean;
-  onRevoke: (row: TracingTokenInfo) => Promise<void>;
+  onRevoke: (row: TracingTokenInfo) => void;
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const [revoking, setRevoking] = useState(false);
-  const revoke = async () => {
-    setRevoking(true);
-    await onRevoke(row);
-    setRevoking(false);
-  };
-  const label = `${row.prefix}…`;
   return (
     <div className={`row ${TOKEN_COLUMNS}`}>
       <span className="flex min-w-0 flex-col">
@@ -221,43 +223,67 @@ function TokenRow({
           <span className="row-meta truncate">{row.description}</span>
         )}
       </span>
-      <span className="font-mono text-xs">{label}</span>
+      <span className="font-mono text-xs">{row.prefix}…</span>
       <span className="row-meta whitespace-nowrap">
         by {row.created_by} {fmtWhen(row.created_at) ?? ""}
       </span>
       <span className="row-meta whitespace-nowrap">
         last used {fmtWhen(row.last_used_at) ?? "never"}
       </span>
-      {canEdit && !confirming ? (
-        <Button variant="outline" size="sm" onClick={() => setConfirming(true)}>
+      {canEdit ? (
+        <Button variant="outline" size="sm" onClick={() => onRevoke(row)}>
           revoke
         </Button>
       ) : (
         <span />
       )}
-      {canEdit && confirming && (
-        <span className="col-span-full flex flex-wrap items-center justify-end gap-2">
-          <span className="text-xs text-err-text">
-            Revoke {label}? Spans sent with it are refused from now on.
-          </span>
-          <Button
+    </div>
+  );
+}
+
+function RevokeDialog({
+  row,
+  onClose,
+  onRevoke,
+}: {
+  row: TracingTokenInfo | null;
+  onClose: () => void;
+  onRevoke: (row: TracingTokenInfo) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const revoke = async () => {
+    if (!row || busy) return;
+    setBusy(true);
+    await onRevoke(row);
+    setBusy(false);
+    onClose();
+  };
+  return (
+    <AlertDialog
+      open={row !== null}
+      onOpenChange={(open) => !open && onClose()}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Revoke {row?.name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Spans sent with <span className="font-mono">{row?.prefix}…</span>{" "}
+            are refused from now on. Deployments that use it stop sending
+            traces.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
             variant="destructive"
-            size="sm"
-            disabled={revoking}
+            disabled={busy}
             onClick={() => void revoke()}
           >
             Revoke
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setConfirming(false)}
-          >
-            Cancel
-          </Button>
-        </span>
-      )}
-    </div>
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -267,6 +293,7 @@ export function TracingTokensTab({ ws }: { ws: WorkspaceInfo }) {
   const listed = useApi<TracingTokenInfo[]>(base);
   const rows = listed.data;
   const [creating, setCreating] = useState(false);
+  const [revoking, setRevoking] = useState<TracingTokenInfo | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const error = actionError ?? listed.error?.message ?? null;
   const readOnlyReason = getReadOnlyReason(me, ws);
@@ -336,11 +363,16 @@ export function TracingTokensTab({ ws }: { ws: WorkspaceInfo }) {
               key={row.id}
               row={row}
               canEdit={canEdit}
-              onRevoke={revoke}
+              onRevoke={setRevoking}
             />
           ))}
         </Card>
       )}
+      <RevokeDialog
+        row={revoking}
+        onClose={() => setRevoking(null)}
+        onRevoke={revoke}
+      />
       {creating && (
         <NewTokenDialog ws={ws} onClose={() => setCreating(false)} />
       )}

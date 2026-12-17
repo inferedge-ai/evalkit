@@ -108,15 +108,22 @@ test("a writer creates a token and sees it once with the OTel variables", async 
   );
 });
 
-test("revoking asks inline first, and cancel sends nothing", async () => {
+test("revoking asks in a dialog first, and cancel sends nothing", async () => {
   const writes = open(["writer"], [prod]);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "revoke" }));
-  expect(screen.getByText(/Revoke ekt_a1B2c3d4…\?/)).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "Revoke finagent prod?",
+  });
+  expect(within(dialog).getByText("ekt_a1B2c3d4…")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+  );
   expect(writes).toEqual([]);
   await user.click(screen.getByRole("button", { name: "revoke" }));
-  await user.click(screen.getByRole("button", { name: "Revoke" }));
+  const again = await screen.findByRole("alertdialog");
+  await user.click(within(again).getByRole("button", { name: "Revoke" }));
   await waitFor(() =>
     expect(writes).toEqual([
       {
@@ -125,6 +132,9 @@ test("revoking asks inline first, and cancel sends nothing", async () => {
         body: null,
       },
     ]),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
   );
 });
 
