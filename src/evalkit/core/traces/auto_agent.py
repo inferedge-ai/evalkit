@@ -12,7 +12,7 @@ def build_auto_agent_name(root: RawSpan) -> str:
     if not service or service.startswith(OTEL_DEFAULT_SERVICE):
         service = UNKNOWN
     span_name = root.name.strip() or UNKNOWN
-    return f"{service}:{span_name}".replace("@", "_")[:MAX_NAME_LENGTH]
+    return f"{service}:{span_name}".replace("@", "_").replace("/", "_")[:MAX_NAME_LENGTH]
 
 
 def find_root(spans: list[RawSpan]) -> RawSpan | None:

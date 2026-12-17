@@ -22,9 +22,11 @@ def test_the_name_is_service_and_root_span_name_with_unknown_fallbacks():
     assert build_auto_agent_name(raw({}, name="  ", resource={"service.name": "d"})) == "d:unknown"
 
 
-def test_the_name_never_holds_an_at_sign_and_fits_the_column():
+def test_the_name_never_holds_an_at_sign_or_a_slash_and_fits_the_column():
     spaced = raw({}, name="call@model", resource={"service.name": "me@corp"})
     assert build_auto_agent_name(spaced) == "me_corp:call_model"
+    routed = raw({}, name="POST /v1/chat", resource={"service.name": "api"})
+    assert build_auto_agent_name(routed) == "api:POST _v1_chat"
     assert len(build_auto_agent_name(raw({}, name="n" * 300))) == 150
 
 
