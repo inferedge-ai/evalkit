@@ -10,7 +10,7 @@ With an evalkit login token (`evalkit login` stores it in `~/.evalkit/config.tom
 claude mcp add --transport http evalkit {{origin}}/mcp --header "Authorization: Bearer $EVALKIT_TOKEN"
 ```
 
-Only login tokens work here: agent tokens (`evalkit tokens create`) and download tickets are refused.
+Only login tokens work here: tracing tokens (`evalkit tokens create`), older agent tokens and download tickets are refused.
 
 With single sign-on configured (`auth.oidc`, see [Single sign-on](sso.md)),
 MCP clients that speak OAuth (Claude, Cursor, Codex) connect with the URL

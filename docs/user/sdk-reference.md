@@ -158,7 +158,7 @@ Same arguments and result as `evaluate_experiment`. The arguments after
 
 ```python
 def register(
-    agent: str,
+    agent: str | None = None,
     only: Callable[[Any], bool] | None = None,
 ) -> None:
 ```
@@ -166,15 +166,35 @@ def register(
 Send this process's OpenTelemetry spans to the evalkit server.
 
 Adds an exporter to the global tracer provider, or creates one when none is set.
-Call it after your own tracing setup, so it joins your provider. Spans go to the
-server you logged in to (or `EVALKIT_SERVER_URL`) with the agent token in
-`EVALKIT_OTEL_TOKEN` (`evalkit tokens create --agent <agent>`); a person's login
+Call it after your own tracing setup, so it joins your provider. Spans go to
+`OTEL_EXPORTER_OTLP_ENDPOINT` (or `EVALKIT_SERVER_URL`, or the server you logged
+in to) with the tracing token in `OTEL_EXPORTER_OTLP_HEADERS`
+(`Authorization=Bearer%20<token>`) or `EVALKIT_OTEL_TOKEN`. Mint one with
+`evalkit tokens create --workspace <workspace> --name <name>`. A person's login
 is not accepted, because it expires under a long-running process.
 
 **Args**
 
-- `agent` (`str`): The agent the spans belong to, e.g. `myagent` or `myagent@dev`.
+- `agent` (`str | None`): The agent every span belongs to, e.g. `myagent` or `myagent@dev`. Leave it out when the process runs several agents, and wrap each agent's work in `tracing.agent(name)`.
 - `only` (`Callable[[Any], bool] | None`): Export only the spans this function returns `True` for.
+
+### tracing.agent
+
+```python
+def agent(
+    name: str,
+) -> Iterator[None]:
+```
+
+Tag every span started inside the block with the agent it belongs to.
+
+One process can run several agents and export with one tracing token: wrap each
+agent's work in its own block. Spans get the `evalkit.agent` attribute, which the
+server reads before the agent `register` names. Blocks nest; the inner one wins.
+
+**Args**
+
+- `name` (`str`): The agent, e.g. `support-bot` (an agent in the token's workspace) or `support-bot@dev`.
 
 ## Evaluators
 

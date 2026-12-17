@@ -81,4 +81,4 @@ export EVALKIT_TIMEOUT=300
 It covers calls to the evalkit server only. The server's own calls to an agent's harness keep their fixed limits, and so does `evalkit harness check`.
 
 The SDK uses the same login and the same variables. A deployed agent that
-only exports traces uses an agent token; see [Tracing](tracing.md).
+only exports traces uses a tracing token; see [Tracing](tracing.md#tracing-tokens).

@@ -50,7 +50,7 @@ sequenceDiagram
 - `users set-password alice` sets a new password and signs alice out everywhere.
 - Users are never deleted:
   - Archiving revokes their login tokens, blocks login and archives their personal workspace.
-  - Agent tokens they minted keep working: they belong to the agent.
+  - Tracing tokens they minted keep working: they belong to the workspace.
   - The username stays reserved.
   - Data they created (datasets, experiments, review events, comments) stays and still shows their username.
 - Every user can read every workspace. Only the owner writes a personal workspace; admins cannot write other users' personal workspaces.

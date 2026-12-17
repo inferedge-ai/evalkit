@@ -69,7 +69,8 @@ Use this vocabulary everywhere — code, specs, PRs, UI copy.
 | Code-driven agent | An agent without a `harness_url`: the client's own code invokes it, through the task `run_experiment` calls. Only SDK runs can run it. The agent is the client's, not evalkit's. |
 | Task | The client's Python function `run_experiment` calls once per case and repetition. Takes the case input, returns the answer. |
 | Collector | The server endpoint that receives OTel spans over OTLP/HTTP (`/api/otel/v1/traces`). |
-| Agent token | A bearer token bound to one agent and scoped to the collector only, for deployed agents that cannot carry a person's token. |
+| Tracing token | A bearer token bound to one workspace and scoped to the collector only, for deployed agents that cannot carry a person's token. Any agent of the workspace exports with it; each span names its agent (`evalkit.agent`). Has a name, an optional description and a visible prefix (`ekt_…`). Writers of the workspace mint and revoke it (`evalkit tokens create --workspace`, Settings → Workspace → Tracing tokens). |
+| Agent token | The older collector token bound to one agent (`auth_tokens` kind `agent`). No longer minted; existing ones keep exporting until they are removed. |
 | Raw span | A span exactly as the collector received it, stored verbatim in the `spans` table. |
 | ESF | evalkit span format: the normalized span model (`EsfSpan`) every raw span is mapped into before conversion to ATIF. |
 | Mapping | A per-agent JSON document that says which span attribute holds each ESF field, plus `answer` and `exclude_spans`. Every OTel agent has one, versioned draft → active → retired. The package ships presets to start from (`core/traces/mapping_presets/`, `evalkit traces mapping presets`): `openinference`, `gen_ai` and one per popular framework. |

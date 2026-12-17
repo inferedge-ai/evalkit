@@ -161,8 +161,8 @@ the UI, the CLI and MCP hosts only request the scopes listed there.
   CI machine client request them at the IdP. It does not ask for the rest of
   `scopes`, because IdPs such as Okta refuse `openid` and `offline_access`
   there.
-- Password login tokens and agent tokens are not checked. An empty list (the
-  default) turns the check off.
+- Password login tokens, tracing tokens and older agent tokens are not
+  checked. An empty list (the default) turns the check off.
 
 ### Several organisations
 
@@ -205,7 +205,7 @@ subject are promoted and demoted as before. Unset (the default),
 registration never changes the flag, and admins are promoted with `evalkit
 users promote`. An admin's powers stay inside their tenant: users,
 workspaces and members, LLM providers and the default judge, trace sources
-and agent tokens of that tenant only.
+and tracing tokens of that tenant only.
 
 `mcp.oauth` is gone: `/mcp` verifies tokens with the same settings as `/api`,
 and an IdP token is an evalkit user there too.

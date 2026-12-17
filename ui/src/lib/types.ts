@@ -29,6 +29,21 @@ export interface MemberRow {
   created_at: string;
 }
 
+export interface TracingTokenInfo {
+  id: number;
+  workspace: string;
+  name: string;
+  description: string | null;
+  prefix: string;
+  created_by: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface CreatedTracingToken extends TracingTokenInfo {
+  token: string;
+}
+
 export interface UserRow {
   id: number;
   username: string;

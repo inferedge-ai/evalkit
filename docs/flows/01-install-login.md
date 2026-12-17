@@ -104,6 +104,6 @@ sequenceDiagram
 - No stored login and no `EVALKIT_SERVER_URL`: "no server configured — run `evalkit login` for hosted evalkit, `evalkit login --url <url>` for another server, or set EVALKIT_SERVER_URL".
 - Archived user: login gives 401 "user is archived". Archiving also revokes their login tokens.
 - Expired token: 401 "token expired". Unknown token: 401 "invalid token".
-- An agent token (see flow 12) used on any API other than the collector: 403 "agent tokens may only export traces".
+- A tracing token (see flow 12) used on any API other than the collector: 401. An older agent token there: 403 "agent tokens may only export traces".
 - `update` checksum mismatch: "checksum mismatch: server says …, downloaded …".
 - `update` cannot tell how the CLI was installed: it saves the wheel and prints the `uv tool` and `pipx` commands to run.

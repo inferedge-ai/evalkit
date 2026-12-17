@@ -16,7 +16,40 @@ from evalkit.sdk import tracing
 tracing.register(agent="myagent-sdk")
 ```
 
-`register` adds an exporter for this server to your global tracer provider, creating one if none is set. Your existing exporters keep running. The exporter carries an `X-Evalkit-Agent` header, which names the agent on the server; the `evalkit.agent` resource attribute is only set when `register` creates the provider itself. It reads the server URL from `EVALKIT_SERVER_URL` or your `evalkit login`, and the token from `EVALKIT_OTEL_TOKEN`, an agent token (`evalkit tokens create --agent <agent>`); a login token is not accepted, because it expires under a long-running process.
+`register` adds an exporter for this server to your global tracer provider, creating one if none is set. Your existing exporters keep running. The exporter carries an `X-Evalkit-Agent` header, which names the agent on the server; the `evalkit.agent` resource attribute is only set when `register` creates the provider itself.
+
+`register` needs a tracing token (see [Tracing tokens](#tracing-tokens)); a login token is not accepted, because it expires under a long-running process. It reads the token and the server from the environment:
+
+| What | Read from, first match wins |
+| -- | -- |
+| Token | `EVALKIT_OTEL_TOKEN`, then `Authorization=Bearer%20<token>` in `OTEL_EXPORTER_OTLP_TRACES_HEADERS` or `OTEL_EXPORTER_OTLP_HEADERS` |
+| Endpoint | `EVALKIT_SERVER_URL` plus `/api/otel/v1/traces`, then `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` as is, then `OTEL_EXPORTER_OTLP_ENDPOINT` plus `/v1/traces`, then the server of your `evalkit login` |
+
+So the two standard OpenTelemetry variables are enough:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel
+export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'
+```
+
+Write the space after `Bearer` as `%20`: OpenTelemetry reads header variables URL-encoded, and the Python SDK drops a header with a raw space, with only a warning.
+
+### One process, several agents
+
+One tracing token covers every agent of its workspace. When one process runs several agents, call `register` once with no agent, and wrap each agent's work in `tracing.agent`:
+
+```python
+from evalkit.sdk import tracing
+
+tracing.register()
+
+with tracing.agent("billing-bot"):
+    billing_bot.answer(question)
+with tracing.agent("support-bot"):
+    support_bot.answer(question)
+```
+
+`tracing.agent` sets the `evalkit.agent` attribute on every span started inside the block. Blocks nest, and the inner one wins. The span attribute also beats the agent `register` names, so a process can name a default agent in `register` and switch to another inside a block. The name is an agent reference: a bare `billing-bot` means the agent in the token's workspace. Without `agent` in `register` and outside any block, a span names no agent, and the collector refuses its batch (400).
 
 ### An existing span pipeline
 
@@ -31,7 +64,7 @@ provider.add_span_processor(processor)              # what register does for you
 headers = tracing.headers(agent="myagent-sdk")      # the same headers, for an exporter you build yourself
 ```
 
-All three resolve the server and token the same way `register` does. `processor` also stamps the run's `session.id` and `evalkit.*` attributes on spans that start under a task call (or under `tracing.eval_run`, below).
+All three resolve the server and token the same way `register` does. `agent` is optional in each: leave it out and name the agent with `tracing.agent` blocks. `processor` also stamps the run's `session.id` and `evalkit.*` attributes on spans that start under a task call (or under `tracing.eval_run`, below).
 
 Spans handed straight to a processor or exporter, for example by a bridge that converts another tool's spans, never pass through the provider, so `register` cannot see them. Hand them to `tracing.processor(...)` too: give the bridge that processor, or one processor that fans out to all of yours and evalkit's (OpenTelemetry's `SynchronousMultiSpanProcessor`). Those spans are already finished, so `processor` cannot stamp them: the bridge copies `session.id` onto each span it converts. How eval-only export treats them is below.
 
@@ -69,15 +102,24 @@ Around every task call the SDK opens a root span named `evalkit.run` with `sessi
 
 ## From any OpenTelemetry SDK
 
-Point the exporter at the collector and name the agent, either with a header or an attribute:
+Point the exporter at the collector with a tracing token (see [Tracing tokens](#tracing-tokens)), and name the agent with an attribute or a header:
 
 ```bash
-export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
-export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <token>,X-Evalkit-Agent=myagent"
-export OTEL_RESOURCE_ATTRIBUTES="evalkit.agent=myagent"   # alternative to the header
+export OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel
+export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'
+export OTEL_RESOURCE_ATTRIBUTES="evalkit.agent=myagent"
 ```
 
-The collector picks the agent per span: the span's `evalkit.agent` attribute first, then the resource's, then the `X-Evalkit-Agent` header. One process that serves several agents can therefore share one exporter and set `evalkit.agent` on each agent's spans. The value is an agent reference (`myagent` or `myagent@workspace`). Every agent a batch names is checked as if it came in the header: an agent token writes only its own agent, a login token only agents in workspaces you can write to (your own, or a shared one where you are a writer). If any span names an agent the token may not write, the whole batch is refused.
+The SDK adds `/v1/traces` to `OTEL_EXPORTER_OTLP_ENDPOINT`. To set the full URL instead, use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces`. Write the space after `Bearer` as `%20`: header variables are URL-encoded. To name the agent with the header instead of the resource attribute, add it to the same variable: `'Authorization=Bearer%20<token>,X-Evalkit-Agent=myagent'`.
+
+The collector picks the agent per span: the span's `evalkit.agent` attribute first, then the resource's, then the `X-Evalkit-Agent` header. One process that serves several agents can therefore share one exporter and set `evalkit.agent` on each agent's spans. The value is an agent reference (`myagent` or `myagent@workspace`); with a tracing token, a bare name means the agent in the token's workspace. Every agent a batch names is checked:
+
+- A tracing token writes any agent of its own workspace. A batch that names an agent in another workspace gets 403.
+- A login token writes agents in workspaces you can write to: your own, or a shared one where you are a writer.
+- The agent must exist (404 otherwise) and must not be archived (409). The collector never creates agents.
+- A span that names no agent gets 400.
+
+If any span of a batch is refused, the whole batch is refused.
 
 Put the session id on the outermost span of each turn, in the attribute your mapping's `session_id` rule names (`session.id` in the `openinference` preset, `gen_ai.conversation.id` in `gen_ai`). Each span belongs to the session of its outermost ancestor that carries one, even when the span carries a session attribute of its own. A span with no such ancestor keeps its own session. So a root span with a session sets the session for the whole trace, and a root span without one (an HTTP server's request span) does not matter.
 
@@ -109,15 +151,38 @@ Pydantic AI sets its own `gen_ai.conversation.id` on its spans. Your turn span's
 
 ## Deployed agents
 
-A service cannot carry a person's token. Mint an agent token, bound to one agent and valid only for the collector:
+A service cannot carry a person's login. It exports with a tracing token instead.
+
+### Tracing tokens
+
+A tracing token belongs to one workspace. Any agent of that workspace may export spans with it, so one deployment needs one token however many agents it runs. The token works only on the collector: every other route and `/mcp` answer 401. It never expires; a writer of the workspace revokes it when it is no longer needed.
+
+A writer of the workspace mints one, from the CLI or the web UI. Your personal workspace is the default:
 
 ```bash
-evalkit tokens create --agent ouragent@dev     # needs writer on dev
-evalkit tokens list
-evalkit tokens revoke <id>
+evalkit tokens create --workspace dev --name "ouragent prod" --description "prod cluster"
+evalkit tokens list --workspace dev
+evalkit tokens revoke <id> --workspace dev
 ```
 
-Set it on the deployment as `EVALKIT_OTEL_TOKEN` next to `EVALKIT_SERVER_URL`; `tracing.register`, `tracing.exporter` and `tracing.processor` require the token. For a non-Python exporter put it in `OTEL_EXPORTER_OTLP_HEADERS`. Use an agent token for any exporter outside the process that calls `run_experiment` too, even on your laptop: the login token expires under a long-running worker.
+In the web UI, open Settings › Workspace › Tracing tokens and click New token. Give it a name that says where it runs; the description is optional. Names are unique among a workspace's live tokens.
+
+`create` prints the token once, with what to set on the deployment:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel
+OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20ekt_...'
+```
+
+Copy it then: no command or page shows it again. Tokens start with `ekt_`. `tokens list` and the Tracing tokens tab show each token's name, its first 12 characters (`ekt_a1B2c3d4…`), who made it, when, and when it was last used.
+
+- Anyone who can read the workspace sees its tokens. Only its writers mint and revoke them, and any writer may revoke any token of the workspace.
+- A token belongs to the workspace, not to the person who made it. It keeps working when they leave the workspace or their user is archived.
+- A revoked token gets 401 on its next export. An archived workspace's token gets 409.
+
+Use a tracing token for any exporter outside the process that calls `run_experiment` too, even on your laptop: the login token expires under a long-running worker.
+
+Older agent tokens, each bound to one agent, keep working until they are removed. No command mints them. Find them with `evalkit tokens list --legacy`, move each deployment to a tracing token, then revoke the old one with `evalkit tokens revoke <id> --legacy`.
 
 The collector logs every refused export as `otel export rejected` with the status, the reason (`expired token`, `invalid token`, `unknown agent`, `forbidden`, `too large`, `malformed`) and the agent. OpenTelemetry exporters only log a failed export on their side, so a silent agent is worth checking in both logs.
 
@@ -163,7 +228,7 @@ exporters:
     traces_endpoint: {{origin}}/api/otel/v1/traces
     headers:
       Authorization: Bearer ${env:EVALKIT_OTEL_TOKEN}
-      X-Evalkit-Agent: ouragent@dev
+      X-Evalkit-Agent: ouragent
 service:
   pipelines:
     traces:
@@ -307,7 +372,7 @@ evalkit agents edit myagent --trace-source phoenix --project myagent
   project the source does not have, a bad filter, or a source that does not
   answer is refused. Only OTel agents take a trace source.
 - Every SDK run and harness run of the agent then pulls its session from the
-  store, with no `tracing.register` and no agent token. `evalkit traces import`
+  store, with no `tracing.register` and no tracing token. `evalkit traces import`
   and the Import tab read the same source, project and filter.
 - The session id: the SDK opens its `evalkit.run` span on your process's
   global tracer provider, which is the agent's own. An agent that runs in the

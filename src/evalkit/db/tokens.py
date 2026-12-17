@@ -19,6 +19,25 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+TRACING_TOKEN_MARKER = "ekt_"
+TRACING_PREFIX_LENGTH = 12
+
+
+class DuplicateTokenName(Exception):
+    pass
+
+
+class TracingTokenRecord(BaseModel):
+    id: int
+    workspace: str
+    name: str
+    description: str | None
+    prefix: str
+    created_by: str
+    created_at: datetime
+    last_used_at: datetime | None
+
+
 class AgentTokenRecord(BaseModel):
     id: int
     agent: str
@@ -122,3 +141,92 @@ class AgentTokens:
             )
             await session.commit()
         return bool(result.rowcount)
+
+
+class TracingTokens:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession], tenant_id: str):
+        self._sessions = session_factory
+        self._tenant_id = tenant_id
+
+    def _session(self):
+        return tenant_session(self._sessions, self._tenant_id)
+
+    def _select_live(self):
+        return (
+            select(models.TracingToken, models.Workspace.name, models.User.username)
+            .join(models.Workspace, models.Workspace.id == models.TracingToken.workspace_id)
+            .join(models.User, models.User.id == models.TracingToken.created_by)
+            .where(models.TracingToken.revoked_at.is_(None))
+        )
+
+    async def create(
+        self, *, workspace_id: int, name: str, description: str | None, user_id: int
+    ) -> tuple[str, TracingTokenRecord]:
+        token = TRACING_TOKEN_MARKER + secrets.token_urlsafe(32)
+        async with self._session() as session:
+            taken = await session.scalar(
+                select(models.TracingToken.id).where(
+                    models.TracingToken.workspace_id == workspace_id,
+                    models.TracingToken.name == name,
+                    models.TracingToken.revoked_at.is_(None),
+                )
+            )
+            if taken is not None:
+                raise DuplicateTokenName(name)
+            row = models.TracingToken(
+                workspace_id=workspace_id,
+                name=name,
+                description=description,
+                prefix=token[:TRACING_PREFIX_LENGTH],
+                token_hash=token_hash(token),
+                created_by=user_id,
+            )
+            session.add(row)
+            await session.commit()
+            found = (
+                await session.execute(self._select_live().where(models.TracingToken.id == row.id))
+            ).one()
+        return token, _build_tracing_record(*found)
+
+    async def list(self, *, workspace_id: int) -> list[TracingTokenRecord]:
+        async with self._session() as session:
+            rows = (
+                await session.execute(
+                    self._select_live()
+                    .where(models.TracingToken.workspace_id == workspace_id)
+                    .order_by(models.TracingToken.id)
+                )
+            ).all()
+        return [_build_tracing_record(*row) for row in rows]
+
+    async def revoke(self, token_id: int, *, workspace_id: int, revoked_by: int) -> bool:
+        async with self._session() as session:
+            result = cast(
+                CursorResult,
+                await session.execute(
+                    update(models.TracingToken)
+                    .where(
+                        models.TracingToken.id == token_id,
+                        models.TracingToken.workspace_id == workspace_id,
+                        models.TracingToken.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=datetime.now(UTC), revoked_by=revoked_by)
+                ),
+            )
+            await session.commit()
+        return bool(result.rowcount)
+
+
+def _build_tracing_record(
+    row: models.TracingToken, workspace: str, username: str
+) -> TracingTokenRecord:
+    return TracingTokenRecord(
+        id=row.id,
+        workspace=workspace,
+        name=row.name,
+        description=row.description,
+        prefix=row.prefix,
+        created_by=username,
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+    )

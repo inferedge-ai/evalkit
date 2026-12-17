@@ -12,7 +12,7 @@ from evalkit.db.workspaces import WorkspaceStore
 from tests.api.native_api import api_env
 from tests.api.test_mcp import call
 from tests.api.test_otel import PROTO, otlp_payload, reference_mapping
-from tests.identity import seed_agent
+from tests.identity import mint_agent_token, seed_agent
 from tests.native import start
 
 
@@ -110,17 +110,22 @@ async def test_evaluations_for_another_tenants_run_do_not_leak_the_experiment(
         assert detail == f"unknown experiment run: {run_id}"
 
 
-async def test_another_tenants_admin_cannot_revoke_an_agent_token(
+async def test_another_tenants_admin_cannot_revoke_a_token(
     tmp_path, session_factory, raw_session_factory
 ):
     async with api_env(tmp_path, session_factory) as (client, env):
-        created = await client.post("/api/tokens", json={"agent": "fake@canonical"})
-        assert created.status_code == 200, created.text
-        token_id = created.json()["id"]
+        token_id = (await mint_agent_token(session_factory, "fake@canonical"))["id"]
         other = await _second_tenant(client, raw_session_factory)
         assert (await other.delete(f"/api/tokens/{token_id}")).status_code == 404
         assert token_id in [t["id"] for t in (await client.get("/api/tokens")).json()]
         assert (await other.get("/api/tokens")).json() == []
+        path = "/api/workspaces/canonical/tracing-tokens"
+        created = await client.post(path, json={"name": "prod"})
+        assert created.status_code == 200, created.text
+        tracing_id = created.json()["id"]
+        assert (await other.delete(f"{path}/{tracing_id}")).status_code == 404
+        assert [t["id"] for t in (await client.get(path)).json()] == [tracing_id]
+        assert (await other.get(path)).json() == []
 
 
 async def test_list_endpoints_show_only_the_callers_tenant(
@@ -154,7 +159,7 @@ async def test_mcp_tools_see_only_the_callers_tenant(
     assert theirs["meta"]["count"] == 0
 
 
-async def test_a_second_tenants_agent_token_exports_only_to_its_own_agent(
+async def test_a_second_tenants_tracing_token_exports_only_to_its_own_agent(
     tmp_path, session_factory, raw_session_factory
 ):
     async with api_env(tmp_path, session_factory) as (client, env):
@@ -168,8 +173,14 @@ async def test_a_second_tenants_agent_token_exports_only_to_its_own_agent(
             mapping=reference_mapping(),
             tenant_id="tenant-2",
         )
-        token = (await other.post("/api/tokens", json={"agent": "traced@canonical"})).json()
-        headers = {**PROTO, "Authorization": f"Bearer {token['token']}"}
+        token = (
+            await other.post("/api/workspaces/canonical/tracing-tokens", json={"name": "t"})
+        ).json()
+        headers = {
+            **PROTO,
+            "Authorization": f"Bearer {token['token']}",
+            "X-Evalkit-Agent": "traced",
+        }
         resp = await client.post("/api/otel/v1/traces", content=otlp_payload(), headers=headers)
         assert resp.status_code == 200, resp.text
         theirs = await other.get("/api/agents/traced@canonical/sessions/sess-1/trajectory")

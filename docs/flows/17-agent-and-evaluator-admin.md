@@ -208,8 +208,8 @@ sequenceDiagram
     `--judge-api-key-env`:** refused before it starts. A judge served by an
     LLM provider configured on the server needs no key on the machine: the
     server judges with its stored key.
-- **Nothing creates an agent implicitly:** not experiment creation,
-  `tokens create --agent`, or an OTel export.
+- **Nothing creates an agent implicitly:** not experiment creation, a
+  tracing token, or an OTel export.
 
 ## Error cases
 
@@ -245,8 +245,7 @@ sequenceDiagram
   `<name> is a built-in evaluator, available in every workspace; pick another
   name`.
 - **Agent or evaluator name already exists in that workspace:** 409.
-- **Unknown agent in `run`, `harness check`, `tokens create`, an OTel export or
-  the SDK:** 404 `unknown agent: <ref> — create it with evalkit agents create`.
+- **Unknown agent in `run`, `harness check`, an OTel export or the SDK:** 404 `unknown agent: <ref> — create it with evalkit agents create`.
   Unknown evaluators say `create it with evalkit evaluators create`.
 - **`--trajectory-source otel` without `--mapping`:** 400 `otel agents need a
   mapping`. A mapping on an `atif` agent: 400 `only otel agents take a mapping`.

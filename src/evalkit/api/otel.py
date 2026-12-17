@@ -50,6 +50,10 @@ SPAN_KINDS = {
     5: "CONSUMER",
 }
 STATUS_CODES = {0: "UNSET", 1: "OK", 2: "ERROR"}
+UNNAMED_AGENT = (
+    f"name the agent with the {AGENT_ATTRIBUTE} span or resource attribute, or the "
+    f"{AGENT_HEADER} header"
+)
 
 
 def _enum_from_json(value: Any, enum: Any, names: dict[int, str], default: str) -> str:
@@ -267,13 +271,7 @@ def _token_agent(named: str | None, bound: AgentDefinition) -> None:
 
 def _user_agent(named: str | None, user: User) -> Reference:
     if named is None:
-        raise Rejected(
-            400,
-            f"name the agent with the {AGENT_HEADER} header or the {AGENT_ATTRIBUTE} span or "
-            "resource attribute",
-            "malformed",
-            None,
-        )
+        raise Rejected(400, UNNAMED_AGENT, "malformed", None)
     try:
         return parse_reference(named, user.username)
     except ValueError as exc:
@@ -299,11 +297,49 @@ def _live(agent: AgentDefinition, ws: WorkspaceRef) -> AgentDefinition:
     return agent
 
 
+def _parse_workspace_agent(named: str | None, workspace: str) -> Reference:
+    if named is None:
+        raise Rejected(400, UNNAMED_AGENT, "malformed", None)
+    try:
+        ref = parse_reference(named, workspace)
+    except ValueError as exc:
+        raise Rejected(400, str(exc), "malformed", named) from exc
+    if ref.workspace != workspace:
+        raise Rejected(
+            403, f"token is bound to @{workspace}, batch names {named}", "forbidden", named
+        )
+    return ref
+
+
+async def _load_workspace_agent(
+    ref: Reference, ws: WorkspaceRef, stores: TenantStores
+) -> AgentDefinition:
+    agent = await stores.agents.find(explicit(ref))
+    if agent is None:
+        unknown = UnknownAgent(explicit(ref)).args[0]
+        raise Rejected(404, unknown, "unknown agent", explicit(ref))
+    return _live(agent, ws)
+
+
+async def _resolve_for_workspace(
+    workspace_id: int,
+    groups: dict[str | None, list[RawSpan]],
+    stores: TenantStores,
+) -> list[tuple[AgentDefinition, list[RawSpan]]]:
+    ws = await stores.workspaces.get_by_id(workspace_id)
+    by_ref: dict[Reference, list[RawSpan]] = {}
+    for named, spans in groups.items():
+        by_ref.setdefault(_parse_workspace_agent(named, ws.name), []).extend(spans)
+    return [(await _load_workspace_agent(ref, ws, stores), spans) for ref, spans in by_ref.items()]
+
+
 async def _resolve(
     principal: Principal,
     groups: dict[str | None, list[RawSpan]],
     stores: TenantStores,
 ) -> list[tuple[AgentDefinition, list[RawSpan]]]:
+    if principal.workspace_id is not None:
+        return await _resolve_for_workspace(principal.workspace_id, groups, stores)
     if principal.agent_id is not None:
         bound = await stores.agents.get_by_id(principal.agent_id)
         for named in groups:

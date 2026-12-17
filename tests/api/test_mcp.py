@@ -23,7 +23,7 @@ from evalkit.db.users import UserStore
 from tests.api.native_api import api_env
 from tests.api.test_auth_sso import sso_app
 from tests.fake_harness import FakeHarness
-from tests.identity import FakeIdp
+from tests.identity import FakeIdp, mint_agent_token
 from tests.mcp_trajectory import chat_session
 from tests.native import HOLDER, USERS, seed_env
 
@@ -97,10 +97,13 @@ async def mcp_status(http: httpx2.AsyncClient, token: str) -> int:
     return resp.status_code
 
 
-async def test_agent_tokens_cannot_use_mcp(api):
+async def test_agent_and_tracing_tokens_cannot_use_mcp(api):
     client, _ = api
-    token = (await client.post("/api/tokens", json={"agent": "fake@admin"})).json()["token"]
+    sf = client.app.state.session_factory  # type: ignore[attr-defined]
+    token = (await mint_agent_token(sf, "fake@admin"))["token"]
     assert await mcp_status(client, token) == 401
+    tracing = await client.post("/api/workspaces/admin/tracing-tokens", json={"name": "t"})
+    assert await mcp_status(client, tracing.json()["token"]) == 401
     assert await mcp_status(client, bearer(client)) == 200
 
 
