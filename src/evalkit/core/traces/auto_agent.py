@@ -1,3 +1,8 @@
+from functools import cache
+
+from evalkit.contracts.esf import MappingDocument
+from evalkit.core.traces.mapping import to_esf
+from evalkit.core.traces.presets import read_preset
 from evalkit.core.traces.raw import RawSpan
 
 UNKNOWN = "unknown"
@@ -30,3 +35,13 @@ def detect_preset(spans: list[RawSpan]) -> str:
         ):
             return "openinference"
     return "gen_ai"
+
+
+@cache
+def load_preset_document(name: str) -> MappingDocument:
+    return MappingDocument.model_validate_json(read_preset(name))
+
+
+def holds_llm_span(spans: list[RawSpan]) -> bool:
+    document = load_preset_document(detect_preset(spans))
+    return any(to_esf(span, document).kind == "llm" for span in spans)

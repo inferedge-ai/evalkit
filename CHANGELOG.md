@@ -61,7 +61,11 @@
   `my-app:chat gpt-4o`), which it creates on the first batch in the tracing
   token's workspace, or in your personal workspace for a login token, with
   the `openinference` or `gen_ai` mapping preset, whichever the spans use.
-  A root span the agent's mapping reads as an LLM call, with no session id,
+  Only a trace with an LLM span gets an auto agent; a trace an agent already
+  holds goes to that agent. The collector refuses every other span that
+  names no agent through OTLP partial success (`rejected_spans`,
+  `error_message`): the batch still answers 200 and its other spans are
+  stored. A root span the agent's mapping reads as an LLM call, with no session id,
   takes its trace id as its session id, for named agents too, so the
   app-run pass stores the call as an app run with its trajectory and gauges.
 - **Web UI:** Settings → Workspace → Tracing tokens lists the workspace's
