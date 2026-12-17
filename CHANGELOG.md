@@ -12,6 +12,8 @@
   minted before keep exporting; `evalkit tokens list --legacy` lists them and
   `evalkit tokens revoke <id> --legacy` revokes them. They will be removed in
   a later release.
+- **SDK:** Upgrade the server before the SDK: the new SDK exports spans
+  that name no agent, and an older server answers such a batch with 400.
 - **Extending evalkit:** A package that mints agent tokens with
   `POST /api/tokens` gets 410. Mint tracing tokens with
   `POST /api/workspaces/{ws}/tracing-tokens` (body `name`, optional
@@ -36,15 +38,24 @@
   `GET`/`POST /api/workspaces/{ws}/tracing-tokens` and
   `DELETE /api/workspaces/{ws}/tracing-tokens/{id}`. CLI:
   `evalkit tokens create|list|revoke --workspace`.
+- **Tracing:** A single LLM call is a run. A batch whose spans name no agent
+  no longer gets 400: the collector stores them under an auto agent named
+  `<service.name>:<root span name>` (`unknown` for a missing part, e.g.
+  `my-app:chat gpt-4o`), which it creates on the first batch in the tracing
+  token's workspace, or in your personal workspace for a login token, with
+  the `openinference` or `gen_ai` mapping preset, whichever the spans use.
+  A root span the agent's mapping reads as an LLM call, with no session id,
+  takes its trace id as its session id, for named agents too, so the
+  app-run pass stores the call as an app run with its trajectory and gauges.
 - **Web UI:** Settings → Workspace → Tracing tokens lists the workspace's
   tokens and lets writers create and revoke them. A new token is shown once,
   with the OpenTelemetry environment variables and the SDK lines to use it.
 - **SDK:** `tracing.agent(name)` tags every span started inside the block
   with its agent, so one process can trace several agents.
   `tracing.register()`, `tracing.processor()`, `tracing.exporter()` and
-  `tracing.headers()` take the agent as optional; without one, `register`
-  and `processor` drop spans that name no agent and log one warning. A span
-  takes its parent span's agent. When `EVALKIT_OTEL_TOKEN` is not set, the
+  `tracing.headers()` take the agent as optional; without one, spans that
+  name no agent are exported as they are. A span takes its parent span's
+  agent. When `EVALKIT_OTEL_TOKEN` is not set, the
   SDK reads the token from `OTEL_EXPORTER_OTLP_TRACES_HEADERS`
   (`Authorization=Bearer%20<token>`) and the endpoint from
   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`; it needs both (the plain

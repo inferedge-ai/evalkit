@@ -12,6 +12,7 @@ from evalkit.core.traces.mapping import (
     input_context,
     kind_attributes,
     mapping_for,
+    read_session_id,
     session_id_of,
     to_esf,
 )
@@ -190,6 +191,17 @@ def test_session_id_comes_only_from_the_mapping():
     assert session_id_of(sdk_root, custom) == "r"
     task = {"evalkit.task_session": True, "session.id": "t"}
     assert session_id_of(task, REFERENCE["gen_ai"]) == "t"
+
+
+def test_a_root_llm_span_without_a_session_id_is_its_own_session():
+    gen_ai = REFERENCE["gen_ai"]
+    chat = {"gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4o"}
+    assert read_session_id(raw(chat), gen_ai) == "t" * 32
+    assert read_session_id(raw({**chat, "gen_ai.conversation.id": "c"}), gen_ai) == "c"
+    assert read_session_id(raw(chat, parent_span_id="p" * 16), gen_ai) is None
+    assert read_session_id(raw({"http.method": "GET"}), gen_ai) is None
+    assert read_session_id(raw(OPENINFERENCE_LLM), REFERENCE["openinference"]) == "t" * 32
+    assert read_session_id(raw(chat), None) is None
 
 
 def test_sdk_root_mapping_reads_input_and_output():
