@@ -98,9 +98,10 @@ test("a writer creates a token and sees it once with the OTel variables", async 
   expect(screen.getByLabelText("token")).toHaveTextContent("ekt_secretsecret");
   const env = screen.getByLabelText("environment").textContent ?? "";
   expect(env).toContain(
-    "OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20ekt_secretsecret'",
+    "OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20ekt_secretsecret'",
   );
-  expect(env).toContain("/api/otel");
+  expect(env).toContain("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=");
+  expect(env).toContain("/api/otel/v1/traces");
   expect(env).not.toContain("EVALKIT_OTEL_TOKEN");
   expect(screen.getByLabelText("evalkit SDK")).toHaveTextContent(
     'with tracing.agent("<agent>"):',

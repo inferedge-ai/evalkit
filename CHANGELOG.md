@@ -12,6 +12,10 @@
   minted before keep exporting; `evalkit tokens list --legacy` lists them and
   `evalkit tokens revoke <id> --legacy` revokes them. They will be removed in
   a later release.
+- **Extending evalkit:** A package that mints agent tokens with
+  `POST /api/tokens` gets 410. Mint tracing tokens with
+  `POST /api/workspaces/{ws}/tracing-tokens` (body `name`, optional
+  `description`) and list or revoke them under the same path.
 - **Extending evalkit:** Add `styles.css` to your extensions folder; an empty
   file will do, and `vite build` fails without it. evalkit's stylesheet
   imports it after Tailwind, shadcn's variants and the fonts, so the
@@ -36,11 +40,13 @@
 - **SDK:** `tracing.agent(name)` tags every span started inside the block
   with its agent, so one process can trace several agents.
   `tracing.register()`, `tracing.processor()`, `tracing.exporter()` and
-  `tracing.headers()` take the agent as optional. The SDK reads the token
-  from `OTEL_EXPORTER_OTLP_HEADERS` (`Authorization=Bearer%20<token>`) and
-  the endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT` when `EVALKIT_OTEL_TOKEN`
-  and `EVALKIT_SERVER_URL` are not set.
-
+  `tracing.headers()` take the agent as optional; without one, `register`
+  and `processor` drop spans that name no agent and log one warning. A span
+  takes its parent span's agent. When `EVALKIT_OTEL_TOKEN` is not set, the
+  SDK reads the token from `OTEL_EXPORTER_OTLP_TRACES_HEADERS`
+  (`Authorization=Bearer%20<token>`) and the endpoint from
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`; it needs both (the plain
+  `OTEL_EXPORTER_OTLP_*` names work too).
 - **Extending evalkit:** `UiExtensions` takes `workspaceSettings`, optional:
   Settings pages listed in the Workspace section after the workspace's own,
   at `/settings/<name>`, for everyone who can open Settings. Names are

@@ -233,8 +233,8 @@ your own login for the API calls (the one from `evalkit login`, or
 need a tracing token, required by `tracing.register`: mint one with
 `evalkit tokens create --name <name>` (your personal workspace by default;
 `--workspace <ws>` for another) and set the two variables it prints,
-`OTEL_EXPORTER_OTLP_ENDPOINT=<server>/api/otel` and
-`OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'`. It never
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<server>/api/otel/v1/traces` and
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'`. It never
 expires, while a login token runs out under a long-running process and the
 export would fail silently.
 

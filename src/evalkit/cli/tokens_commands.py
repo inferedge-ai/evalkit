@@ -17,8 +17,8 @@ def build_how_to(server_url: str, workspace: str, token: str) -> str:
     return "\n".join(
         [
             "Set these in the deployment's environment:",
-            f"  OTEL_EXPORTER_OTLP_ENDPOINT={server_url}/api/otel",
-            f"  OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20{token}'",
+            f"  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={server_url}/api/otel/v1/traces",
+            f"  OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20{token}'",
             "",
             f"Name the agent on every span (a bare name is an agent in @{workspace}):",
             "  any OpenTelemetry SDK: span or resource attribute evalkit.agent=<agent>",
@@ -35,6 +35,12 @@ def register(
     app: typer.Typer, client_factory: Callable[[], ApiClient], whoami: Callable[[], str]
 ) -> None:
     app.add_typer(tokens_app, name="tokens")
+
+    def refuse_legacy_workspace(legacy: bool, workspace: str | None) -> None:
+        if legacy and workspace is not None:
+            raise typer.BadParameter(
+                "--legacy covers agent tokens of every workspace you can see; leave out --workspace"
+            )
 
     def tokens_path(workspace: str | None) -> tuple[str, str]:
         name = workspace or whoami()
@@ -73,6 +79,7 @@ def register(
         ),
     ):
         """List a workspace's tracing tokens. Example: evalkit tokens list --workspace dev"""
+        refuse_legacy_workspace(legacy, workspace)
         client = client_factory()
         if legacy:
             for row in client.get("/api/tokens").json():
@@ -97,6 +104,7 @@ def register(
         ),
     ):
         """Revoke a tracing token. Example: evalkit tokens revoke 12 --workspace dev"""
+        refuse_legacy_workspace(legacy, workspace)
         client = client_factory()
         if legacy:
             client.delete(f"/api/tokens/{token_id}")

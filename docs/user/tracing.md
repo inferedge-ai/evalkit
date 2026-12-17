@@ -18,18 +18,18 @@ tracing.register(agent="myagent-sdk")
 
 `register` adds an exporter for this server to your global tracer provider, creating one if none is set. Your existing exporters keep running. The exporter carries an `X-Evalkit-Agent` header, which names the agent on the server; the `evalkit.agent` resource attribute is only set when `register` creates the provider itself.
 
-`register` needs a tracing token (see [Tracing tokens](#tracing-tokens)); a login token is not accepted, because it expires under a long-running process. It reads the token and the server from the environment:
+`register` needs a tracing token (see [Tracing tokens](#tracing-tokens)); a login token is not accepted, because it expires under a long-running process. It reads the token and the server from the environment, as a pair:
 
-| What | Read from, first match wins |
+| Token from | Spans go to |
 | -- | -- |
-| Token | `EVALKIT_OTEL_TOKEN`, then `Authorization=Bearer%20<token>` in `OTEL_EXPORTER_OTLP_TRACES_HEADERS` or `OTEL_EXPORTER_OTLP_HEADERS` |
-| Endpoint | `EVALKIT_SERVER_URL` plus `/api/otel/v1/traces`, then `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` as is, then `OTEL_EXPORTER_OTLP_ENDPOINT` plus `/v1/traces`, then the server of your `evalkit login` |
+| `EVALKIT_OTEL_TOKEN` | `EVALKIT_SERVER_URL` plus `/api/otel/v1/traces`, or else the server of your `evalkit login` |
+| `Authorization=Bearer%20<token>` in `OTEL_EXPORTER_OTLP_TRACES_HEADERS` (or `OTEL_EXPORTER_OTLP_HEADERS`) | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` as is (or `OTEL_EXPORTER_OTLP_ENDPOINT` plus `/v1/traces`); one of them must be set |
 
-So the two standard OpenTelemetry variables are enough:
+`EVALKIT_OTEL_TOKEN` wins when both are set, so an OpenTelemetry endpoint that points at another backend never gets the evalkit token, and a header token meant for another backend never goes to evalkit. The two standard OpenTelemetry trace variables are enough:
 
 ```bash
-export OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel
-export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
 ```
 
 Write the space after `Bearer` as `%20`: OpenTelemetry reads header variables URL-encoded, and the Python SDK drops a header with a raw space, with only a warning.
@@ -49,7 +49,7 @@ with tracing.agent("support-bot"):
     support_bot.answer(question)
 ```
 
-`tracing.agent` sets the `evalkit.agent` attribute on every span started inside the block. Blocks nest, and the inner one wins. The span attribute also beats the agent `register` names, so a process can name a default agent in `register` and switch to another inside a block. The name is an agent reference: a bare `billing-bot` means the agent in the token's workspace. Without `agent` in `register` and outside any block, a span names no agent, and the collector refuses its batch (400).
+`tracing.agent` sets the `evalkit.agent` attribute on every span started inside the block. Blocks nest, and the inner one wins. A span started outside any block takes its parent span's agent, so work handed to another thread with the trace context keeps it. The span attribute also beats the agent `register` names, so a process can name a default agent in `register` and switch to another inside a block. The name is an agent reference: a bare `billing-bot` means the agent in the token's workspace. Without `agent` in `register`, a span that still names no agent (a web framework's request span started before the block, for example) is not exported, and the SDK logs one warning. Otherwise the collector would refuse the whole batch (400), with every other agent's spans in it.
 
 ### An existing span pipeline
 
@@ -64,7 +64,7 @@ provider.add_span_processor(processor)              # what register does for you
 headers = tracing.headers(agent="myagent-sdk")      # the same headers, for an exporter you build yourself
 ```
 
-All three resolve the server and token the same way `register` does. `agent` is optional in each: leave it out and name the agent with `tracing.agent` blocks. `processor` also stamps the run's `session.id` and `evalkit.*` attributes on spans that start under a task call (or under `tracing.eval_run`, below).
+All three resolve the server and token the same way `register` does. `agent` is optional in each. Only `processor` reads `tracing.agent` blocks: it stamps `evalkit.agent` and drops spans that name no agent when it has none. An exporter from `exporter` or `headers` alone sends spans as they are, so without an agent each span must carry `evalkit.agent` itself. `processor` also stamps the run's `session.id` and `evalkit.*` attributes on spans that start under a task call (or under `tracing.eval_run`, below).
 
 Spans handed straight to a processor or exporter, for example by a bridge that converts another tool's spans, never pass through the provider, so `register` cannot see them. Hand them to `tracing.processor(...)` too: give the bridge that processor, or one processor that fans out to all of yours and evalkit's (OpenTelemetry's `SynchronousMultiSpanProcessor`). Those spans are already finished, so `processor` cannot stamp them: the bridge copies `session.id` onto each span it converts. How eval-only export treats them is below.
 
@@ -105,12 +105,12 @@ Around every task call the SDK opens a root span named `evalkit.run` with `sessi
 Point the exporter at the collector with a tracing token (see [Tracing tokens](#tracing-tokens)), and name the agent with an attribute or a header:
 
 ```bash
-export OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel
-export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
 export OTEL_RESOURCE_ATTRIBUTES="evalkit.agent=myagent"
 ```
 
-The SDK adds `/v1/traces` to `OTEL_EXPORTER_OTLP_ENDPOINT`. To set the full URL instead, use `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces`. Write the space after `Bearer` as `%20`: header variables are URL-encoded. To name the agent with the header instead of the resource attribute, add it to the same variable: `'Authorization=Bearer%20<token>,X-Evalkit-Agent=myagent'`.
+Use the `TRACES_` variables: the plain `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` also point a process's metrics and logs exporters at evalkit, which takes traces only. Write the space after `Bearer` as `%20`: header variables are URL-encoded. To name the agent with the header instead of the resource attribute, add it to the same variable: `'Authorization=Bearer%20<token>,X-Evalkit-Agent=myagent'`.
 
 The collector picks the agent per span: the span's `evalkit.agent` attribute first, then the resource's, then the `X-Evalkit-Agent` header. One process that serves several agents can therefore share one exporter and set `evalkit.agent` on each agent's spans. The value is an agent reference (`myagent` or `myagent@workspace`); with a tracing token, a bare name means the agent in the token's workspace. Every agent a batch names is checked:
 
@@ -170,8 +170,8 @@ In the web UI, open Settings › Workspace › Tracing tokens and click New toke
 `create` prints the token once, with what to set on the deployment:
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel
-OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20ekt_...'
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20ekt_...'
 ```
 
 Copy it then: no command or page shows it again. Tokens start with `ekt_`. `tokens list` and the Tracing tokens tab show each token's name, its first 12 characters (`ekt_a1B2c3d4…`), who made it, when, and when it was last used.

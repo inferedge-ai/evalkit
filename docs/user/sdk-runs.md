@@ -95,7 +95,7 @@ The SDK stamps `session.id` and the `evalkit.*` attributes only on spans made in
 
 Either way the Runs page links the session to its experiment and case.
 
-The agent's exporter needs a [tracing token](tracing.md#tracing-tokens) of the agent's workspace. Mint one with `evalkit tokens create --workspace <workspace> --name <name>`, and set it on the agent's process as `OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'`, with `OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel`. It never expires. A login token is not accepted: it expires, and an exporter that holds it would drop every span with nothing but a line in its own log.
+The agent's exporter needs a [tracing token](tracing.md#tracing-tokens) of the agent's workspace. Mint one with `evalkit tokens create --workspace <workspace> --name <name>`, and set it on the agent's process as `OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'`, with `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces`. It never expires. A login token is not accepted: it expires, and an exporter that holds it would drop every span with nothing but a line in its own log.
 
 ## An agent with its own trace store
 

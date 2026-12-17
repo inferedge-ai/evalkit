@@ -206,8 +206,8 @@ command prints the token once, with the two variables to set on the
 deployed agent:
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=https://<server>/api/otel
-OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://<server>/api/otel/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
 ```
 
 Keep the `%20`: header variables are URL-encoded and Python OpenTelemetry

@@ -166,16 +166,18 @@ def register(
 Send this process's OpenTelemetry spans to the evalkit server.
 
 Adds an exporter to the global tracer provider, or creates one when none is set.
-Call it after your own tracing setup, so it joins your provider. Spans go to
-`OTEL_EXPORTER_OTLP_ENDPOINT` (or `EVALKIT_SERVER_URL`, or the server you logged
-in to) with the tracing token in `OTEL_EXPORTER_OTLP_HEADERS`
-(`Authorization=Bearer%20<token>`) or `EVALKIT_OTEL_TOKEN`. Mint one with
+Call it after your own tracing setup, so it joins your provider. With
+`EVALKIT_OTEL_TOKEN` set, spans go to `EVALKIT_SERVER_URL` or the server you
+logged in to. Otherwise they go to `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (or
+`OTEL_EXPORTER_OTLP_ENDPOINT`) with the token from
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS` (or `OTEL_EXPORTER_OTLP_HEADERS`), as
+`Authorization=Bearer%20<token>`; both must be set. Mint a tracing token with
 `evalkit tokens create --workspace <workspace> --name <name>`. A person's login
 is not accepted, because it expires under a long-running process.
 
 **Args**
 
-- `agent` (`str | None`): The agent every span belongs to, e.g. `myagent` or `myagent@dev`. Leave it out when the process runs several agents, and wrap each agent's work in `tracing.agent(name)`.
+- `agent` (`str | None`): The agent every span belongs to, e.g. `myagent` or `myagent@dev`. Leave it out when the process runs several agents, and wrap each agent's work in `tracing.agent(name)`. Without it, a span that names no agent, by itself or through its parent span, is not exported, and a warning is logged once.
 - `only` (`Callable[[Any], bool] | None`): Export only the spans this function returns `True` for.
 
 ### tracing.agent
@@ -190,7 +192,10 @@ Tag every span started inside the block with the agent it belongs to.
 
 One process can run several agents and export with one tracing token: wrap each
 agent's work in its own block. Spans get the `evalkit.agent` attribute, which the
-server reads before the agent `register` names. Blocks nest; the inner one wins.
+server reads before the agent `register` names; a span started outside any block
+takes its parent span's agent, so work handed to another thread with the trace
+context keeps it. Blocks nest; the inner one wins. Only evalkit's span processor
+stamps spans: use it with `tracing.register` or `tracing.processor`.
 
 **Args**
 

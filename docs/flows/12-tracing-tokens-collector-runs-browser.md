@@ -26,7 +26,7 @@ sequenceDiagram
   CLI->>S: POST /api/workspaces/dev/tracing-tokens
   S->>S: workspace must not be archived<br/>shared workspace → admin or writer; personal workspace → its owner
   S-->>CLI: token id + secret (shown once)
-  CLI-->>D: "tracing token #lt;id#gt; 'deploy' for @dev." + secret (ekt_…)<br/>+ OTEL_EXPORTER_OTLP_ENDPOINT=#lt;server#gt;/api/otel<br/>+ OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20#lt;secret#gt;'
+  CLI-->>D: "tracing token #lt;id#gt; 'deploy' for @dev." + secret (ekt_…)<br/>+ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=#lt;server#gt;/api/otel/v1/traces<br/>+ OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20#lt;secret#gt;'
   D->>A: set the two variables; name the agent on each span
   loop as the agents work
     A->>S: OTLP/HTTP POST spans (protobuf or JSON, optional gzip)

@@ -165,8 +165,8 @@ In the UI: Settings › Workspace › Tracing tokens, then New token.
 The command prints the token once, with two variables to set. Export them in every shell that runs your agent:
 
 ```bash
-export OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel
-export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
 ```
 
 Keep the `%20` after `Bearer`: the variable is URL-encoded.

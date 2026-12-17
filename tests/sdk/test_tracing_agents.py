@@ -1,4 +1,8 @@
+import logging
+import threading
+
 import pytest
+from opentelemetry import context
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -20,10 +24,10 @@ def clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def recorded_agents() -> list[str | None]:
+def recorded_agents(require_agent: bool = False) -> list[str | None]:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
-    tracing.configure(provider, exporter)
+    provider.add_span_processor(tracing.EvalkitSpanProcessor(exporter, require_agent=require_agent))
     tracer = provider.get_tracer("t")
     with tracer.start_as_current_span("untagged"):
         pass
@@ -40,6 +44,36 @@ def recorded_agents() -> list[str | None]:
 
 def test_agent_blocks_tag_spans_and_nest():
     assert recorded_agents() == [None, "support-bot", "billing-bot", "billing-bot"]
+
+
+def test_without_an_agent_untagged_spans_are_dropped_with_one_warning(caplog):
+    caplog.set_level(logging.WARNING, logger="evalkit.sdk.tracing")
+    assert recorded_agents(require_agent=True) == ["support-bot", "billing-bot", "billing-bot"]
+    assert len([r for r in caplog.records if "names no agent" in r.message]) == 1
+
+
+def test_a_span_takes_its_parent_spans_agent_across_threads():
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(tracing.EvalkitSpanProcessor(exporter, require_agent=True))
+    tracer = provider.get_tracer("t")
+
+    def work(ctx):
+        token = context.attach(ctx)
+        with tracer.start_as_current_span("in-thread"):
+            pass
+        context.detach(token)
+
+    with tracing.agent("support-bot"):
+        with tracer.start_as_current_span("request"):
+            thread = threading.Thread(target=work, args=(context.get_current(),))
+    thread.start()
+    thread.join()
+    provider.force_flush()
+    names = {
+        s.name: (s.attributes or {}).get("evalkit.agent") for s in exporter.get_finished_spans()
+    }
+    assert names == {"request": "support-bot", "in-thread": "support-bot"}
 
 
 def test_standard_otel_variables_give_the_destination(monkeypatch):
@@ -70,7 +104,24 @@ def test_traces_endpoint_is_used_as_given(monkeypatch):
     assert tracing.resolve_destination() == ("https://e.example/api/otel/v1/traces", "t")
 
 
+def test_evalkit_token_goes_to_the_evalkit_server_not_the_otel_endpoint(monkeypatch):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://vendor.example")
+    monkeypatch.setenv("EVALKIT_SERVER_URL", "https://evalkit.example")
+    monkeypatch.setenv("EVALKIT_OTEL_TOKEN", "ekt_mine")
+    assert tracing.resolve_destination() == (
+        "https://evalkit.example/api/otel/v1/traces",
+        "ekt_mine",
+    )
+
+
+def test_an_otel_header_token_needs_an_otel_endpoint(monkeypatch):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20vendor")
+    monkeypatch.setenv("EVALKIT_SERVER_URL", "https://evalkit.example")
+    with pytest.raises(MissingCredential):
+        tracing.resolve_destination()
+
+
 def test_no_token_names_the_otel_variable(monkeypatch):
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-other=1")
-    with pytest.raises(MissingCredential, match="OTEL_EXPORTER_OTLP_HEADERS"):
+    with pytest.raises(MissingCredential, match="OTEL_EXPORTER_OTLP_TRACES_HEADERS"):
         tracing.resolve_destination()

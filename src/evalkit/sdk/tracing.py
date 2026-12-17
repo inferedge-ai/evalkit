@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from collections import OrderedDict
@@ -30,11 +31,14 @@ STAMPED = ("session.id", "evalkit.experiment_id", "evalkit.case_id", "evalkit.re
 EVAL_MARKER = "evalkit.case_id"
 MAX_EVAL_TRACES = 10_000
 OTEL_TOKEN_HINT = (
-    "set OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>' (or EVALKIT_OTEL_TOKEN) "
-    "to a tracing token (evalkit tokens create --workspace <workspace> --name <name>) "
-    "before exporting traces; a login token is not accepted here"
+    "set OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<server>/api/otel/v1/traces and "
+    "OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>', or "
+    "EVALKIT_OTEL_TOKEN=<token>, to a tracing token "
+    "(evalkit tokens create --workspace <workspace> --name <name>) before exporting traces; "
+    "a login token is not accepted here"
 )
 
+LOGGER = logging.getLogger(__name__)
 CURRENT_RUN: ContextVar[dict[str, Any] | None] = ContextVar("evalkit_current_run", default=None)
 CURRENT_AGENT: ContextVar[str | None] = ContextVar("evalkit_current_agent", default=None)
 
@@ -42,15 +46,19 @@ SpanFilter = Callable[[Any], bool]
 
 
 class EvalkitSpanProcessor(SpanProcessor):
-    def __init__(self, exporter: SpanExporter, only: SpanFilter | None = None) -> None:
+    def __init__(
+        self, exporter: SpanExporter, only: SpanFilter | None = None, require_agent: bool = False
+    ) -> None:
         self.batch = BatchSpanProcessor(exporter)
         self.only = only
+        self.require_agent = require_agent
+        self.warned_untagged = False
         self.max_traces = MAX_EVAL_TRACES
         self.kept_traces: OrderedDict[int, None] = OrderedDict()
         self.lock = threading.Lock()
 
     def on_start(self, span: Any, parent_context: Context | None = None) -> None:
-        agent_name = CURRENT_AGENT.get()
+        agent_name = CURRENT_AGENT.get() or read_parent_agent(parent_context)
         if agent_name is not None:
             span.set_attribute(AGENT_ATTRIBUTE, agent_name)
         attributes = CURRENT_RUN.get()
@@ -62,6 +70,9 @@ class EvalkitSpanProcessor(SpanProcessor):
             self.keep_trace(trace_of(span))
 
     def on_end(self, span: ReadableSpan) -> None:
+        if self.require_agent and not names_agent(span):
+            self.warn_untagged(span)
+            return
         if self.only is None:
             self.batch.on_end(span)
             return
@@ -70,6 +81,16 @@ class EvalkitSpanProcessor(SpanProcessor):
             self.keep_trace(trace_id)
         if self.is_kept(trace_id):
             self.batch.on_end(span)
+
+    def warn_untagged(self, span: ReadableSpan) -> None:
+        if self.warned_untagged:
+            return
+        self.warned_untagged = True
+        LOGGER.warning(
+            "evalkit dropped span %r: it names no agent; start it inside "
+            "tracing.agent(<agent>) or pass agent to tracing.register",
+            span.name,
+        )
 
     def is_kept(self, trace_id: int) -> bool:
         with self.lock:
@@ -102,6 +123,17 @@ def trace_of(span: Any) -> int:
     return span.get_span_context().trace_id
 
 
+def read_parent_agent(parent_context: Context | None) -> str | None:
+    attributes = getattr(trace.get_current_span(parent_context), "attributes", None) or {}
+    value = attributes.get(AGENT_ATTRIBUTE)
+    return str(value) if value else None
+
+
+def names_agent(span: ReadableSpan) -> bool:
+    resource = span.resource.attributes if span.resource else {}
+    return bool((span.attributes or {}).get(AGENT_ATTRIBUTE) or resource.get(AGENT_ATTRIBUTE))
+
+
 def collector_url(server_url: str) -> str:
     return f"{server_url.rstrip('/')}/api/otel/v1/traces"
 
@@ -118,29 +150,23 @@ def read_otlp_bearer() -> str | None:
     return None
 
 
-def resolve_endpoint() -> str:
-    server = os.environ.get(SERVER_URL_ENV)
-    if server:
-        return collector_url(server)
+def read_otlp_endpoint() -> str | None:
     traces_endpoint = os.environ.get(OTLP_TRACES_ENDPOINT_ENV)
     if traces_endpoint:
         return traces_endpoint
     endpoint = os.environ.get(OTLP_ENDPOINT_ENV)
-    if endpoint:
-        return f"{endpoint.rstrip('/')}/v1/traces"
-    return collector_url(connection.active().url)
-
-
-def resolve_token() -> str:
-    token = os.environ.get(OTEL_TOKEN_ENV) or read_otlp_bearer()
-    if not token:
-        raise MissingCredential(OTEL_TOKEN_HINT)
-    return token
+    return f"{endpoint.rstrip('/')}/v1/traces" if endpoint else None
 
 
 def resolve_destination() -> tuple[str, str]:
-    token = resolve_token()
-    return resolve_endpoint(), token
+    token = os.environ.get(OTEL_TOKEN_ENV)
+    if token:
+        server = os.environ.get(SERVER_URL_ENV) or connection.active().url
+        return collector_url(server), token
+    endpoint, bearer = read_otlp_endpoint(), read_otlp_bearer()
+    if endpoint and bearer:
+        return endpoint, bearer
+    raise MissingCredential(OTEL_TOKEN_HINT)
 
 
 def headers(agent: str | None = None) -> dict[str, str]:
@@ -157,7 +183,7 @@ def exporter(agent: str | None = None) -> OTLPSpanExporter:
 
 
 def processor(agent: str | None = None, only: SpanFilter | None = None) -> EvalkitSpanProcessor:
-    return EvalkitSpanProcessor(exporter(agent), only)
+    return EvalkitSpanProcessor(exporter(agent), only, require_agent=agent is None)
 
 
 @contextmanager
@@ -166,7 +192,10 @@ def agent(name: str) -> Iterator[None]:
 
     One process can run several agents and export with one tracing token: wrap each
     agent's work in its own block. Spans get the `evalkit.agent` attribute, which the
-    server reads before the agent `register` names. Blocks nest; the inner one wins.
+    server reads before the agent `register` names; a span started outside any block
+    takes its parent span's agent, so work handed to another thread with the trace
+    context keeps it. Blocks nest; the inner one wins. Only evalkit's span processor
+    stamps spans: use it with `tracing.register` or `tracing.processor`.
 
     Args:
         name: The agent, e.g. `support-bot` (an agent in the token's workspace) or
@@ -202,17 +231,20 @@ def register(agent: str | None = None, only: SpanFilter | None = None) -> None:
     """Send this process's OpenTelemetry spans to the evalkit server.
 
     Adds an exporter to the global tracer provider, or creates one when none is set.
-    Call it after your own tracing setup, so it joins your provider. Spans go to
-    `OTEL_EXPORTER_OTLP_ENDPOINT` (or `EVALKIT_SERVER_URL`, or the server you logged
-    in to) with the tracing token in `OTEL_EXPORTER_OTLP_HEADERS`
-    (`Authorization=Bearer%20<token>`) or `EVALKIT_OTEL_TOKEN`. Mint one with
+    Call it after your own tracing setup, so it joins your provider. With
+    `EVALKIT_OTEL_TOKEN` set, spans go to `EVALKIT_SERVER_URL` or the server you
+    logged in to. Otherwise they go to `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (or
+    `OTEL_EXPORTER_OTLP_ENDPOINT`) with the token from
+    `OTEL_EXPORTER_OTLP_TRACES_HEADERS` (or `OTEL_EXPORTER_OTLP_HEADERS`), as
+    `Authorization=Bearer%20<token>`; both must be set. Mint a tracing token with
     `evalkit tokens create --workspace <workspace> --name <name>`. A person's login
     is not accepted, because it expires under a long-running process.
 
     Args:
         agent: The agent every span belongs to, e.g. `myagent` or `myagent@dev`. Leave
             it out when the process runs several agents, and wrap each agent's work in
-            `tracing.agent(name)`.
+            `tracing.agent(name)`. Without it, a span that names no agent, by itself or
+            through its parent span, is not exported, and a warning is logged once.
         only: Export only the spans this function returns `True` for.
     """
     span_processor = processor(agent, only)

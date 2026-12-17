@@ -34,8 +34,8 @@ const TOKEN_COLUMNS =
 
 export function buildEnvLines(origin: string, token: string): string[] {
   return [
-    `OTEL_EXPORTER_OTLP_ENDPOINT=${origin}/api/otel`,
-    `OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20${token}'`,
+    `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${origin}/api/otel/v1/traces`,
+    `OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20${token}'`,
   ];
 }
 
@@ -132,7 +132,9 @@ function NewTokenDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className={FORM_DIALOG}>
+      <DialogContent
+        className={created ? `${FORM_DIALOG} sm:max-w-180` : FORM_DIALOG}
+      >
         <DialogHeader>
           <DialogTitle>
             {created ? "Tracing token created" : "New tracing token"}
@@ -204,6 +206,12 @@ function TokenRow({
   onRevoke: (row: TracingTokenInfo) => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const revoke = async () => {
+    setRevoking(true);
+    await onRevoke(row);
+    setRevoking(false);
+  };
   const label = `${row.prefix}…`;
   return (
     <div className={`row ${TOKEN_COLUMNS}`}>
@@ -235,7 +243,8 @@ function TokenRow({
           <Button
             variant="destructive"
             size="sm"
-            onClick={() => void onRevoke(row)}
+            disabled={revoking}
+            onClick={() => void revoke()}
           >
             Revoke
           </Button>

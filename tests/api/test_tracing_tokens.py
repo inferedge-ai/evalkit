@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from sqlalchemy import select
 
@@ -70,6 +72,15 @@ async def test_names_are_unique_among_live_tokens(api):
     assert (await api.post(PATH, json={"name": ""})).status_code == 422
     await api.delete(f"{PATH}/{first['id']}")
     assert (await api.post(PATH, json={"name": "prod"})).status_code == 200
+
+
+async def test_concurrent_creates_with_one_name_give_one_token(api):
+    first, second = await asyncio.gather(
+        api.post(PATH, json={"name": "race"}), api.post(PATH, json={"name": "race"})
+    )
+    assert sorted([first.status_code, second.status_code]) == [200, 409]
+    long = await api.post(PATH, json={"name": "long", "description": "x" * 1001})
+    assert long.status_code == 422
 
 
 async def test_only_writers_create_and_revoke(api, session_factory):

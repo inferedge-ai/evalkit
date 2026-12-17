@@ -7,6 +7,7 @@ from typing import cast
 
 from pydantic import BaseModel
 from sqlalchemy import CursorResult, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.contracts.enums import TokenKind
@@ -164,27 +165,27 @@ class TracingTokens:
     ) -> tuple[str, TracingTokenRecord]:
         token = TRACING_TOKEN_MARKER + secrets.token_urlsafe(32)
         async with self._session() as session:
-            taken = await session.scalar(
-                select(models.TracingToken.id).where(
-                    models.TracingToken.workspace_id == workspace_id,
-                    models.TracingToken.name == name,
-                    models.TracingToken.revoked_at.is_(None),
+            token_id = await session.scalar(
+                insert(models.TracingToken)
+                .values(
+                    workspace_id=workspace_id,
+                    name=name,
+                    description=description,
+                    prefix=token[:TRACING_PREFIX_LENGTH],
+                    token_hash=token_hash(token),
+                    created_by=user_id,
                 )
+                .on_conflict_do_nothing(
+                    index_elements=["workspace_id", "name"],
+                    index_where=models.TracingToken.revoked_at.is_(None),
+                )
+                .returning(models.TracingToken.id)
             )
-            if taken is not None:
+            if token_id is None:
                 raise DuplicateTokenName(name)
-            row = models.TracingToken(
-                workspace_id=workspace_id,
-                name=name,
-                description=description,
-                prefix=token[:TRACING_PREFIX_LENGTH],
-                token_hash=token_hash(token),
-                created_by=user_id,
-            )
-            session.add(row)
             await session.commit()
             found = (
-                await session.execute(self._select_live().where(models.TracingToken.id == row.id))
+                await session.execute(self._select_live().where(models.TracingToken.id == token_id))
             ).one()
         return token, _build_tracing_record(*found)
 

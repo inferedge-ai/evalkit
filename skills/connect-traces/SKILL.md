@@ -107,8 +107,8 @@ lacks it. That is what a wrong mapping looks like in the check.
 
    It prints the token once, with the two variables to set on every process
    that exports:
-   `OTEL_EXPORTER_OTLP_ENDPOINT=<server>/api/otel` and
-   `OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'`. Keep the
+   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<server>/api/otel/v1/traces` and
+   `OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'`. Keep the
    `%20`: header variables are URL-encoded and Python OpenTelemetry drops a
    header with a raw space. Keep the token out of files the repo tracks. One token covers
    every agent of the workspace, so a process that runs several agents needs
@@ -126,7 +126,9 @@ lacks it. That is what a wrong mapping looks like in the check.
    When one process runs several agents, call `tracing.register()` with no
    agent and wrap each agent's work in `with tracing.agent("<agent>"):`. The
    block sets `evalkit.agent` on every span started inside it; blocks nest,
-   the inner one wins, and it beats the agent `register` names.
+   the inner one wins, and it beats the agent `register` names. A span
+   started outside any block takes its parent span's agent; one that still
+   names no agent is not exported, with one warning in the log.
 
    `register` adds an exporter to the provider that exists; placed before the
    client's setup it creates a second provider and the agent's spans never
@@ -136,9 +138,12 @@ lacks it. That is what a wrong mapping looks like in the check.
    `tracing.processor(agent=...)` returns evalkit's batch processor (it also
    stamps the run's `session.id` and `evalkit.*` attributes),
    `tracing.exporter(agent=...)` the OTLP HTTP exporter inside it, and
-   `tracing.headers(agent=...)` its headers. `agent` is optional in each.
-   All three read the endpoint and token like `register` does: the OTel
-   variables above, or `EVALKIT_SERVER_URL` and `EVALKIT_OTEL_TOKEN`.
+   `tracing.headers(agent=...)` its headers. `agent` is optional in each,
+   but only the processor reads `tracing.agent` blocks: an exporter or
+   headers used alone send spans as they are. All three read the endpoint
+   and token like `register` does: `EVALKIT_OTEL_TOKEN` with
+   `EVALKIT_SERVER_URL` (or the logged-in server), or else the OTel trace
+   variables above, both of them.
    `register` only sees spans that pass through the provider's span
    processors. Code that hands spans straight to one processor or exporter
    (a bridge that converts another tool's spans, for example) bypasses it;
@@ -150,7 +155,7 @@ lacks it. That is what a wrong mapping looks like in the check.
    `run_experiment`, uses its own OpenTelemetry SDK with the same two
    variables and names the agent with the `evalkit.agent` span or resource
    attribute (`OTEL_RESOURCE_ATTRIBUTES=evalkit.agent=<agent>`), or with
-   `X-Evalkit-Agent=<agent>` added to `OTEL_EXPORTER_OTLP_HEADERS`. The
+   `X-Evalkit-Agent=<agent>` added to `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. The
    collector reads the span attribute first, then the resource attribute,
    then the header. A bare name is an agent in the token's workspace; a span
    that names no agent gets its batch refused (400).

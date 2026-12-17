@@ -10,7 +10,7 @@ router = APIRouter(prefix="/api/workspaces", tags=["tracing-tokens"])
 
 class CreateTracingToken(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=1000)
 
 
 @router.post("/{ws}/tracing-tokens")

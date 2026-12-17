@@ -151,8 +151,8 @@ It prints the token once, with two variables. Export them in the terminal
 that runs `run.py`:
 
 ```bash
-export OTEL_EXPORTER_OTLP_ENDPOINT={{origin}}/api/otel
-export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20<token>'
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
 ```
 
 Run one case without creating an experiment:
