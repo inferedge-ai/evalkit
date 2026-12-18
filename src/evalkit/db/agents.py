@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -162,7 +163,13 @@ class AgentStore:
             raise UnknownAgent(str(agent_id))
         return _definition(found[0], found[1])
 
-    async def create(
+    async def create(self, workspace: WorkspaceRef, name: str, **fields: Any) -> AgentDefinition:
+        agent, created = await self.find_or_create(workspace, name, **fields)
+        if not created:
+            raise AgentExists(agent.ref)
+        return agent
+
+    async def find_or_create(
         self,
         workspace: WorkspaceRef,
         name: str,
@@ -175,8 +182,7 @@ class AgentStore:
         mapping: dict | None = None,
         api_key_encrypted: bytes | None = None,
         app_runs_since: datetime | None = None,
-        existing_ok: bool = False,
-    ) -> AgentDefinition:
+    ) -> tuple[AgentDefinition, bool]:
         if "@" in name or not name:
             raise InvalidAgent(f"invalid agent name: {name!r}")
         if workspace.tenant_id != self._tenant_id:
@@ -192,10 +198,8 @@ class AgentStore:
             ws = await session.get_one(models.Workspace, workspace.id)
             await lock_name(session, f"agent:{ws.id}", name)
             existing = await self._agent_id(session, name, ws.id)
-            if existing is not None and existing_ok:
-                return _definition(await session.get_one(models.Agent, existing), ws)
             if existing is not None:
-                raise AgentExists(f"{name}@{ws.name}")
+                return _definition(await session.get_one(models.Agent, existing), ws), False
             row = models.Agent(
                 workspace_id=ws.id,
                 name=name,
@@ -212,7 +216,7 @@ class AgentStore:
             if mapping is not None:
                 await activate_document(session, row.id, mapping, created_by)
             await session.commit()
-            return _definition(row, ws)
+            return _definition(row, ws), True
 
     async def edit(
         self,
