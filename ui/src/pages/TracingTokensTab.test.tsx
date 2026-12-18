@@ -26,7 +26,7 @@ const prod: TracingTokenInfo = {
   workspace: "dev",
   name: "finagent prod",
   description: "eu cluster",
-  prefix: "ekt_a1B2c3d4",
+  prefix: "ekt_default_dev_a1B2c3d4",
   created_by: "akshat",
   created_at: "2026-12-17T10:00:00Z",
   last_used_at: null,
@@ -69,7 +69,7 @@ test("the list shows each token's name, description and prefix, never the token"
   open(["writer"], [prod]);
   expect(await screen.findByText("finagent prod")).toBeInTheDocument();
   expect(screen.getByText("eu cluster")).toBeInTheDocument();
-  expect(screen.getByText("ekt_a1B2c3d4…")).toBeInTheDocument();
+  expect(screen.getByText("ekt_default_dev_a1B2c3d4…")).toBeInTheDocument();
   expect(screen.getByText(/last used never/)).toBeInTheDocument();
 });
 
@@ -115,7 +115,9 @@ test("revoking asks in a dialog first, and cancel sends nothing", async () => {
   const dialog = await screen.findByRole("alertdialog", {
     name: "Revoke finagent prod?",
   });
-  expect(within(dialog).getByText("ekt_a1B2c3d4…")).toBeInTheDocument();
+  expect(
+    within(dialog).getByText("ekt_default_dev_a1B2c3d4…"),
+  ).toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() =>
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),

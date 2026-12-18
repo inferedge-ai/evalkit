@@ -27,8 +27,10 @@
 - **Tracing:** Tracing tokens: one collector token per workspace, so one
   deployment exports spans for all its agents with one token. Each span
   names its agent with `evalkit.agent` (a bare name is an agent of the
-  token's workspace). A token has a name, an optional description and a
-  prefix (`ekt_…`) shown in lists, never expires, and works only on
+  token's workspace). A token has a name and an optional description, reads
+  `ekt_<tenant>_<workspace>_<secret>` (`ekt_default_dev_…` on a
+  single-tenant server; the tenant and workspace are only for people), shows
+  in lists up to its first 8 secret characters, never expires, and works only on
   `/api/otel/v1/traces`. Writers of the workspace mint and revoke them, any
   writer may revoke any of them, and a token outlives its creator. Endpoints:
   `GET`/`POST /api/workspaces/{ws}/tracing-tokens` and

@@ -70,7 +70,7 @@ sequenceDiagram
 
 - Agent references are always `name@workspace` in API paths and UI URLs (e.g. `research-agent@dev`); the CLI also takes a bare name for your personal workspace.
 - `tokens create` prints the secret once, with the two variables to set on the deployment. The UI's New token dialog shows the same, once. `--workspace` defaults to your personal workspace.
-- The secret starts with `ekt_`. `tokens list` and the UI show its first 12 characters and `…`, never the whole secret.
+- The secret reads `ekt_<tenant>_<workspace>_<secret>` (`ekt_default_dev_…` on a single-tenant server). `tokens list` and the UI show it up to the first 8 characters of the secret, then `…`, never the whole secret.
 - The token never expires and only works on the collector.
 - A token exports spans for any agent of its workspace. A bare agent name means an agent in that workspace. One batch may name several agents.
 - The collector never creates an agent: the agent must exist first.

@@ -27,7 +27,7 @@ def upgrade() -> None:
         ),
         sa.Column("name", sa.String(100), nullable=False),
         sa.Column("description", sa.Text(), nullable=True),
-        sa.Column("prefix", sa.String(16), nullable=False),
+        sa.Column("prefix", sa.String(255), nullable=False),
         sa.Column("token_hash", sa.String(64), nullable=False, unique=True),
         sa.Column("created_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("last_used_at", sa.DateTime(timezone=True), nullable=True),

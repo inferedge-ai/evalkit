@@ -24,7 +24,11 @@ async def create_tracing_token(
     description = (body.description or "").strip() or None
     try:
         token, record = await stores.tracing_tokens.create(
-            workspace_id=ref.id, name=name, description=description, user_id=actor.id
+            workspace_id=ref.id,
+            workspace=ref.name,
+            name=name,
+            description=description,
+            user_id=actor.id,
         )
     except DuplicateTokenName as exc:
         raise HTTPException(

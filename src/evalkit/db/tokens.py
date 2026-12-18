@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from datetime import UTC, datetime
 from typing import cast
@@ -20,8 +21,9 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-TRACING_TOKEN_MARKER = "ekt_"
-TRACING_PREFIX_LENGTH = 12
+TRACING_TOKEN_MARKER = "ekt"
+SECRET_CHARS_SHOWN = 8
+UNSAFE_LABEL_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
 
 class DuplicateTokenName(Exception):
@@ -161,9 +163,17 @@ class TracingTokens:
         )
 
     async def create(
-        self, *, workspace_id: int, name: str, description: str | None, user_id: int
+        self,
+        *,
+        workspace_id: int,
+        workspace: str,
+        name: str,
+        description: str | None,
+        user_id: int,
     ) -> tuple[str, TracingTokenRecord]:
-        token = TRACING_TOKEN_MARKER + secrets.token_urlsafe(32)
+        label = UNSAFE_LABEL_CHARS.sub("-", workspace)
+        head = f"{TRACING_TOKEN_MARKER}_{self._tenant_id}_{label}_"
+        token = head + secrets.token_urlsafe(32)
         async with self._session() as session:
             token_id = await session.scalar(
                 insert(models.TracingToken)
@@ -171,7 +181,7 @@ class TracingTokens:
                     workspace_id=workspace_id,
                     name=name,
                     description=description,
-                    prefix=token[:TRACING_PREFIX_LENGTH],
+                    prefix=token[: len(head) + SECRET_CHARS_SHOWN],
                     token_hash=token_hash(token),
                     created_by=user_id,
                 )

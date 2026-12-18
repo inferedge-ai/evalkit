@@ -174,7 +174,7 @@ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
 OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20ekt_...'
 ```
 
-Copy it then: no command or page shows it again. Tokens start with `ekt_`. `tokens list` and the Tracing tokens tab show each token's name, its first 12 characters (`ekt_a1B2c3d4…`), who made it, when, and when it was last used.
+Copy it then: no command or page shows it again. A token reads `ekt_<tenant>_<workspace>_<secret>`, for example `ekt_default_dev_a1B2c3d4…` (a single-tenant server's tenant is `default`). The tenant and workspace are there for people reading it; evalkit finds the token by its hash and never reads them, so a token keeps working after its workspace is renamed. Characters other than letters, digits, `.`, `_` and `-` in the workspace name become `-`. `tokens list` and the Tracing tokens tab show each token's name, its start up to the first 8 characters of the secret (`ekt_default_dev_a1B2c3d4…`), who made it, when, and when it was last used.
 
 - Anyone who can read the workspace sees its tokens. Only its writers mint and revoke them, and any writer may revoke any token of the workspace.
 - A token belongs to the workspace, not to the person who made it. It keeps working when they leave the workspace or their user is archived.

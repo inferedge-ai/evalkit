@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from evalkit.contracts.enums import TrajectorySource, WorkspaceRole
 from evalkit.db.models import TracingToken
+from evalkit.db.tokens import TracingTokens
 from evalkit.db.workspaces import WorkspaceStore
 from tests.api.native_api import api_env, login_as
 from tests.api.test_otel import (
@@ -46,8 +47,9 @@ async def test_create_list_and_revoke(api, session_factory):
     created = await api.post(PATH, json={"name": " finagent prod ", "description": "eu"})
     assert created.status_code == 200, created.text
     body = created.json()
-    assert body["token"].startswith("ekt_") and len(body["token"]) > 40
-    assert body["prefix"] == body["token"][:12]
+    head = "ekt_default_admin_"
+    assert body["token"].startswith(head) and len(body["token"]) > len(head) + 40
+    assert body["prefix"] == body["token"][: len(head) + 8]
     assert (body["name"], body["description"], body["workspace"]) == (
         "finagent prod",
         "eu",
@@ -62,6 +64,18 @@ async def test_create_list_and_revoke(api, session_factory):
     assert (await api.delete(f"{PATH}/{body['id']}")).json() == {"ok": True}
     assert (await api.get(PATH)).json() == []
     assert (await api.delete(f"{PATH}/{body['id']}")).status_code == 404
+
+
+async def test_the_workspace_label_keeps_only_header_safe_characters(api, session_factory):
+    await WorkspaceStore(session_factory, "default").create_shared("team.eu_1", 1)
+    body = (await api.post("/api/workspaces/team.eu_1/tracing-tokens", json={"name": "t"})).json()
+    assert body["token"].startswith("ekt_default_team.eu_1_")
+    store = TracingTokens(session_factory, "default")
+    ws = await WorkspaceStore(session_factory, "default").get_by_name("admin")
+    token, _ = await store.create(
+        workspace_id=ws.id, workspace="ä b/c", name="odd", description=None, user_id=1
+    )
+    assert token.startswith("ekt_default_--b-c_")
 
 
 async def test_names_are_unique_among_live_tokens(api):

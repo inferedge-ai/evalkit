@@ -36,11 +36,13 @@ def test_flow_12_tracing_token_exports_its_workspaces_agents_and_dies_on_revoke(
     created = live.run("tokens", "create", "--workspace", DEV, "--name", "deploy")
     assert created.exit_code == 0, created.output
     secret = next(line for line in created.output.splitlines() if line.startswith("ekt_"))
+    assert secret.startswith(f"ekt_default_{DEV}_")
     headers = f"OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20{secret}'"
     assert headers in created.output
     assert f"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={live.url}/api/otel/v1/traces" in created.output
     listed = live.run("tokens", "list", "--workspace", DEV).output
-    assert "deploy" in listed and f"{secret[:12]}…" in listed and secret not in listed
+    shown = f"{secret[: len(f'ekt_default_{DEV}_') + 8]}…"
+    assert "deploy" in listed and shown in listed and secret not in listed
     bound = bearer(live, secret)
     assert export(bound, "s-1", "deployed").status_code == 200
     session = live.http().get(f"/api/agents/deployed@{DEV}/sessions/s-1/trajectory").json()
