@@ -37,9 +37,15 @@ from evalkit.core.traces.auto_agent import (
     find_llm_preset,
     find_root,
 )
-from evalkit.core.traces.mapping import read_session_id
+from evalkit.core.traces.mapping import kind_attributes
 from evalkit.core.traces.presets import read_preset
 from evalkit.core.traces.raw import RawSpan
+from evalkit.core.traces.trace_session import (
+    group_by_trace,
+    set_mapping_hints,
+    set_trace_sessions,
+    summarize_trace,
+)
 from evalkit.core.workspace import Reference, parse_reference, slug
 from evalkit.db.models import User
 
@@ -326,13 +332,6 @@ async def _load_workspace_agent(
     return _live(agent, ws)
 
 
-def _group_by_trace(spans: list[RawSpan]) -> dict[str, list[RawSpan]]:
-    by_trace: dict[str, list[RawSpan]] = {}
-    for span in spans:
-        by_trace.setdefault(span.trace_id, []).append(span)
-    return by_trace
-
-
 def _attach_unnamed_to_named(
     resolved: Resolved, unnamed: list[RawSpan]
 ) -> tuple[Resolved, list[RawSpan]]:
@@ -358,7 +357,7 @@ async def _resolve_unnamed(
     spans: list[RawSpan], ws: WorkspaceRef, created_by: int | None, stores: TenantStores
 ) -> tuple[Resolved, int]:
     _check_workspace_live(ws, None)
-    by_trace = _group_by_trace(spans)
+    by_trace = group_by_trace(spans)
     holders = await stores.spans.find_trace_agents(ws.id, list(by_trace))
     by_holder: dict[int, list[RawSpan]] = {}
     by_name: dict[str, list[RawSpan]] = {}
@@ -501,8 +500,12 @@ async def export_traces(
                 "agent %s has no active span mapping; its spans are stored without a session id",
                 record.ref,
             )
-        for span in agent_spans:
-            span.session_id_hint = read_session_id(span, document)
+        undecided = set_mapping_hints(agent_spans, document)
+        stored = await stores.spans.read_trace_heads(
+            record.id, undecided, kind_attributes(document)
+        )
+        facts = {trace_id: summarize_trace(rows, document) for trace_id, rows in stored.items()}
+        set_trace_sessions(agent_spans, document, facts)
         await stores.spans.upsert(record.id, agent_spans)
     response = ExportTraceServiceResponse()
     if rejected:

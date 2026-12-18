@@ -15,11 +15,12 @@ from evalkit.core.traces.mapping import (
     input_context,
     kind_attributes,
     mapping_for,
-    read_session_id,
+    session_id_of,
     to_esf,
 )
 from evalkit.core.traces.raw import RawSpan
 from evalkit.core.traces.settle import root_present, settled
+from evalkit.core.traces.trace_session import pick_trace_session
 
 LINK_ATTRIBUTES = (SDK_ROOT_ATTRIBUTE, TASK_SESSION_ATTRIBUTE)
 
@@ -129,7 +130,7 @@ class SessionBuilder:
                 "resource": {},
             }
         )
-        self._spans.append((head, esf, read_session_id(raw, self._active_mapping, esf)))
+        self._spans.append((head, esf, session_id_of(attributes, self._active_mapping)))
 
     def build(
         self,
@@ -172,7 +173,12 @@ class SessionBuilder:
         if not heads:
             return result
         received = [s.received_at for s in heads if s.received_at is not None]
-        session_id = next((found for _, _, found in kept if found), None)
+        session_id = next((found for _, _, found in kept if found), None) or pick_trace_session(
+            heads[0].trace_id,
+            root_present=any(head.parent_span_id is None for head in heads),
+            has_session=False,
+            has_llm=any(span.kind == "llm" for span in esf),
+        )
         trajectory = to_atif(
             esf,
             self._active_mapping,

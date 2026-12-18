@@ -235,7 +235,7 @@ def test_streamed_build_matches_building_from_every_span_at_once():
         esf,
         REFERENCE["openinference"],
         agent_name="support-bot",
-        session_id=None,
+        session_id="t" * 32,
         mapping_version=None,
         incomplete_ended_at=max(s.received_at for s in spans if s.received_at),
     )

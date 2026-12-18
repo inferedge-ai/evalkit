@@ -144,6 +144,15 @@ async def test_an_imported_root_llm_span_without_a_session_is_its_own_session():
     assert [s.session_id_hint for s in spans.calls[0][1]] == ["t1", None]
 
 
+async def test_an_imported_llm_call_under_a_sessionless_root_takes_the_trace_id():
+    client = FakeClient().page((1, hour(1), None))
+    llm = {"openinference.span.kind": "LLM"}
+    client.spans["t1"][1] = client.spans["t1"][1].model_copy(update={"attributes": llm})
+    spans = FakeSpans()
+    await run_import(12, "pod:a", client, FakeStore(), spans, REFERENCE["openinference"])
+    assert [s.session_id_hint for s in spans.calls[0][1]] == ["t1", None]
+
+
 async def test_stopping_finishes_stopped_after_the_current_page():
     client = FakeClient().page((1, hour(1), None)).page((2, hour(2), None))
     store, spans = FakeStore([TraceImportStatus.STOPPING]), FakeSpans()
