@@ -60,7 +60,8 @@
   `<service.name>:<root span name>` (`unknown` for a missing part, e.g.
   `my-app:chat gpt-4o`), which it creates on the first batch in the tracing
   token's workspace, or in your personal workspace for a login token, with
-  the `openinference` or `gen_ai` mapping preset, whichever the spans use.
+  the `openinference` or `gen_ai` mapping preset, whichever reads one of
+  the spans as an LLM call (`openinference` first).
   Only a trace with an LLM span gets an auto agent; a trace an agent already
   holds goes to that agent. The collector refuses every other span that
   names no agent through OTLP partial success (`rejected_spans`,

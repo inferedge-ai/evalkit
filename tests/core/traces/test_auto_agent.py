@@ -2,10 +2,9 @@ from datetime import UTC, datetime, timedelta
 
 from evalkit.core.traces.auto_agent import (
     build_auto_agent_name,
-    detect_preset,
     find_earliest,
+    find_llm_preset,
     find_root,
-    holds_llm_span,
 )
 from tests.core.traces.test_mapping import raw
 
@@ -40,17 +39,12 @@ def test_the_root_is_the_span_without_a_parent_else_the_earliest():
     assert find_earliest([later, child]) is child
 
 
-def test_the_preset_is_openinference_when_a_span_carries_its_attributes():
-    assert detect_preset([raw({"gen_ai.operation.name": "chat"})]) == "gen_ai"
-    assert detect_preset([raw({}), raw({"openinference.span.kind": "LLM"})]) == "openinference"
-    assert detect_preset([raw({"llm.model_name": "m"})]) == "openinference"
-    assert detect_preset([raw({})]) == "gen_ai"
-
-
-def test_a_trace_holds_an_llm_span_when_one_maps_to_llm_under_its_preset():
+def test_the_preset_is_the_first_under_which_a_span_is_an_llm_call():
     http = raw({"http.method": "GET"}, name="GET /health")
-    assert not holds_llm_span([http])
-    assert holds_llm_span([http, raw({"gen_ai.operation.name": "chat"})])
-    assert not holds_llm_span([raw({"gen_ai.operation.name": "embeddings"})])
-    assert holds_llm_span([raw({"openinference.span.kind": "LLM"})])
-    assert not holds_llm_span([raw({"openinference.span.kind": "CHAIN"})])
+    assert find_llm_preset([http]) is None
+    assert find_llm_preset([http, raw({"gen_ai.operation.name": "chat"})]) == "gen_ai"
+    assert find_llm_preset([raw({"gen_ai.operation.name": "embeddings"})]) is None
+    assert find_llm_preset([raw({"openinference.span.kind": "LLM"})]) == "openinference"
+    assert find_llm_preset([raw({"openinference.span.kind": "CHAIN"})]) is None
+    openllmetry = {"gen_ai.operation.name": "chat", "llm.request.type": "chat"}
+    assert find_llm_preset([raw(openllmetry)]) == "gen_ai"

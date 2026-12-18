@@ -162,14 +162,14 @@ The collector takes the spans that name no agent one trace at a time:
 
 - When the same batch has named spans of the trace, the unnamed ones go to the agent of the topmost named span: the root, else the earliest.
 - A trace that an agent already holds (an earlier batch brought its root or its LLM span) goes to that agent, whatever its spans are.
-- Otherwise a trace with at least one LLM span goes to an auto agent. A span is an LLM span when the agent's preset (below) reads it as kind `llm`.
+- Otherwise a trace with at least one LLM span goes to an auto agent. A span is an LLM span when the `openinference` or the `gen_ai` preset reads it as kind `llm`.
 - The collector refuses every other span that names no agent: an HTTP request or a health check with no LLM call under it, for example. The batch still answers 200 and its other spans are stored. The response carries OTLP's partial success: `rejected_spans` is the number refused and `error_message` says why (`<n> spans name no agent and their traces have no LLM span; name the agent with …`). OpenTelemetry exporters log it as a warning.
 
 The auto agent:
 
 - Its name is `<service.name>:<root span name>`, for example `my-app:ChatCompletion` or `my-app:chat gpt-4o`. Without `service.name`, or with the OpenTelemetry default `unknown_service…`, the first part is `unknown`; a root span with no name gives `unknown` too. An `@` or `/` becomes `_`, and the name stops at 150 characters.
 - The collector creates it the first time, in the tracing token's workspace. With a login token it goes to your personal workspace.
-- Its mapping starts from the `openinference` preset when any span of the trace carries `openinference.span.kind` or an `llm.*` attribute, and from `gen_ai` otherwise.
+- Its mapping starts from the first of `openinference` and `gen_ai` that reads a span of the trace as an LLM call. A `gen_ai` span that also carries `llm.*` attributes, as OpenLLMetry writes them, gets `gen_ai`.
 - It is a plain OTel agent: rename it, archive it or change its mapping as for any other. While it is archived, a batch for it gets 409.
 - All the spans of one trace in a batch go to one agent, named from the trace's root span, or from the earliest of them when the root is not in the batch.
 - `gen_ai` span names hold the model, so a service that calls two models gets two agents. Name the agent with `evalkit.agent` to keep them together.

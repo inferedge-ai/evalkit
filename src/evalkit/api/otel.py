@@ -33,10 +33,9 @@ from evalkit.core.access import Actor, WorkspaceRef, can_write
 from evalkit.core.agents import AgentDefinition, UnknownAgent, explicit
 from evalkit.core.traces.auto_agent import (
     build_auto_agent_name,
-    detect_preset,
     find_earliest,
+    find_llm_preset,
     find_root,
-    holds_llm_span,
 )
 from evalkit.core.traces.mapping import read_session_id
 from evalkit.core.traces.presets import read_preset
@@ -363,16 +362,20 @@ async def _resolve_unnamed(
     holders = await stores.spans.find_trace_agents(ws.id, list(by_trace))
     by_holder: dict[int, list[RawSpan]] = {}
     by_name: dict[str, list[RawSpan]] = {}
+    presets: dict[str, str] = {}
     rejected = 0
     for trace_id, group in by_trace.items():
         holder = holders.get(trace_id)
         if holder is not None:
             by_holder.setdefault(holder, []).extend(group)
-        elif holds_llm_span(group):
-            name = build_auto_agent_name(find_root(group) or find_earliest(group))
-            by_name.setdefault(name, []).extend(group)
-        else:
+            continue
+        preset = find_llm_preset(group)
+        if preset is None:
             rejected += len(group)
+            continue
+        name = build_auto_agent_name(find_root(group) or find_earliest(group))
+        by_name.setdefault(name, []).extend(group)
+        presets.setdefault(name, preset)
     if rejected:
         LOGGER.warning(
             "otel spans refused: workspace=%s spans=%s reason=no agent and no llm span",
@@ -388,18 +391,18 @@ async def _resolve_unnamed(
         if existing is not None:
             _live(existing, ws)
     for name, group in by_name.items():
-        resolved.append((await _ensure_auto_agent(name, group, ws, created_by, stores), group))
+        agent = await _ensure_auto_agent(name, presets[name], ws, created_by, stores)
+        resolved.append((agent, group))
     return resolved, rejected
 
 
 async def _ensure_auto_agent(
     name: str,
-    spans: list[RawSpan],
+    preset: str,
     ws: WorkspaceRef,
     created_by: int | None,
     stores: TenantStores,
 ) -> AgentDefinition:
-    preset = detect_preset(spans)
     agent, created = await stores.agents.find_or_create_otel(
         ws, name, mapping=json.loads(read_preset(preset)), created_by=created_by
     )

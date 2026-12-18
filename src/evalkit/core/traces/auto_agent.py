@@ -8,8 +8,7 @@ from evalkit.core.traces.raw import RawSpan
 UNKNOWN = "unknown"
 OTEL_DEFAULT_SERVICE = "unknown_service"
 MAX_NAME_LENGTH = 150
-OPENINFERENCE_KIND = "openinference.span.kind"
-OPENINFERENCE_PREFIX = "llm."
+LLM_PRESETS = ("openinference", "gen_ai")
 
 
 def build_auto_agent_name(root: RawSpan) -> str:
@@ -28,20 +27,14 @@ def find_earliest(spans: list[RawSpan]) -> RawSpan:
     return min(spans, key=lambda s: s.start_time)
 
 
-def detect_preset(spans: list[RawSpan]) -> str:
-    for span in spans:
-        if OPENINFERENCE_KIND in span.attributes or any(
-            key.startswith(OPENINFERENCE_PREFIX) for key in span.attributes
-        ):
-            return "openinference"
-    return "gen_ai"
-
-
 @cache
 def load_preset_document(name: str) -> MappingDocument:
     return MappingDocument.model_validate_json(read_preset(name))
 
 
-def holds_llm_span(spans: list[RawSpan]) -> bool:
-    document = load_preset_document(detect_preset(spans))
-    return any(to_esf(span, document).kind == "llm" for span in spans)
+def find_llm_preset(spans: list[RawSpan]) -> str | None:
+    for name in LLM_PRESETS:
+        document = load_preset_document(name)
+        if any(to_esf(span, document).kind == "llm" for span in spans):
+            return name
+    return None
