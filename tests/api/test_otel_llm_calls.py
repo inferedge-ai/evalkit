@@ -271,9 +271,13 @@ async def test_an_unnamed_trace_without_an_llm_span_is_refused_through_partial_s
     assert resp.json() == {"partialSuccess": {"rejectedSpans": "2", "errorMessage": REFUSED}}
     assert await auto_agents(api, "admin") == set()
     assert await stored_sessions(session_factory) == {}
-    refused = [r.getMessage() for r in caplog.records if "otel spans refused" in r.getMessage()]
+    refused = [
+        (r.levelname, r.getMessage())
+        for r in caplog.records
+        if "otel spans refused" in r.getMessage()
+    ]
     assert refused == [
-        "otel spans refused: workspace=admin spans=2 reason=no agent and no llm span"
+        ("INFO", "otel spans refused: workspace=admin spans=2 reason=no agent and no llm span")
     ]
 
 

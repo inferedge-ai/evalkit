@@ -410,7 +410,7 @@ async def _resolve_unnamed(
         if not _refuse_archived(agent, group, refused):
             resolved.append((agent, group))
     if refused.spans:
-        LOGGER.warning(
+        LOGGER.info(
             "otel spans refused: workspace=%s spans=%s reason=%s",
             ws.name,
             refused.spans,
