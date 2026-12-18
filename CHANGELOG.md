@@ -40,7 +40,8 @@
   `evalkit tokens create|list|revoke --workspace`.
 - **Tracing:** A single LLM call is a run. A batch whose spans name no agent
   no longer gets 400: the collector stores them under an auto agent named
-  `<service.name>:<root span name>` (`unknown` for a missing part, e.g.
+  `<service.name>:<LLM span name>` from the trace's earliest LLM span
+  (`unknown` for a missing part, e.g.
   `my-app:chat gpt-4o`), which it creates on the first batch in the tracing
   token's workspace, or in your personal workspace for a login token, with
   the `openinference` or `gen_ai` mapping preset, whichever reads one of

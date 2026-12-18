@@ -97,7 +97,7 @@ lacks it. That is what a wrong mapping looks like in the check.
    spans for an unknown agent, and neither a token nor the first export
    creates one. Spans that name no agent are the exception: their LLM,
    agent and RAG spans, when the trace holds an LLM span, go to an auto agent
-   `<service.name>:<root span name>` the collector creates in the token's workspace
+   `<service.name>:<LLM span name>` the collector creates in the token's workspace
    (fine for a plain LLM call, see
    [Single LLM calls](../evalkit-docs/tracing.md#single-llm-calls)). Other
    unnamed spans are refused through OTLP partial success (`rejected_spans`
