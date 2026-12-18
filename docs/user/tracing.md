@@ -158,12 +158,13 @@ export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
 export OTEL_SERVICE_NAME=my-app
 ```
 
-The collector takes the spans that name no agent one trace at a time:
+evalkit takes only LLM, agent and RAG spans from traces that name no agent. To send anything else, such as HTTP, database or cache spans, name the agent. The collector takes the spans that name no agent one trace at a time:
 
-- When the same batch has named spans of the trace, the unnamed ones go to the agent of the topmost named span: the root, else the earliest.
-- A trace that an agent already holds (an earlier batch brought its root or its LLM span) goes to that agent, whatever its spans are.
-- Otherwise a trace with at least one LLM span goes to an auto agent. A span is an LLM span when the `openinference` or the `gen_ai` preset reads it as kind `llm`.
-- The collector refuses every other span that names no agent: an HTTP request or a health check with no LLM call under it, for example. The batch still answers 200 and its other spans are stored. The response carries OTLP's partial success: `rejected_spans` is the number refused and `error_message` says why (`<n> spans name no agent and their traces have no LLM span; name the agent with …`). The Python OpenTelemetry exporter, which the SDK uses, treats any 200 as success and does not read it, so the app sees nothing: only the server logs the refusal, as `otel spans refused`.
+- When the same batch has named spans of the trace, the unnamed ones go to the agent of the topmost named span (the root, else the earliest), whatever they are.
+- Otherwise only AI spans are kept: spans that carry `openinference.span.kind`, a `gen_ai.*` attribute or an `llm.*` attribute. The collector refuses the others, such as an HTTP server's request span (`POST /chat`) above an LLM call.
+- A trace that an agent already holds (an earlier batch brought its LLM span) sends its AI spans to that agent.
+- Otherwise a trace with at least one LLM span goes to an auto agent. A span is an LLM span when the `openinference` or the `gen_ai` preset reads it as kind `llm`. The collector refuses the AI spans of a trace with no LLM span.
+- For every refused span the batch still answers 200 and its other spans are stored. The response carries OTLP's partial success: `rejected_spans` is the number refused and `error_message` says why (`<n> spans name no agent and are not LLM, agent or RAG spans; …` or `<n> spans name no agent and their traces have no LLM span; …`). The Python OpenTelemetry exporter, which the SDK uses, treats any 200 as success and does not read it, so the app sees nothing: only the server logs the refusal, as `otel spans refused`.
 
 The auto agent:
 
