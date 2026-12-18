@@ -540,6 +540,22 @@ async def test_one_trace_in_a_batch_goes_to_one_auto_agent(api, token, session_f
     assert stored == {"1" * 16: (auto, None), "2" * 16: (auto, None)}
 
 
+async def test_one_endpoint_gets_one_agent_name_however_its_traces_are_batched(api, token):
+    agent = {"gen_ai.operation.name": "invoke_agent"}
+
+    def turn(trace: str) -> tuple[dict, dict]:
+        root = span(trace=trace, span_id="1" * 16, name="invoke_agent support", attributes=agent)
+        llm = span(trace=trace, span_id="2" * 16, parent="1" * 16, offset=1_000_000)
+        return root, llm
+
+    whole_root, whole_llm = turn("e" * 32)
+    assert (await send(token, whole_root, whole_llm)).json() == {}
+    split_root, split_llm = turn("f" * 32)
+    assert (await send(token, split_llm)).json() == {}
+    assert (await send(token, split_root)).json() == {}
+    assert await auto_agents(api, "admin") == {"demo:chat gpt-4o"}
+
+
 async def test_concurrent_batches_for_one_new_name_make_one_agent(
     api, token, session_factory, caplog
 ):

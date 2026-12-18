@@ -32,7 +32,7 @@ sequenceDiagram
     A->>S: OTLP/HTTP POST spans (protobuf or JSON, optional gzip)
     S->>S: check size and token; group spans by evalkit.agent<br/>(span attribute, then resource attribute, then X-Evalkit-Agent header)
     S->>S: each named agent must be in the token's workspace, exist and be live
-    S->>S: spans that name no agent: non-AI spans refused; AI spans per trace: the agent already holding the trace,<br/>else, when a span maps to kind llm, auto agent #lt;service.name#gt;:#lt;root span name#gt; in the token's workspace, created with a detected preset,<br/>else refused
+    S->>S: spans that name no agent: non-AI spans refused; AI spans per trace: the agent already holding the trace,<br/>else, when a span maps to kind llm, auto agent #lt;service.name#gt;:#lt;earliest LLM span name#gt; in the token's workspace, created with a detected preset,<br/>else refused
     S->>S: session id from each agent's active mapping<br/>(the app-run pass later gives a settled trace with no session id and an LLM span its trace id)
     S-->>A: 200 (with partial_success: rejected_spans, error_message when spans were refused)
   end

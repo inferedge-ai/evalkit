@@ -168,11 +168,11 @@ evalkit takes only LLM, agent and RAG spans from traces that name no agent. To s
 
 The auto agent:
 
-- Its name is `<service.name>:<root span name>`, for example `my-app:ChatCompletion` or `my-app:chat gpt-4o`. Without `service.name`, or with the OpenTelemetry default `unknown_service…`, the first part is `unknown`; a root span with no name gives `unknown` too. An `@` or `/` becomes `_`, and the name stops at 150 characters.
+- Its name is `<service.name>:<LLM span name>`, from the earliest-starting LLM span of the trace in the batch: for example `my-app:ChatCompletion` with OpenInference, or `my-app:chat gpt-4o` with `gen_ai`, whose span names hold the model. So a trace split across export batches gets the same name. Without `service.name`, or with the OpenTelemetry default `unknown_service…`, the first part is `unknown`; an LLM span with no name gives `unknown` too. An `@` or `/` becomes `_`, and the name stops at 150 characters.
 - The collector creates it the first time, in the tracing token's workspace. With a login token it goes to your personal workspace.
 - Its mapping starts from the first of `openinference` and `gen_ai` that reads a span of the trace as an LLM call. A `gen_ai` span that also carries `llm.*` attributes, as OpenLLMetry writes them, gets `gen_ai`.
 - It is a plain OTel agent: archive it or change its mapping as for any other. Agents cannot be renamed; to choose the agent's name, name the agent yourself with `evalkit.agent` (below). While it is archived, the collector refuses the spans that would go to it through OTLP partial success, with a message that names the agent, and stores the rest of the batch. Restore the agent to collect them again.
-- All the spans of one trace in a batch go to one agent, named from the trace's root span, or from the earliest of them when the root is not in the batch.
+- All the kept spans of one trace in a batch go to one agent.
 - `gen_ai` span names hold the model, so a service that calls two models gets two agents. Name the agent to keep them together.
 
 To name the agent yourself, put it on the resource (`OTEL_RESOURCE_ATTRIBUTES=evalkit.agent=<agent>`) or in the `X-Evalkit-Agent` header, so every span of the process carries it. Don't set `evalkit.agent` on one span only, such as the turn's outermost span: when a turn lasts longer than one export, its LLM spans are exported first, with no agent name, and go to an auto agent. The named span arrives later and goes to the named agent, so the trace is split across two agents and neither half becomes a run. The SDK's `tracing.agent` block names every span started inside it, so it has no such gap.

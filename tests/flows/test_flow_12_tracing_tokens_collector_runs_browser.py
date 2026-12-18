@@ -76,7 +76,7 @@ def test_flow_12_agents_must_exist_and_tokens_follow_workspace_writes(live):
     assert [t["name"] for t in admin.get(path).json()] == ["alice's"]
     agents = {a["ref"] for a in admin.get("/api/agents").json()}
     assert f"ghost@{DEV}" not in agents
-    assert f"unknown:evalkit.run@{DEV}" in agents
+    assert f"unknown:llm@{DEV}" in agents
 
 
 def test_flow_12_runs_browser_lists_sessions_for_otel_agents(live):

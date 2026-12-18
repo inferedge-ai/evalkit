@@ -36,8 +36,7 @@ from evalkit.core.agents import AgentDefinition, UnknownAgent, explicit
 from evalkit.core.traces.auto_agent import (
     build_auto_agent_name,
     find_earliest,
-    find_llm_preset,
-    find_root,
+    find_llm_spans,
     is_ai_span,
 )
 from evalkit.core.traces.mapping import session_id_of
@@ -400,11 +399,12 @@ async def _resolve_unnamed(
         if holder is not None:
             by_holder.setdefault(holder, []).extend(group)
             continue
-        preset = find_llm_preset(group)
-        if preset is None:
+        found = find_llm_spans(group)
+        if found is None:
             no_llm.extend(group)
             continue
-        name = build_auto_agent_name(find_root(group) or find_earliest(group))
+        preset, llm_spans = found
+        name = build_auto_agent_name(find_earliest(llm_spans))
         by_name.setdefault(name, []).extend(group)
         presets.setdefault(name, preset)
     if no_llm:

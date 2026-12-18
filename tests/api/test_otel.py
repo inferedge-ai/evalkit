@@ -237,9 +237,7 @@ async def test_foreign_workspace_unknown_agent_and_size_cap(api):
     assert (
         await alice.post("/api/otel/v1/traces", content=payload, headers=PROTO)
     ).status_code == 200
-    assert "unknown:evalkit.run@alice" in {
-        a["ref"] for a in (await alice.get("/api/agents")).json()
-    }
+    assert "unknown:llm@alice" in {a["ref"] for a in (await alice.get("/api/agents")).json()}
     api.app.state.cfg.otel.max_batch_bytes = 10
     own = {**PROTO, "X-Evalkit-Agent": "sdk"}
     assert (await api.post("/api/otel/v1/traces", content=payload, headers=own)).status_code == 413
