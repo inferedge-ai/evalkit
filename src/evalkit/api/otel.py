@@ -4,11 +4,13 @@ import gzip
 import io
 import json
 import logging
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
+from google.protobuf.json_format import MessageToDict
 from google.protobuf.message import DecodeError
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
@@ -27,11 +29,20 @@ from starlette.responses import Response
 from evalkit.api.access import TenantStores, build_tenant_stores, load_actor, workspace_ref
 from evalkit.api.auth import CollectorPrincipal, Principal
 from evalkit.api.deps import ConfigDep
+from evalkit.contracts.enums import TrajectorySource
 from evalkit.contracts.esf import MappingDocument
 from evalkit.core.access import Actor, WorkspaceRef, can_write
 from evalkit.core.agents import AgentDefinition, UnknownAgent, explicit
+from evalkit.core.traces.auto_agent import (
+    build_auto_agent_name,
+    find_earliest,
+    find_llm_spans,
+    is_ai_span,
+)
 from evalkit.core.traces.mapping import session_id_of
+from evalkit.core.traces.presets import read_preset
 from evalkit.core.traces.raw import RawSpan
+from evalkit.core.traces.trace_session import group_by_trace
 from evalkit.core.workspace import Reference, parse_reference, slug
 from evalkit.db.models import User
 
@@ -50,10 +61,27 @@ SPAN_KINDS = {
     5: "CONSUMER",
 }
 STATUS_CODES = {0: "UNSET", 1: "OK", 2: "ERROR"}
-UNNAMED_AGENT = (
-    f"name the agent with the {AGENT_ATTRIBUTE} span or resource attribute, or the "
-    f"{AGENT_HEADER} header"
+Resolved = list[tuple[AgentDefinition, list[RawSpan]]]
+NOT_AI = (
+    "name no agent and are not LLM, agent or RAG spans; name the agent with the "
+    f"{AGENT_ATTRIBUTE} span or resource attribute, or the {AGENT_HEADER} header, to send them"
 )
+NO_LLM_SPAN = (
+    "name no agent and their traces have no LLM span; name the agent with the "
+    f"{AGENT_ATTRIBUTE} span or resource attribute, or the {AGENT_HEADER} header"
+)
+
+
+@dataclass
+class Refused:
+    spans: int = 0
+    reasons: list[str] = field(default_factory=list)
+    messages: list[str] = field(default_factory=list)
+
+    def add(self, spans: list[RawSpan], reason: str, message: str) -> None:
+        self.spans += len(spans)
+        self.reasons.append(reason)
+        self.messages.append(f"{len(spans)} spans {message}")
 
 
 def _enum_from_json(value: Any, enum: Any, names: dict[int, str], default: str) -> str:
@@ -269,9 +297,7 @@ def _token_agent(named: str | None, bound: AgentDefinition) -> None:
         )
 
 
-def _user_agent(named: str | None, user: User) -> Reference:
-    if named is None:
-        raise Rejected(400, UNNAMED_AGENT, "malformed", None)
+def _user_agent(named: str, user: User) -> Reference:
     try:
         return parse_reference(named, user.username)
     except ValueError as exc:
@@ -289,17 +315,19 @@ async def _user_record(ref: Reference, actor: Actor, stores: TenantStores) -> Ag
     return _live(agent, ws)
 
 
-def _live(agent: AgentDefinition, ws: WorkspaceRef) -> AgentDefinition:
+def _check_workspace_live(ws: WorkspaceRef, agent: str | None) -> None:
     if ws.archived:
-        raise Rejected(409, f"workspace {ws.name} is archived", "archived", agent.ref)
+        raise Rejected(409, f"workspace {ws.name} is archived", "archived", agent)
+
+
+def _live(agent: AgentDefinition, ws: WorkspaceRef) -> AgentDefinition:
+    _check_workspace_live(ws, agent.ref)
     if agent.archived:
         raise Rejected(409, f"agent {agent.ref} is archived", "archived", agent.ref)
     return agent
 
 
-def _parse_workspace_agent(named: str | None, workspace: str) -> Reference:
-    if named is None:
-        raise Rejected(400, UNNAMED_AGENT, "malformed", None)
+def _parse_workspace_agent(named: str, workspace: str) -> Reference:
     try:
         ref = parse_reference(named, workspace)
     except ValueError as exc:
@@ -321,23 +349,149 @@ async def _load_workspace_agent(
     return _live(agent, ws)
 
 
+def _attach_unnamed_to_named(
+    resolved: Resolved, unnamed: list[RawSpan]
+) -> tuple[Resolved, list[RawSpan]]:
+    tops: dict[str, tuple[tuple[bool, datetime], int]] = {}
+    for index, (_, spans) in enumerate(resolved):
+        for span in spans:
+            key = (span.parent_span_id is not None, span.start_time)
+            top = tops.get(span.trace_id)
+            if top is None or key < top[0]:
+                tops[span.trace_id] = (key, index)
+    joined = [list(spans) for _, spans in resolved]
+    rest: list[RawSpan] = []
+    for span in unnamed:
+        top = tops.get(span.trace_id)
+        if top is None:
+            rest.append(span)
+        else:
+            joined[top[1]].append(span)
+    return [(agent, joined[i]) for i, (agent, _) in enumerate(resolved)], rest
+
+
+def _refuse_archived(agent: AgentDefinition, spans: list[RawSpan], refused: Refused) -> bool:
+    if agent.archived:
+        refused.add(
+            spans,
+            f"archived agent {agent.ref}",
+            f"go to the archived agent {agent.ref}; restore it to collect them",
+        )
+    return agent.archived
+
+
+async def _resolve_unnamed(
+    spans: list[RawSpan], ws: WorkspaceRef, created_by: int | None, stores: TenantStores
+) -> tuple[Resolved, Refused]:
+    _check_workspace_live(ws, None)
+    refused = Refused()
+    not_ai = [span for span in spans if not is_ai_span(span)]
+    if not_ai:
+        refused.add(not_ai, "no agent and not an ai span", NOT_AI)
+    by_trace = group_by_trace(span for span in spans if is_ai_span(span))
+    holders = await stores.spans.find_trace_agents(ws.id, list(by_trace))
+    by_holder: dict[int, list[RawSpan]] = {}
+    by_name: dict[str, list[RawSpan]] = {}
+    presets: dict[str, str] = {}
+    no_llm: list[RawSpan] = []
+    for trace_id, group in by_trace.items():
+        holder = holders.get(trace_id)
+        if holder is not None:
+            by_holder.setdefault(holder, []).extend(group)
+            continue
+        found = find_llm_spans(group)
+        if found is None:
+            no_llm.extend(group)
+            continue
+        preset, llm_spans = found
+        name = build_auto_agent_name(find_earliest(llm_spans))
+        by_name.setdefault(name, []).extend(group)
+        presets.setdefault(name, preset)
+    if no_llm:
+        refused.add(no_llm, "no agent and no llm span", NO_LLM_SPAN)
+    resolved: Resolved = []
+    for agent_id, group in by_holder.items():
+        holder_agent = await stores.agents.get_by_id(agent_id)
+        if not _refuse_archived(holder_agent, group, refused):
+            resolved.append((holder_agent, group))
+    for name, group in by_name.items():
+        agent = await _ensure_auto_agent(name, presets[name], ws, created_by, stores)
+        if not _refuse_archived(agent, group, refused):
+            resolved.append((agent, group))
+    if refused.spans:
+        LOGGER.info(
+            "otel spans refused: workspace=%s spans=%s reason=%s",
+            ws.name,
+            refused.spans,
+            ", ".join(refused.reasons),
+        )
+    return resolved, refused
+
+
+async def _ensure_auto_agent(
+    name: str,
+    preset: str,
+    ws: WorkspaceRef,
+    created_by: int | None,
+    stores: TenantStores,
+) -> AgentDefinition:
+    agent, created = await stores.agents.find_or_create(
+        ws,
+        name,
+        trajectory_source=TrajectorySource.OTEL,
+        mapping=json.loads(read_preset(preset)),
+        created_by=created_by,
+    )
+    if created:
+        LOGGER.info("auto agent created: workspace=%s agent=%s preset=%s", ws.name, name, preset)
+    return agent
+
+
 async def _resolve_for_workspace(
     workspace_id: int,
     groups: dict[str | None, list[RawSpan]],
     stores: TenantStores,
-) -> list[tuple[AgentDefinition, list[RawSpan]]]:
+) -> tuple[Resolved, Refused]:
     ws = await stores.workspaces.get_by_id(workspace_id)
     by_ref: dict[Reference, list[RawSpan]] = {}
     for named, spans in groups.items():
-        by_ref.setdefault(_parse_workspace_agent(named, ws.name), []).extend(spans)
-    return [(await _load_workspace_agent(ref, ws, stores), spans) for ref, spans in by_ref.items()]
+        if named is not None:
+            by_ref.setdefault(_parse_workspace_agent(named, ws.name), []).extend(spans)
+    resolved = [
+        (await _load_workspace_agent(ref, ws, stores), spans) for ref, spans in by_ref.items()
+    ]
+    resolved, unnamed = _attach_unnamed_to_named(resolved, groups.get(None, []))
+    if not unnamed:
+        return resolved, Refused()
+    auto, refused = await _resolve_unnamed(unnamed, ws, None, stores)
+    return resolved + auto, refused
+
+
+async def _resolve_for_user(
+    user: User, groups: dict[str | None, list[RawSpan]], stores: TenantStores
+) -> tuple[Resolved, Refused]:
+    async with stores.session() as session:
+        actor = await load_actor(session, user)
+    by_ref: dict[Reference, list[RawSpan]] = {}
+    for named, spans in groups.items():
+        if named is not None:
+            by_ref.setdefault(_user_agent(named, user), []).extend(spans)
+    resolved = [(await _user_record(ref, actor, stores), spans) for ref, spans in by_ref.items()]
+    resolved, unnamed = _attach_unnamed_to_named(resolved, groups.get(None, []))
+    if not unnamed:
+        return resolved, Refused()
+    ws = await workspace_ref(stores, user.username)
+    if not can_write(actor, ws):
+        raise Rejected(403, f"you cannot export traces to @{ws.name}", "forbidden", None)
+    auto, refused = await _resolve_unnamed(unnamed, ws, user.id, stores)
+    return resolved + auto, refused
 
 
 async def _resolve(
     principal: Principal,
     groups: dict[str | None, list[RawSpan]],
     stores: TenantStores,
-) -> list[tuple[AgentDefinition, list[RawSpan]]]:
+) -> tuple[Resolved, Refused]:
     if principal.workspace_id is not None:
         return await _resolve_for_workspace(principal.workspace_id, groups, stores)
     if principal.agent_id is not None:
@@ -345,16 +499,9 @@ async def _resolve(
         for named in groups:
             _token_agent(named, bound)
         _live(bound, await workspace_ref(stores, bound.workspace))
-        return [(bound, [span for spans in groups.values() for span in spans])]
+        return [(bound, [span for spans in groups.values() for span in spans])], Refused()
     assert principal.user is not None
-    user = principal.user
-    async with stores.session() as session:
-        actor = await load_actor(session, user)
-    refs = {named: _user_agent(named, user) for named in groups}
-    by_ref: dict[Reference, list[RawSpan]] = {}
-    for named, spans in groups.items():
-        by_ref.setdefault(refs[named], []).extend(spans)
-    return [(await _user_record(ref, actor, stores), spans) for ref, spans in by_ref.items()]
+    return await _resolve_for_user(principal.user, groups, stores)
 
 
 @router.post("/traces")
@@ -381,7 +528,8 @@ async def export_traces(
     groups: dict[str | None, list[RawSpan]] = {}
     for span in spans:
         groups.setdefault(_named_agent(span, header), []).append(span)
-    for record, agent_spans in await _resolve(principal, groups, stores):
+    resolved, refused = await _resolve(principal, groups, stores)
+    for record, agent_spans in resolved:
         active = await stores.mappings.active(record.id)
         document = MappingDocument.model_validate(active.document) if active else None
         if document is None:
@@ -392,8 +540,10 @@ async def export_traces(
         for span in agent_spans:
             span.session_id_hint = session_id_of(span.attributes, document)
         await stores.spans.upsert(record.id, agent_spans)
+    response = ExportTraceServiceResponse()
+    if refused.spans:
+        response.partial_success.rejected_spans = refused.spans
+        response.partial_success.error_message = ". ".join(refused.messages)
     if content_type.startswith(PROTOBUF):
-        return Response(
-            content=ExportTraceServiceResponse().SerializeToString(), media_type=PROTOBUF
-        )
-    return Response(content=b"{}", media_type="application/json")
+        return Response(content=response.SerializeToString(), media_type=PROTOBUF)
+    return Response(content=json.dumps(MessageToDict(response)), media_type="application/json")
