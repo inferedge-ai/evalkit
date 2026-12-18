@@ -427,18 +427,15 @@ async def _ensure_auto_agent(
     created_by: int | None,
     stores: TenantStores,
 ) -> AgentDefinition:
-    existing = await stores.agents.find(slug(Reference(name, ws.name)))
-    if existing is not None:
-        return existing
-    agent = await stores.agents.create(
+    agent, created = await stores.agents.find_or_create(
         ws,
         name,
         trajectory_source=TrajectorySource.OTEL,
         mapping=json.loads(read_preset(preset)),
         created_by=created_by,
-        existing_ok=True,
     )
-    LOGGER.info("auto agent created: workspace=%s agent=%s preset=%s", ws.name, name, preset)
+    if created:
+        LOGGER.info("auto agent created: workspace=%s agent=%s preset=%s", ws.name, name, preset)
     return agent
 
 

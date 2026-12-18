@@ -508,7 +508,10 @@ async def test_one_trace_in_a_batch_goes_to_one_auto_agent(api, token, session_f
     assert stored == {"1" * 16: (auto, None), "2" * 16: (auto, None)}
 
 
-async def test_concurrent_batches_for_one_new_name_make_one_agent(api, token, session_factory):
+async def test_concurrent_batches_for_one_new_name_make_one_agent(
+    api, token, session_factory, caplog
+):
+    caplog.set_level("INFO", logger="evalkit.api.otel")
     first, second = await asyncio.gather(
         send(token, span(trace="e" * 32)), send(token, span(trace="f" * 32))
     )
@@ -516,6 +519,7 @@ async def test_concurrent_batches_for_one_new_name_make_one_agent(api, token, se
     assert await auto_agents(api, "admin") == {"demo:chat gpt-4o"}
     auto = await agent_id(session_factory, "demo:chat gpt-4o@admin")
     assert {a for a, _ in (await stored_sessions(session_factory)).values()} == {auto}
+    assert len([r for r in caplog.records if "auto agent created" in r.getMessage()]) == 1
 
 
 async def test_a_persons_unnamed_llm_call_lands_in_their_personal_workspace(api):
