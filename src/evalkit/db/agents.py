@@ -175,54 +175,8 @@ class AgentStore:
         mapping: dict | None = None,
         api_key_encrypted: bytes | None = None,
         app_runs_since: datetime | None = None,
+        existing_ok: bool = False,
     ) -> AgentDefinition:
-        created, _ = await self._create(
-            workspace,
-            name,
-            harness_url=harness_url,
-            trajectory_source=trajectory_source,
-            repo_url=repo_url,
-            settings=settings,
-            created_by=created_by,
-            mapping=mapping,
-            api_key_encrypted=api_key_encrypted,
-            app_runs_since=app_runs_since,
-            existing_ok=False,
-        )
-        return created
-
-    async def find_or_create_otel(
-        self, workspace: WorkspaceRef, name: str, *, mapping: dict, created_by: int | None
-    ) -> tuple[AgentDefinition, bool]:
-        return await self._create(
-            workspace,
-            name,
-            harness_url=None,
-            trajectory_source=TrajectorySource.OTEL,
-            repo_url=None,
-            settings=None,
-            created_by=created_by,
-            mapping=mapping,
-            api_key_encrypted=None,
-            app_runs_since=None,
-            existing_ok=True,
-        )
-
-    async def _create(
-        self,
-        workspace: WorkspaceRef,
-        name: str,
-        *,
-        harness_url: str | None,
-        trajectory_source: TrajectorySource,
-        repo_url: str | None,
-        settings: AgentSettings | None,
-        created_by: int | None,
-        mapping: dict | None,
-        api_key_encrypted: bytes | None,
-        app_runs_since: datetime | None,
-        existing_ok: bool,
-    ) -> tuple[AgentDefinition, bool]:
         if "@" in name or not name:
             raise InvalidAgent(f"invalid agent name: {name!r}")
         if workspace.tenant_id != self._tenant_id:
@@ -239,7 +193,7 @@ class AgentStore:
             await lock_name(session, f"agent:{ws.id}", name)
             existing = await self._agent_id(session, name, ws.id)
             if existing is not None and existing_ok:
-                return _definition(await session.get_one(models.Agent, existing), ws), False
+                return _definition(await session.get_one(models.Agent, existing), ws)
             if existing is not None:
                 raise AgentExists(f"{name}@{ws.name}")
             row = models.Agent(
@@ -258,7 +212,7 @@ class AgentStore:
             if mapping is not None:
                 await activate_document(session, row.id, mapping, created_by)
             await session.commit()
-            return _definition(row, ws), True
+            return _definition(row, ws)
 
     async def edit(
         self,

@@ -29,6 +29,7 @@ from starlette.responses import Response
 from evalkit.api.access import TenantStores, build_tenant_stores, load_actor, workspace_ref
 from evalkit.api.auth import CollectorPrincipal, Principal
 from evalkit.api.deps import ConfigDep
+from evalkit.contracts.enums import TrajectorySource
 from evalkit.contracts.esf import MappingDocument
 from evalkit.core.access import Actor, WorkspaceRef, can_write
 from evalkit.core.agents import AgentDefinition, UnknownAgent, explicit
@@ -426,11 +427,18 @@ async def _ensure_auto_agent(
     created_by: int | None,
     stores: TenantStores,
 ) -> AgentDefinition:
-    agent, created = await stores.agents.find_or_create_otel(
-        ws, name, mapping=json.loads(read_preset(preset)), created_by=created_by
+    existing = await stores.agents.find(slug(Reference(name, ws.name)))
+    if existing is not None:
+        return existing
+    agent = await stores.agents.create(
+        ws,
+        name,
+        trajectory_source=TrajectorySource.OTEL,
+        mapping=json.loads(read_preset(preset)),
+        created_by=created_by,
+        existing_ok=True,
     )
-    if created:
-        LOGGER.info("auto agent created: workspace=%s agent=%s preset=%s", ws.name, name, preset)
+    LOGGER.info("auto agent created: workspace=%s agent=%s preset=%s", ws.name, name, preset)
     return agent
 
 
