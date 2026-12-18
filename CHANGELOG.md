@@ -49,9 +49,14 @@
   holds goes to that agent. The collector refuses every other span that
   names no agent through OTLP partial success (`rejected_spans`,
   `error_message`): the batch still answers 200 and its other spans are
-  stored. A root span the agent's mapping reads as an LLM call, with no session id,
-  takes its trace id as its session id, for named agents too, so the
-  app-run pass stores the call as an app run with its trajectory and gauges.
+  stored. A root span the agent's mapping reads as an LLM call, with no
+  session id, takes its trace id as its session id, so the app-run pass
+  stores the call as an app run with its trajectory and gauges.
+- **Tracing:** Named agents get the same session rule. Under an agent that
+  already exists, a root LLM span with no session id is now its own
+  one-step app run, and its trace id becomes the session of its child
+  spans. Before, those spans were stored with no session and the app-run
+  pass skipped them.
 - **Web UI:** Settings → Workspace → Tracing tokens lists the workspace's
   tokens and lets writers create and revoke them. A new token is shown once,
   with the OpenTelemetry environment variables and the SDK lines to use it.
