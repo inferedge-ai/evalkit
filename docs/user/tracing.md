@@ -170,7 +170,7 @@ The auto agent:
 - Its name is `<service.name>:<root span name>`, for example `my-app:ChatCompletion` or `my-app:chat gpt-4o`. Without `service.name`, or with the OpenTelemetry default `unknown_service…`, the first part is `unknown`; a root span with no name gives `unknown` too. An `@` or `/` becomes `_`, and the name stops at 150 characters.
 - The collector creates it the first time, in the tracing token's workspace. With a login token it goes to your personal workspace.
 - Its mapping starts from the first of `openinference` and `gen_ai` that reads a span of the trace as an LLM call. A `gen_ai` span that also carries `llm.*` attributes, as OpenLLMetry writes them, gets `gen_ai`.
-- It is a plain OTel agent: rename it, archive it or change its mapping as for any other. While it is archived, the collector refuses the spans that would go to it through OTLP partial success, with a message that names the agent, and stores the rest of the batch. Restore the agent to collect them again.
+- It is a plain OTel agent: archive it or change its mapping as for any other. Agents cannot be renamed; to choose the agent's name, name the agent yourself with `evalkit.agent` (below). While it is archived, the collector refuses the spans that would go to it through OTLP partial success, with a message that names the agent, and stores the rest of the batch. Restore the agent to collect them again.
 - All the spans of one trace in a batch go to one agent, named from the trace's root span, or from the earliest of them when the root is not in the batch.
 - `gen_ai` span names hold the model, so a service that calls two models gets two agents. Name the agent to keep them together.
 
