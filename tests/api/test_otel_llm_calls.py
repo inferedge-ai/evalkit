@@ -170,6 +170,17 @@ async def test_without_a_service_name_the_agent_is_unknown_and_openinference_is_
     assert session["span_count"] == 1
 
 
+async def test_a_gen_ai_span_with_llm_attributes_gets_the_gen_ai_preset(api, token):
+    openllmetry = {**CHAT, "llm.request.type": "chat"}
+    resp = await send(token, span(attributes=openllmetry))
+    assert (resp.status_code, resp.json()) == (200, {})
+    ref = path("demo:chat gpt-4o@admin")
+    mappings = (await api.get(f"/api/agents/{ref}/mappings")).json()
+    assert mappings[0]["document"] == reference_mapping("gen_ai")
+    session = (await api.get(f"/api/agents/{ref}/sessions/{TRACE}/trajectory")).json()
+    assert session["span_count"] == 1
+
+
 async def test_a_named_llm_call_lands_on_its_agent_and_makes_no_auto_agent(
     api, token, session_factory
 ):
