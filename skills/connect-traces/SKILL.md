@@ -101,7 +101,8 @@ lacks it. That is what a wrong mapping looks like in the check.
    (fine for a plain LLM call, see
    [Single LLM calls](../evalkit-docs/tracing.md#single-llm-calls)). Other
    unnamed spans are refused through OTLP partial success (`rejected_spans`
-   in the response, a warning in the exporter's log).
+   in the response). The Python exporter ignores partial success, so the
+   app logs nothing; only the server logs `otel spans refused`.
 3. **Register the exporter.** Every exporter needs a tracing token of the
    agent's workspace. Ask the developer to mint one (a writer of the
    workspace; the default is their personal workspace), or to open
