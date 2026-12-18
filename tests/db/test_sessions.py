@@ -140,6 +140,7 @@ async def _full_build(
         now=datetime.now(UTC),
         settle_seconds=10,
         include_esf=True,
+        requested_session=SESSION,
     )
 
 
