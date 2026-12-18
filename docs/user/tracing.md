@@ -124,7 +124,7 @@ Put the session id on the outermost span of each turn, in the attribute your map
 
 ### Agent behind an HTTP server
 
-When the agent runs behind FastAPI, Express or any other instrumented HTTP server, the server's request span (`POST /chat`) is the root of the trace and carries no session id. With no session id anywhere in the trace, each request that makes an LLM call is a run of its own (see [Single LLM calls](#single-llm-calls)). To group several requests into one session, pick one:
+When the agent runs behind FastAPI, Express or any other instrumented HTTP server, the server's request span (`POST /chat`) is the root of the trace and carries no session id. With no session id anywhere in the trace, each request that makes an LLM call becomes a run of its own once it settles (see [Single LLM calls](#single-llm-calls)). To group several requests into one session, pick one:
 
 - Start a span of your own around each turn and put the session id on it. The agent's spans underneath join that session:
 
@@ -174,7 +174,13 @@ The auto agent:
 - All the spans of one trace in a batch go to one agent, named from the trace's root span, or from the earliest of them when the root is not in the batch.
 - `gen_ai` span names hold the model, so a service that calls two models gets two agents. Name the agent with `evalkit.agent` to keep them together.
 
-One call is one run. A trace that has its root span, an LLM span and no session id on any span is a session of its own, whose id is the trace id. An LLM span is one the agent's mapping reads as kind `llm`; it may arrive in the same batch as the root or an earlier one. So a lone LLM call is a run, and so is an LLM call under an HTTP server's request span (`POST /chat` > `ChatCompletion`). Traces without an LLM span, such as health checks, and traces where any span carries a session id keep their sessions as before. This holds for named agents too. A root span that arrives before the trace's LLM span stays without a session: the root usually ends, and is exported, last. Once the session has settled, the next pass stores it as an app run (see [Stored app runs](#stored-app-runs)): its trajectory has the call's messages and one agent step with the model, tokens and answer, and its gauges are read like any other run's.
+One call is one run. The app-run pass decides it once the trace has settled (see [Stored app runs](#stored-app-runs)): a settled trace with no session id on any span, and at least one span the agent's mapping reads as kind `llm`, becomes a session of its own, whose id is the trace id. Every span of the trace gets that session id, and the same pass stores the session as an app run: its trajectory has the call's messages and one agent step with the model, tokens and answer, and its gauges are read like any other run's.
+
+- A lone LLM call is a run, and so is an LLM call under an HTTP server's request span (`POST /chat` > `ChatCompletion`). The order the spans arrive in does not matter, and the root does not have to arrive: an LLM span whose parent lives in another service is a run too.
+- Traces without an LLM span, such as health checks, keep no session. A trace with a session id on any span keeps that session.
+- This holds for named agents too, and for agents that import from a trace source.
+- Until the trace settles and a pass runs, it shows under "no session" on the agent's Runs page.
+- A span that arrives after the trace got its session joins it, and the next pass builds the run again.
 
 ## Deployed agents
 
@@ -448,6 +454,7 @@ The trajectory drops messages with any other role, along with their tool calls. 
 The server stores the [app runs](concepts.md#app-run) of every agent that sends traces.
 
 - On the agent's schedule, every 5 minutes by default, it looks at the sessions that received spans since its last pass.
+- It first gives each settled trace that has no session id on any span and holds an LLM span its trace id as session id (see [Single LLM calls](#single-llm-calls)), and logs `trace sessions assigned` with the agent and the count.
 - It stores each [settled](concepts.md#trace-span-session) session that is not an eval run: the trajectory as ATIF, and the run's gauge readings (tokens, cost, duration, tool calls, errored tool calls, subagents, turns).
 - The run's page shows the readings under the header. `GET /api/agents/{agent}/runs/{run_id}/evaluations` returns them.
 - The first pass for an agent goes back one day.
