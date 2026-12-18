@@ -324,14 +324,15 @@ async def test_streamed_batch_stops_at_max_batch_bytes(api):
     )
 
 
-def two_agent_payload(resource_agent=None) -> bytes:
+def two_agent_payload(resource_agent=None, unnamed_kind="CHAIN") -> bytes:
     exporter = InMemorySpanExporter()
     resource = Resource.create({"evalkit.agent": resource_agent} if resource_agent else {})
     provider = TracerProvider(resource=resource)
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     tracer = provider.get_tracer("t")
     for agent, session in (("chat", "c-1"), ("tagging", "t-1"), (None, "h-1")):
-        attributes = {"session.id": session, "openinference.span.kind": "CHAIN"}
+        kind = unnamed_kind if agent is None else "CHAIN"
+        attributes = {"session.id": session, "openinference.span.kind": kind}
         if agent:
             attributes["evalkit.agent"] = agent
         with tracer.start_as_current_span("turn", attributes=attributes):
@@ -358,7 +359,7 @@ async def test_span_attribute_picks_the_agent_and_the_header_is_the_default(api)
 
 async def test_every_named_agent_is_authorized_before_anything_is_stored(api):
     alice = await login_as(api, "alice", "password")
-    assert await export(alice, two_agent_payload(), PROTO) == 404
+    assert await export(alice, two_agent_payload(unnamed_kind="LLM"), PROTO) == 404
     assert "unknown:turn@alice" not in {a["ref"] for a in (await api.get("/api/agents")).json()}
     foreign = two_agent_payload(resource_agent="sdk@admin")
     assert await export(alice, foreign, {**PROTO, "X-Evalkit-Agent": "mine"}) == 404
