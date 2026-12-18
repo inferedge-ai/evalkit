@@ -922,6 +922,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#tracingagent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tracing.agent
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1324,6 +1335,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#tracingagent" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tracing.agent
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1616,20 +1638,40 @@ Ends with <code>link: &lt;url&gt;</code>, the experiment's page in the web UI.</
 <h2 id="tracing">Tracing<a class="headerlink" href="#tracing" title="Permanent link">&para;</a></h2>
 <h3 id="tracingregister">tracing.register<a class="headerlink" href="#tracingregister" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">register</span><span class="p">(</span>
-    <span class="n">agent</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">agent</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">only</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="n">Any</span><span class="p">],</span> <span class="nb">bool</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
 </code></pre></div>
 <p>Send this process's OpenTelemetry spans to the evalkit server.</p>
 <p>Adds an exporter to the global tracer provider, or creates one when none is set.
-Call it after your own tracing setup, so it joins your provider. Spans go to the
-server you logged in to (or <code>EVALKIT_SERVER_URL</code>) with the agent token in
-<code>EVALKIT_OTEL_TOKEN</code> (<code>evalkit tokens create --agent &lt;agent&gt;</code>); a person's login
+Call it after your own tracing setup, so it joins your provider. With
+<code>EVALKIT_OTEL_TOKEN</code> set, spans go to <code>EVALKIT_SERVER_URL</code> or the server you
+logged in to. Otherwise they go to <code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</code> (or
+<code>OTEL_EXPORTER_OTLP_ENDPOINT</code>) with the token from
+<code>OTEL_EXPORTER_OTLP_TRACES_HEADERS</code> (or <code>OTEL_EXPORTER_OTLP_HEADERS</code>), as
+<code>Authorization=Bearer%20&lt;token&gt;</code>; both must be set. Mint a tracing token with
+<code>evalkit tokens create --workspace &lt;workspace&gt; --name &lt;name&gt;</code>. A person's login
 is not accepted, because it expires under a long-running process.</p>
 <p><strong>Args</strong></p>
 <ul>
-<li><code>agent</code> (<code>str</code>): The agent the spans belong to, e.g. <code>myagent</code> or <code>myagent@dev</code>.</li>
+<li><code>agent</code> (<code>str | None</code>): The agent every span belongs to, e.g. <code>myagent</code> or <code>myagent@dev</code>. Leave it out when the process runs several agents, and wrap each agent's work in <code>tracing.agent(name)</code>. Without it, a span that names no agent, by itself or through its parent span, is not exported, and a warning is logged once.</li>
 <li><code>only</code> (<code>Callable[[Any], bool] | None</code>): Export only the spans this function returns <code>True</code> for.</li>
+</ul>
+<h3 id="tracingagent">tracing.agent<a class="headerlink" href="#tracingagent" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">agent</span><span class="p">(</span>
+    <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="kc">None</span><span class="p">]:</span>
+</code></pre></div>
+<p>Tag every span started inside the block with the agent it belongs to.</p>
+<p>One process can run several agents and export with one tracing token: wrap each
+agent's work in its own block. Spans get the <code>evalkit.agent</code> attribute, which the
+server reads before the agent <code>register</code> names; a span started outside any block
+takes its parent span's agent, so work handed to another thread with the trace
+context keeps it. Blocks nest; the inner one wins. Only evalkit's span processor
+stamps spans: use it with <code>tracing.register</code> or <code>tracing.processor</code>.</p>
+<p><strong>Args</strong></p>
+<ul>
+<li><code>name</code> (<code>str</code>): The agent, e.g. <code>support-bot</code> (an agent in the token's workspace) or <code>support-bot@dev</code>.</li>
 </ul>
 <h2 id="evaluators">Evaluators<a class="headerlink" href="#evaluators" title="Permanent link">&para;</a></h2>
 <h3 id="evaluator">evaluator<a class="headerlink" href="#evaluator" title="Permanent link">&para;</a></h3>

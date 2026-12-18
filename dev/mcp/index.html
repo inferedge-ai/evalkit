@@ -1084,7 +1084,7 @@
 <p>With an evalkit login token (<code>evalkit login</code> stores it in <code>~/.evalkit/config.toml</code>):</p>
 <div class="highlight"><pre><span></span><code>claude<span class="w"> </span>mcp<span class="w"> </span>add<span class="w"> </span>--transport<span class="w"> </span>http<span class="w"> </span>evalkit<span class="w"> </span>http://localhost:8020/mcp<span class="w"> </span>--header<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$EVALKIT_TOKEN</span><span class="s2">"</span>
 </code></pre></div>
-<p>Only login tokens work here: agent tokens (<code>evalkit tokens create</code>) and download tickets are refused.</p>
+<p>Only login tokens work here: tracing tokens (<code>evalkit tokens create</code>), older agent tokens and download tickets are refused.</p>
 <p>With single sign-on configured (<code>auth.oidc</code>, see <a href="../sso/">Single sign-on</a>),
 MCP clients that speak OAuth (Claude, Cursor, Codex) connect with the URL
 alone: the server points them to the identity provider, and a token issued
