@@ -82,6 +82,11 @@
 
 ### Fixes
 
+- **Server:** Fixed `evalkit serve` dropping evalkit's INFO logs, such as the
+  app-run pass of its embedded worker: every CLI command set the root logger
+  to WARNING and `serve` never raised it. The `evalkit` loggers now log at
+  INFO with timestamps; libraries such as `httpx` stay at WARNING.
+
 - **Web UI:** Switching workspace while on one of the workspace's Settings
   pages opens that page afresh for the new workspace. Before, a form or
   dialog opened for the old workspace stayed open, with what had been typed

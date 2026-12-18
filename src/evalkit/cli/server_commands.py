@@ -52,6 +52,8 @@ WORKER_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 def serve(config: Config, host: str, port: int) -> None:
     init_sentry(config)
+    logging.basicConfig(level=logging.WARNING, format=WORKER_LOG_FORMAT, force=True)
+    logging.getLogger("evalkit").setLevel(logging.INFO)
     uvicorn.run(create_app(config), host=host, port=port)
 
 
