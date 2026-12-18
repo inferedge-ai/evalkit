@@ -175,6 +175,8 @@ The auto agent:
 - All the kept spans of one trace in a batch go to one agent.
 - `gen_ai` span names hold the model, so a service that calls two models gets two agents. Name the agent to keep them together.
 
+The unnamed path is meant for single LLM calls. AI spans that arrive before their trace's LLM span, such as a retrieval span exported early, are refused, since no agent holds the trace yet and the batch has no LLM span. An app with several steps should name its agent.
+
 To name the agent yourself, put it on the resource (`OTEL_RESOURCE_ATTRIBUTES=evalkit.agent=<agent>`) or in the `X-Evalkit-Agent` header, so every span of the process carries it. Don't set `evalkit.agent` on one span only, such as the turn's outermost span: when a turn lasts longer than one export, its LLM spans are exported first, with no agent name, and go to an auto agent. The named span arrives later and goes to the named agent, so the trace is split across two agents and neither half becomes a run. The SDK's `tracing.agent` block names every span started inside it, so it has no such gap.
 
 One call is one run. The app-run pass decides it once the trace has settled (see [Stored app runs](#stored-app-runs)): a settled trace with no session id on any span, and at least one span the agent's mapping reads as kind `llm`, becomes a session of its own, whose id is the trace id. Every span of the trace gets that session id, and the same pass stores the session as an app run: its trajectory has the call's messages and one agent step with the model, tokens and answer, and its gauges are read like any other run's.
