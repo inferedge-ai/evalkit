@@ -97,7 +97,7 @@ sequenceDiagram
 - Minting a second live token with the same name: 409 `@<ws> already has a tracing token named '<name>'`.
 - Revoking an unknown or already revoked token: 404 `unknown tracing token <id> in @<ws>`.
 - `POST /api/tokens` (the old agent token mint): 410, naming `evalkit tokens create --workspace <workspace> --name <name>`.
-- Exporting to an archived agent: 409 `agent <ref> is archived`.
+- Exporting to an archived agent the batch names: 409 `agent <ref> is archived`. Spans that name no agent and would go to an archived auto agent are refused through partial success instead: `<n> spans go to the archived agent <ref>; restore it to collect them`.
 - Exporting to an agent in an archived workspace: 409 `workspace <name> is archived`.
 - Tracing token used on any other API or on `/mcp`: 401.
 - Older agent token used on any other API: 403 `agent tokens may only export traces`.

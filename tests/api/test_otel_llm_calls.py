@@ -502,11 +502,33 @@ async def test_a_persons_unnamed_llm_call_lands_in_their_personal_workspace(api)
     await alice.aclose()
 
 
-async def test_an_archived_auto_agent_refuses_the_batch(api, token):
+async def test_an_archived_auto_agent_keeps_named_spans_of_the_batch(api, token, session_factory):
     assert (await send(token, span())).status_code == 200
     archived = await api.post(f"/api/agents/{path('demo:chat gpt-4o@admin')}/archive")
     assert archived.status_code == 200
-    resp = await send(token, span(trace="c" * 32))
+    named = span(
+        trace="5" * 32,
+        span_id="5" * 16,
+        name="turn",
+        attributes={"evalkit.agent": "chat", "openinference.span.kind": "CHAIN"},
+    )
+    resp = await send(token, named, span(trace="c" * 32, span_id="c" * 16))
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "partialSuccess": {
+            "rejectedSpans": "1",
+            "errorMessage": "1 spans go to the archived agent demo:chat gpt-4o@admin; "
+            "restore it to collect them",
+        }
+    }
+    stored = await stored_sessions(session_factory)
+    assert "5" * 16 in stored and "c" * 16 not in stored
+
+
+async def test_a_named_archived_agent_still_refuses_the_batch(api, token):
+    assert (await api.post("/api/agents/chat@admin/archive")).status_code == 200
+    named = span(attributes={"evalkit.agent": "chat", "openinference.span.kind": "LLM"})
+    resp = await send(token, named, span(trace="c" * 32, span_id="c" * 16))
     assert resp.status_code == 409 and "archived" in resp.json()["detail"]
 
 

@@ -66,7 +66,8 @@
   holds goes to that agent. The collector refuses every other span that
   names no agent through OTLP partial success (`rejected_spans`,
   `error_message`): the batch still answers 200 and its other spans are
-  stored. Once a trace has settled, the app-run pass gives a trace with no
+  stored. Spans that would go to an archived auto agent are refused the
+  same way; a named archived agent still gets 409. Once a trace has settled, the app-run pass gives a trace with no
   session id on any span and an LLM span its trace id as session id, and
   stores the call as an app run with its trajectory and gauges. This covers
   a lone LLM call, an LLM call under an HTTP request span (`POST /chat` >
