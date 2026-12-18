@@ -88,7 +88,9 @@
   `tracing.register()`, `tracing.processor()`, `tracing.exporter()` and
   `tracing.headers()` take the agent as optional; without one, spans that
   name no agent are exported as they are. A span takes its parent span's
-  agent. When `EVALKIT_OTEL_TOKEN` is not set, the
+  agent. `run_experiment` names the experiment's agent on the `evalkit.run`
+  span of each case when no `tracing.agent` block is open, so the task's
+  spans reach that agent. When `EVALKIT_OTEL_TOKEN` is not set, the
   SDK reads the token from `OTEL_EXPORTER_OTLP_TRACES_HEADERS`
   (`Authorization=Bearer%20<token>`) and the endpoint from
   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`; it needs both (the plain
