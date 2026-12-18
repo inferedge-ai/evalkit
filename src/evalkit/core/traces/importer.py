@@ -10,9 +10,9 @@ from pydantic import BaseModel
 from evalkit.contracts.enums import TraceImportStatus, TraceProvider
 from evalkit.contracts.esf import MappingDocument
 from evalkit.core.errors import error_text
+from evalkit.core.traces.mapping import session_id_of
 from evalkit.core.traces.raw import RawSpan
 from evalkit.core.traces.sources import RateLimited, TraceSourceClient, newest_first
-from evalkit.core.traces.trace_session import set_mapping_hints, set_trace_sessions
 
 LOGGER = logging.getLogger(__name__)
 IMPORT_LEASE_SECONDS = 180
@@ -128,8 +128,8 @@ async def _walk(
         span_count, sample = 0, None
         if fresh:
             async for batch in client.trace_spans(job.project, fresh):
-                set_mapping_hints(batch, mapping)
-                set_trace_sessions(batch, mapping, {})
+                for span in batch:
+                    span.session_id_hint = session_id_of(span.attributes, mapping)
                 await spans.upsert(
                     job.agent_id, batch, external_trace_source_id=job.trace_source_id
                 )

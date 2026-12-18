@@ -6,6 +6,7 @@ from evalkit.contracts.enums import RunKind, RunStatus, TraceProvider
 from evalkit.contracts.settings import AgentSettings
 from evalkit.core.app_runs import TOO_MANY_FAILURES
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE
+from evalkit.core.traces.raw import RawSpan
 from evalkit.db import app_runs as db_app_runs
 from evalkit.db.agents import AgentStore
 from evalkit.db.mappings import MappingStore, activate_document
@@ -362,3 +363,38 @@ async def test_one_failure_storing_a_run_that_had_no_steps_does_not_give_it_up(
     assert (await world.run_pass(after_seconds=180)).stored == 1
     [repaired] = await world.runs()
     assert (repaired.id, repaired.trajectory_status) == (no_steps.id, "valid")
+
+
+def trace_span(span_id: str, parent: str | None, attributes: dict) -> RawSpan:
+    return RawSpan(
+        trace_id="f" * 32,
+        span_id=span_id * 16,
+        parent_span_id=parent * 16 if parent else None,
+        name=span_id,
+        start_time=datetime.now(UTC),
+        end_time=datetime.now(UTC),
+        attributes=attributes,
+    )
+
+
+async def test_a_trace_imported_across_span_pages_becomes_one_run(app_run_world):
+    world = app_run_world
+    await world.spans.upsert(world.agent.id, [trace_span("1", None, {})])
+    llm = {"openinference.span.kind": "LLM", "llm.model_name": "m"}
+    await world.spans.upsert(world.agent.id, [trace_span("2", "1", llm)])
+    assert (await world.run_pass(after_seconds=60)).stored == 1
+    [run] = await world.runs()
+    assert run.harness_run_id == "f" * 32
+
+
+async def test_a_settled_trace_without_an_llm_span_is_read_once(app_run_world):
+    world = app_run_world
+    await world.spans.upsert(world.agent.id, [trace_span("1", None, {"http.method": "GET"})])
+    store = world.deps.store
+    assert list(
+        await store.list_unsessioned_traces(world.agent.id, await world.cursor(world.agent.id))
+    )
+    assert (await world.run_pass(after_seconds=60)).stored == 0
+    cursor = await world.cursor(world.agent.id)
+    assert await store.list_unsessioned_traces(world.agent.id, cursor) == {}
+    assert await world.runs() == []

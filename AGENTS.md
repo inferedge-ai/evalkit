@@ -75,7 +75,7 @@ Use this vocabulary everywhere — code, specs, PRs, UI copy.
 | Raw span | A span exactly as the collector received it, stored verbatim in the `spans` table. |
 | ESF | evalkit span format: the normalized span model (`EsfSpan`) every raw span is mapped into before conversion to ATIF. |
 | Mapping | A per-agent JSON document that says which span attribute holds each ESF field, plus `answer` and `exclude_spans`. Every OTel agent has one, versioned draft → active → retired. The package ships presets to start from (`core/traces/mapping_presets/`, `evalkit traces mapping presets`): `openinference`, `gen_ai` and one per popular framework. |
-| Session | The set of spans that belong to one run, grouped by the session id attribute. One run is one session. |
+| Session | The set of spans that belong to one run, grouped by the session id attribute. One run is one session. A settled trace with no session id on any span and an LLM span gets its trace id as session id in the app-run pass (`assign_trace_sessions`, `core/app_runs.py`). |
 | Settled | A session whose newest span arrived longer ago than the settle window: the agent's `import_settle_seconds` when it has a trace source, otherwise `otel.settle_seconds`. The signal that no more spans are coming. |
 | Pushed trajectory | An ATIF document a task returns directly, bypassing the collector. |
 | Trajectory source | Where an agent's trajectories come from: `atif` (served by a harness or returned by a task) or `otel` (collected spans converted by evalkit). Recorded on the agent row and the experiment. |

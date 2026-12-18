@@ -105,7 +105,7 @@ def test_session_id_follows_the_mapping_rules():
     assert result.trajectory["session_id"] == "conv-7"
 
 
-def test_a_single_llm_call_is_one_agent_step_in_its_traces_session():
+def test_a_single_llm_call_is_one_agent_step():
     chat = {
         "gen_ai.operation.name": "chat",
         "gen_ai.request.model": "gpt-4o",
@@ -120,7 +120,7 @@ def test_a_single_llm_call_is_one_agent_step_in_its_traces_session():
     }
     result = build([raw("root", attributes=chat, name="chat gpt-4o")], REFERENCE["gen_ai"])
     trajectory = result.trajectory
-    assert trajectory["session_id"] == "t" * 32 and result.reason is None
+    assert "session_id" not in trajectory and result.reason is None
     agent_steps = [s for s in trajectory["steps"] if s["source"] == "agent"]
     assert len(agent_steps) == 1 and agent_steps[0]["message"] == "Hello."
     assert agent_steps[0]["metrics"]["prompt_tokens"] == 5
@@ -235,7 +235,7 @@ def test_streamed_build_matches_building_from_every_span_at_once():
         esf,
         REFERENCE["openinference"],
         agent_name="support-bot",
-        session_id="t" * 32,
+        session_id=None,
         mapping_version=None,
         incomplete_ended_at=max(s.received_at for s in spans if s.received_at),
     )

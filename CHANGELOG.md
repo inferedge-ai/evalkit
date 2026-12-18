@@ -49,17 +49,19 @@
   holds goes to that agent. The collector refuses every other span that
   names no agent through OTLP partial success (`rejected_spans`,
   `error_message`): the batch still answers 200 and its other spans are
-  stored. A trace that has its root span and an LLM span, and no session id
-  on any span, takes its trace id as its session id, so the app-run pass
+  stored. Once a trace has settled, the app-run pass gives a trace with no
+  session id on any span and an LLM span its trace id as session id, and
   stores the call as an app run with its trajectory and gauges. This covers
-  a lone LLM call and an LLM call under an HTTP request span (`POST /chat` >
-  `ChatCompletion`). The trace-source import applies the same rule.
+  a lone LLM call, an LLM call under an HTTP request span (`POST /chat` >
+  `ChatCompletion`), spans that arrive in any order or across import pages,
+  and an LLM span whose parent never arrives. Until then the trace shows
+  under "no session" on the Runs page.
 - **Tracing:** Named agents get the same session rule. Under an agent that
-  already exists, a trace with its root, an LLM span and no session id is
-  now its own app run, and its trace id becomes the session of all its
-  spans. Before, those spans were stored with no session and the app-run
-  pass skipped them. Traces without an LLM span, and traces with a session
-  id on any span, keep their sessions.
+  already exists, a settled trace with no session id and an LLM span is now
+  its own app run, and its trace id becomes the session of all its spans.
+  Before, those spans stayed without a session and the app-run pass skipped
+  them. Traces without an LLM span, and traces with a session id on any
+  span, keep their sessions.
 - **Web UI:** Settings → Workspace → Tracing tokens lists the workspace's
   tokens and lets writers create and revoke them. A new token is shown once,
   with the OpenTelemetry environment variables and the SDK lines to use it.

@@ -175,6 +175,22 @@ def _to_raw(row: Mapping[Any, Any]) -> RawSpan:
     )
 
 
+async def read_trace_heads(
+    session: AsyncSession, agent_id: int, trace_ids: list[str], keys: set[str]
+) -> list[RawSpan]:
+    ordered = sorted(keys)
+    values = [models.Span.attributes[key].label(f"probe_{i}") for i, key in enumerate(ordered)]
+    statement = select(*HEAD_COLUMNS, *values).where(
+        models.Span.agent_id == agent_id, models.Span.trace_id.in_(trace_ids)
+    )
+    heads: list[RawSpan] = []
+    for row in (await session.execute(statement)).mappings():
+        found = {key: row[f"probe_{i}"] for i, key in enumerate(ordered)}
+        attributes = {key: value for key, value in found.items() if value is not None}
+        heads.append(_to_raw({**row, "attributes": attributes}))
+    return heads
+
+
 class AttributeDrop(NamedTuple):
     rows: list[int]
     keys: AttributeKeys
@@ -332,25 +348,6 @@ class SpanStore:
                 .distinct(span.trace_id)
             )
             return {trace_id: agent_id for trace_id, agent_id in rows.all()}
-
-    async def read_trace_heads(
-        self, agent_id: int, trace_ids: list[str], keys: set[str]
-    ) -> dict[str, list[tuple[str | None, RawSpan]]]:
-        if not trace_ids:
-            return {}
-        ordered = sorted(keys)
-        values = [models.Span.attributes[key].label(f"probe_{i}") for i, key in enumerate(ordered)]
-        statement = select(models.Span.session_id, *HEAD_COLUMNS, *values).where(
-            models.Span.agent_id == agent_id, models.Span.trace_id.in_(trace_ids)
-        )
-        heads: dict[str, list[tuple[str | None, RawSpan]]] = {}
-        async with self._session() as session:
-            for row in (await session.execute(statement)).mappings():
-                found = {key: row[f"probe_{i}"] for i, key in enumerate(ordered)}
-                attributes = {key: value for key, value in found.items() if value is not None}
-                raw = _to_raw({**row, "attributes": attributes})
-                heads.setdefault(raw.trace_id, []).append((row["session_id"], raw))
-        return heads
 
     def _trace_ids_of(self, agent_id: int, session_id: str):
         return select(models.Span.trace_id).where(

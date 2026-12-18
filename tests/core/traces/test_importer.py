@@ -8,7 +8,6 @@ from evalkit.contracts.esf import MappingDocument
 from evalkit.core.traces.importer import ImportJob, ImportRateLimited, guarded_import, run_import
 from evalkit.core.traces.raw import RawSpan
 from evalkit.core.traces.sources import RateLimited, TracePage
-from tests.fake_agents import REFERENCE
 
 SINCE = datetime(2026, 10, 1, tzinfo=UTC)
 UNTIL = datetime(2026, 10, 8, tzinfo=UTC)
@@ -133,24 +132,6 @@ async def test_run_writes_the_spans_of_every_page_and_finishes_done():
     assert [(a["traces"], a["spans"]) for a in store.advanced] == [(2, 4), (1, 2)]
     assert [a["sample_session"] for a in store.advanced] == ["a", "c"]
     assert store.finished == [(TraceImportStatus.DONE, None)]
-
-
-async def test_an_imported_root_llm_span_without_a_session_is_its_own_session():
-    client = FakeClient().page((1, hour(1), None))
-    llm = {"openinference.span.kind": "LLM"}
-    client.spans["t1"][0] = client.spans["t1"][0].model_copy(update={"attributes": llm})
-    spans = FakeSpans()
-    await run_import(12, "pod:a", client, FakeStore(), spans, REFERENCE["openinference"])
-    assert [s.session_id_hint for s in spans.calls[0][1]] == ["t1", None]
-
-
-async def test_an_imported_llm_call_under_a_sessionless_root_takes_the_trace_id():
-    client = FakeClient().page((1, hour(1), None))
-    llm = {"openinference.span.kind": "LLM"}
-    client.spans["t1"][1] = client.spans["t1"][1].model_copy(update={"attributes": llm})
-    spans = FakeSpans()
-    await run_import(12, "pod:a", client, FakeStore(), spans, REFERENCE["openinference"])
-    assert [s.session_id_hint for s in spans.calls[0][1]] == ["t1", None]
 
 
 async def test_stopping_finishes_stopped_after_the_current_page():
