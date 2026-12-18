@@ -47,6 +47,7 @@ describe("formatters", () => {
     expect(formatUsd(0.0012)).toBe("$0.0012");
     expect(formatUsd(0.0000053)).toBe("$0.0000053");
     expect(formatUsd(0.000000004)).toBe("$0.0000000040");
+    expect(formatUsd(1e-120)).toBe(`$0.${"0".repeat(100)}`);
     expect(fmtGauge("gauge_agent_cost_usd", 0.0000053)).toBe("$0.0000053");
     expect(fmtGauge("gauge_agent_cost_usd", 0.25)).toBe("$0.2500");
     expect(formatTokens(1_500_000)).toBe("1.5M");
