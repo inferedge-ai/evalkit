@@ -617,3 +617,4 @@ async def test_the_app_run_pass_stores_a_single_llm_call_with_its_gauges(
     assert gauges["gauge_total_tool_calls"] == 0
     trajectory = (await api.get(f"/api/agents/{path(agent.ref)}/runs/{TRACE}/trajectory")).json()
     assert [s["source"] for s in trajectory["steps"]] == ["user", "agent"]
+    assert trajectory["session_id"] == TRACE
