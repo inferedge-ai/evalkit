@@ -98,7 +98,7 @@ Spans from another process in the same trace, such as an MCP gateway pod the age
 
 Do not use a sampler for this: a sampler drops spans for every exporter, your own backend included.
 
-Around every task call the SDK opens a root span named `evalkit.run` with `session.id` set to the run id, and stamps `session.id`, `evalkit.experiment_id`, `evalkit.case_id` and `evalkit.repetition` onto every span your code starts underneath it. That is what groups a trace into one session. When the task returns `RunResult(session_id=...)`, the root span takes that session id instead, so it joins the agent's session rather than sitting alone; see [SDK runs](sdk-runs.md) for agents in another process.
+Around every task call the SDK opens a root span named `evalkit.run` with `session.id` set to the run id and, outside a `tracing.agent` block, `evalkit.agent` set to the experiment's agent, so the task's spans go to that agent even when nothing else names it. It stamps `session.id`, `evalkit.experiment_id`, `evalkit.case_id` and `evalkit.repetition` onto every span your code starts underneath it. That is what groups a trace into one session. When the task returns `RunResult(session_id=...)`, the root span takes that session id instead, so it joins the agent's session rather than sitting alone; see [SDK runs](sdk-runs.md) for agents in another process.
 
 ## From any OpenTelemetry SDK
 
