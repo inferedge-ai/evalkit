@@ -4,6 +4,18 @@
 
 ### Before you upgrade
 
+- **Server:** Run `evalkit db upgrade` before the server starts: migration
+  `0029` adds the `tracing_tokens` table.
+- **CLI:** `evalkit tokens create --agent` is gone and `POST /api/tokens`
+  answers 410. Mint a tracing token instead:
+  `evalkit tokens create --workspace <workspace> --name <name>`. Agent tokens
+  minted before keep exporting; `evalkit tokens list --legacy` lists them and
+  `evalkit tokens revoke <id> --legacy` revokes them. They will be removed in
+  a later release.
+- **Extending evalkit:** A package that mints agent tokens with
+  `POST /api/tokens` gets 410. Mint tracing tokens with
+  `POST /api/workspaces/{ws}/tracing-tokens` (body `name`, optional
+  `description`) and list or revoke them under the same path.
 - **Extending evalkit:** Add `styles.css` to your extensions folder; an empty
   file will do, and `vite build` fails without it. evalkit's stylesheet
   imports it after Tailwind, shadcn's variants and the fonts, so the
@@ -12,6 +24,31 @@
 
 ### Features
 
+- **Tracing:** Tracing tokens: one collector token per workspace, so one
+  deployment exports spans for all its agents with one token. Each span
+  names its agent with `evalkit.agent` (a bare name is an agent of the
+  token's workspace). A token has a name and an optional description, reads
+  `ekt_<tenant>_<workspace>_<secret>` (`ekt_default_dev_…` on a
+  single-tenant server; the tenant and workspace are only for people), shows
+  in lists up to its first 8 secret characters, never expires, and works only on
+  `/api/otel/v1/traces`. Writers of the workspace mint and revoke them, any
+  writer may revoke any of them, and a token outlives its creator. Endpoints:
+  `GET`/`POST /api/workspaces/{ws}/tracing-tokens` and
+  `DELETE /api/workspaces/{ws}/tracing-tokens/{id}`. CLI:
+  `evalkit tokens create|list|revoke --workspace`.
+- **Web UI:** Settings → Workspace → Tracing tokens lists the workspace's
+  tokens and lets writers create and revoke them. A new token is shown once,
+  with the OpenTelemetry environment variables and the SDK lines to use it.
+- **SDK:** `tracing.agent(name)` tags every span started inside the block
+  with its agent, so one process can trace several agents.
+  `tracing.register()`, `tracing.processor()`, `tracing.exporter()` and
+  `tracing.headers()` take the agent as optional; without one, `register`
+  and `processor` drop spans that name no agent and log one warning. A span
+  takes its parent span's agent. When `EVALKIT_OTEL_TOKEN` is not set, the
+  SDK reads the token from `OTEL_EXPORTER_OTLP_TRACES_HEADERS`
+  (`Authorization=Bearer%20<token>`) and the endpoint from
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`; it needs both (the plain
+  `OTEL_EXPORTER_OTLP_*` names work too).
 - **Extending evalkit:** `UiExtensions` takes `workspaceSettings`, optional:
   Settings pages listed in the Workspace section after the workspace's own,
   at `/settings/<name>`, for everyone who can open Settings. Names are

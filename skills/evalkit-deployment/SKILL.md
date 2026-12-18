@@ -42,7 +42,7 @@ Deployment:
 - [ ] 3. Choose the integration path with the client: 3a SDK + traces (default), 3b Harness API for everything, 3c Harness API for invocation + traces for trajectories
 - [ ] 3a. (default) no harness: the client runs experiments with `run_experiment`; traces give the trajectories
 - [ ] 3b. Implement the full Harness API in the client's harness (references/harness-api.md), trajectory endpoint included, and `evalkit agents create` it in each shared workspace
-- [ ] 3c. Implement the Harness API without its trajectory endpoint; create the agent with `--trajectory-source otel --mapping`, mint an agent token, point the exporter at the collector
+- [ ] 3c. Implement the Harness API without its trajectory endpoint; create the agent with `--trajectory-source otel --mapping`, mint a tracing token for its workspace, point the exporter at the collector
 - [ ] 4. Implement Custom Evaluator API endpoints, if the client wants whitebox checks, and `evalkit evaluators create` each one
 - [ ] 5. Write config.yaml (references/config-and-deploy.md), including `encryption_key`, restart the server, then create an LLM provider and set the default judge
 - [ ] 6. evalkit sync a suite of your cases
@@ -142,7 +142,7 @@ use the developer's own login for the API and the collector. That whole path is 
 **evalkit-usage** skill (its "SDK runs" section) and the **connect-traces**
 skill for the mapping. Your part as deployer: the server is up (steps 1–2)
 and, when the agent also runs as a deployed service that should export
-traces outside a developer's session, an agent token (3c below).
+traces outside a developer's session, a tracing token (3c below).
 
 ## 3b. Harness API for everything
 
@@ -193,15 +193,32 @@ and which spans to leave out), have the harness declare
 `provides.trajectory: false`, put the run id it returns on its spans in the
 attribute your mapping's `session_id` rule names (`session.id` in the
 OpenInference mapping, `gen_ai.conversation.id` in the GenAI one), and point its OTLP exporter at
-`<server>/api/otel/v1/traces` with an agent token:
+the collector with a tracing token. A tracing token belongs to one
+workspace and covers every agent in it, so one deployment needs one token
+however many agents it runs:
 
 ```bash
-evalkit tokens create --agent <name>@dev   # admin or a writer of @dev; shown once
+evalkit tokens create --workspace dev --name "ouragent dev"   # admin or a writer of @dev; shown once
 ```
 
-Set the token as `EVALKIT_OTEL_TOKEN` (and `EVALKIT_SERVER_URL`) on the
-deployed agent; the evalkit SDK's `tracing.register` requires both, and any
-other exporter takes it in `OTEL_EXPORTER_OTLP_HEADERS`.
+The web UI has the same under Settings › Workspace › Tracing tokens. The
+command prints the token once, with the two variables to set on the
+deployed agent:
+
+```bash
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://<server>/api/otel/v1/traces
+OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
+```
+
+Keep the `%20`: header variables are URL-encoded and Python OpenTelemetry
+drops a header with a raw space. Any OpenTelemetry SDK reads both, and so does the
+evalkit SDK's `tracing.register`. Each span names its agent with the
+`evalkit.agent` span or resource attribute, or the `X-Evalkit-Agent` header;
+a bare name is an agent in the token's workspace. The token never expires;
+writers of the workspace list and revoke its tokens with `evalkit tokens
+list --workspace dev` and `evalkit tokens revoke <id> --workspace dev`.
+Older agent tokens keep working until removed; `evalkit tokens list
+--legacy` finds them so each deployment can move to a tracing token.
 
 A deployed agent usually already exports to a tracing backend (SigNoz,
 Datadog, Honeycomb). The standard OTLP environment variables name one
@@ -217,7 +234,7 @@ endpoint, so sending the same spans to evalkit too needs one of:
       traces_endpoint: https://<server>/api/otel/v1/traces
       headers:
         Authorization: Bearer ${env:EVALKIT_OTEL_TOKEN}
-        X-Evalkit-Agent: <name>@dev
+        X-Evalkit-Agent: <name>
   service:
     pipelines:
       traces:

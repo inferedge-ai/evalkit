@@ -18,7 +18,7 @@ tester runs) and error cases.
 | 08 | [SDK run with OTel traces](08-sdk-run-with-otel.md) | Developer's script |
 | 09 | [Browse an experiment, scorecard and pull runs](09-browse-experiment-scorecard-pull.md) | Viewer, developer |
 | 10 | [Compare experiments](10-compare-experiments.md) | Viewer, developer |
-| 12 | [Agent tokens, the collector, and the Runs browser](12-agent-tokens-collector-runs-browser.md) | Developer, deployed agent |
+| 12 | [Tracing tokens, the collector, and the Runs browser](12-tracing-tokens-collector-runs-browser.md) | Developer, deployed agent |
 | 13 | [Trace mappings and checks](13-trace-mappings-and-checks.md) | Developer |
 | 14 | [Import sessions from a trace source](14-import-from-trace-source.md) | Developer |
 | 15 | [Harness check](15-harness-check.md) | Developer, any user |

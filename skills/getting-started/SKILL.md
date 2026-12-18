@@ -66,7 +66,7 @@ After that, stop for the developer only at the points under "When to stop".
   never only in `run_evals.py`: app runs do not go through it. Add the
   framework's instrumentor (the Instrumentation column of
   `../evalkit-docs/framework-mappings.md`) and one session per run. Keep the
-  agent token out of files the repo tracks.
+  tracing token out of files the repo tracks.
 - One run per case in the quickstart. For real comparisons, pass
   `repetitions` (for example `repetitions=3`).
 - An async agent gets an `async def task`. Never wrap it in `asyncio.run`.

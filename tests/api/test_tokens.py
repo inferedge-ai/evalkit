@@ -2,12 +2,10 @@ import httpx2
 import pytest
 from sqlalchemy import select
 
-from evalkit.contracts.enums import WorkspaceRole
-from evalkit.db.models import AuthToken
-from evalkit.db.workspaces import WorkspaceStore
+from evalkit.db.models import AuthToken, User
 from tests.api.native_api import api_env, login_as
 from tests.fake_harness import FakeHarness
-from tests.identity import seed_agent
+from tests.identity import mint_agent_token, seed_agent
 
 
 @pytest.fixture
@@ -26,13 +24,14 @@ def bearer(client: httpx2.AsyncClient, token: str) -> httpx2.AsyncClient:
     )
 
 
-async def test_mint_list_use_and_revoke(api):
+async def test_agent_tokens_are_no_longer_minted(api):
     minted = await api.post("/api/tokens", json={"agent": "sdk@admin"})
-    assert minted.status_code == 200, minted.text
-    body = minted.json()
-    assert body["agent"] == "sdk@admin" and body["token"]
-    agents = {a["slug"] for a in (await api.get("/api/agents")).json()}
-    assert "sdk@admin" in agents
+    assert minted.status_code == 410
+    assert "evalkit tokens create --workspace" in minted.json()["detail"]
+
+
+async def test_list_use_and_revoke_an_existing_agent_token(api, session_factory):
+    body = await mint_agent_token(session_factory, "sdk@admin")
     listed = (await api.get("/api/tokens")).json()
     assert [t["agent"] for t in listed] == ["sdk@admin"] and listed[0]["created_by"] == "admin"
     other = bearer(api, body["token"])
@@ -43,26 +42,20 @@ async def test_mint_list_use_and_revoke(api):
     await other.aclose()
 
 
-async def test_minting_needs_write_on_the_agents_workspace(api, session_factory):
+async def test_non_admins_list_and_revoke_only_their_own_agent_tokens(api, session_factory):
     alice = await login_as(api, "alice", "password")
-    assert (await alice.post("/api/tokens", json={"agent": "fake@canonical"})).status_code == 403
-    assert (await alice.post("/api/tokens", json={"agent": "x@admin"})).status_code == 403
-    assert (await alice.post("/api/tokens", json={"agent": "x"})).status_code == 200
-    mine = (await alice.get("/api/tokens")).json()
-    assert [t["agent"] for t in mine] == ["x@alice"]
-    assert (await api.post("/api/tokens", json={"agent": "fake"})).status_code == 200
-    unknown = await api.post("/api/tokens", json={"agent": "ghost"})
-    assert unknown.status_code == 404
-    assert "create it with evalkit agents create" in unknown.json()["detail"]
-    await WorkspaceStore(session_factory, "default").add_member(
-        "canonical", "alice", WorkspaceRole.WRITER, granted_by=1
-    )
-    assert (await alice.post("/api/tokens", json={"agent": "fake@canonical"})).status_code == 200
+    async with session_factory() as session:
+        alice_id = await session.scalar(select(User.id).where(User.username == "alice"))
+    mine = await mint_agent_token(session_factory, "x@alice", user_id=alice_id)
+    admins = await mint_agent_token(session_factory, "x@admin")
+    assert [t["id"] for t in (await alice.get("/api/tokens")).json()] == [mine["id"]]
+    assert (await alice.delete(f"/api/tokens/{admins['id']}")).status_code == 404
+    assert (await alice.delete(f"/api/tokens/{mine['id']}")).status_code == 200
     await alice.aclose()
 
 
 async def test_agent_token_row_has_kind_agent(api, session_factory):
-    await api.post("/api/tokens", json={"agent": "sdk@admin"})
+    await mint_agent_token(session_factory, "sdk@admin")
     async with session_factory() as session:
         kinds = (
             await session.scalars(select(AuthToken.kind).where(AuthToken.agent_id.isnot(None)))
@@ -83,7 +76,7 @@ async def fetch_revocations(session_factory) -> list[tuple[int, bool, int | None
 
 
 async def test_revoke_keeps_the_row_and_refuses_the_token(api, session_factory):
-    body = (await api.post("/api/tokens", json={"agent": "sdk@admin"})).json()
+    body = await mint_agent_token(session_factory, "sdk@admin")
     agent = bearer(api, body["token"])
     assert (await api.delete(f"/api/tokens/{body['id']}")).json() == {"ok": True}
     assert await fetch_revocations(session_factory) == [(body["id"], True, 1)]
@@ -94,8 +87,8 @@ async def test_revoke_keeps_the_row_and_refuses_the_token(api, session_factory):
 
 
 async def test_archiving_an_agent_revokes_its_tokens(api, session_factory):
-    kept = (await api.post("/api/tokens", json={"agent": "x@admin"})).json()
-    body = (await api.post("/api/tokens", json={"agent": "sdk@admin"})).json()
+    kept = await mint_agent_token(session_factory, "x@admin")
+    body = await mint_agent_token(session_factory, "sdk@admin")
     agent = bearer(api, body["token"])
     assert (await api.post("/api/agents/sdk@admin/archive")).status_code == 200
     assert await fetch_revocations(session_factory) == [

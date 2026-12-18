@@ -22,6 +22,7 @@ from evalkit.core.agents import AgentDefinition
 from evalkit.db.agents import AgentStore
 from evalkit.db.evaluators import RemoteEvaluatorStore
 from evalkit.db.llm_providers import LlmProviderStore
+from evalkit.db.tokens import AgentTokens
 from evalkit.db.users import UserStore
 from evalkit.db.workspaces import WorkspaceStore
 from tests.fake_agents import (
@@ -82,6 +83,20 @@ async def seed_agent(
         mapping=mapping,
         api_key_encrypted=TEST_BOX.seal(TEST_ENV["FAKE_AGENT_KEY"]) if harness_url else None,
     )
+
+
+async def mint_agent_token(
+    session_factory: async_sessionmaker[AsyncSession],
+    agent: str,
+    *,
+    user_id: int = 1,
+    tenant_id: str = "default",
+) -> dict:
+    definition = await AgentStore(session_factory, tenant_id).get(agent)
+    token, info = await AgentTokens(session_factory, tenant_id).create(
+        agent_id=definition.id, user_id=user_id
+    )
+    return {"id": info.id, "token": token, "agent": info.agent}
 
 
 async def seed_evaluators(

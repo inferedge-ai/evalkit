@@ -40,6 +40,7 @@ from evalkit.api import (
     trace_imports,
     trace_sources,
     traces,
+    tracing_tokens,
     users,
     workspaces,
 )
@@ -427,6 +428,7 @@ def create_app(
     app.include_router(users.router, dependencies=SIGNED_IN)
     app.include_router(workspaces.router, dependencies=SIGNED_IN)
     app.include_router(tokens.router, dependencies=SIGNED_IN)
+    app.include_router(tracing_tokens.router, dependencies=SIGNED_IN)
     app.include_router(traces.router, dependencies=SIGNED_IN)
     app.include_router(trace_imports.router, dependencies=SIGNED_IN)
     app.include_router(otel.router)

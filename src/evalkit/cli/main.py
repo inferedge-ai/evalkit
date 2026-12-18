@@ -159,7 +159,7 @@ def _agent_slug(text: str) -> str:
     return slug(_parse(text, _connection().username or ""))
 
 
-register_tokens(app, _client)
+register_tokens(app, _client, lambda: _connection().username or "")
 register_admin(app, _client, lambda: _connection().username or "")
 register_traces(app, _client, _agent_slug)
 register_runs(

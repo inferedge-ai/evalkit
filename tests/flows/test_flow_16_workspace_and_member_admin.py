@@ -34,7 +34,7 @@ def test_flow_16_users_get_personal_workspaces_and_admin_flags(live):
     assert admin.post("/api/users/admin/archive").status_code == 409
 
 
-def test_flow_16_agent_tokens_outlive_the_user_who_minted_them(live, tmp_path):
+def test_flow_16_tracing_tokens_outlive_the_user_who_minted_them(live, tmp_path):
     live.run("users", "add", "carol", input="password\n")
     live.run("workspaces", "members", "add", DEV, "carol", "--role", "writer")
     carol = httpx2.Client(
@@ -46,10 +46,15 @@ def test_flow_16_agent_tokens_outlive_the_user_who_minted_them(live, tmp_path):
             ).json()["token"]
         },
     )
-    minted = carol.post("/api/tokens", json={"agent": f"ouragent@{DEV}"})
+    minted = carol.post(f"/api/workspaces/{DEV}/tracing-tokens", json={"name": "carol's"})
     assert minted.status_code == 200, minted.text
     bound = httpx2.Client(
-        base_url=live.url, headers={"Authorization": f"Bearer {minted.json()['token']}", **PROTO}
+        base_url=live.url,
+        headers={
+            "Authorization": f"Bearer {minted.json()['token']}",
+            "X-Evalkit-Agent": "ouragent",
+            **PROTO,
+        },
     )
     assert bound.post("/api/otel/v1/traces", content=otlp_payload("s-1")).status_code == 200
     live.run("users", "archive", "carol")

@@ -28,6 +28,7 @@ sequenceDiagram
   T-->>D: server healthy at http://localhost:${EVALKIT_PORT}
   D->>T: uv tool install evalkit from the server's index, evalkit login
   D->>T: evalkit agents create analyst --trajectory-source otel --mapping gen_ai
+  D->>T: evalkit tokens create --name try, export the two OTEL_EXPORTER_OTLP_* variables it prints
   D->>T: uv run run.py --dry-run
   T->>L: sample agent answers one case
   T->>E: spans
