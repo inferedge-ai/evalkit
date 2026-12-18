@@ -5,6 +5,7 @@ from evalkit.core.traces.auto_agent import (
     find_earliest,
     find_llm_preset,
     find_root,
+    is_ai_span,
 )
 from tests.core.traces.test_mapping import raw
 
@@ -48,3 +49,11 @@ def test_the_preset_is_the_first_under_which_a_span_is_an_llm_call():
     assert find_llm_preset([raw({"openinference.span.kind": "CHAIN"})]) is None
     openllmetry = {"gen_ai.operation.name": "chat", "llm.request.type": "chat"}
     assert find_llm_preset([raw(openllmetry)]) == "gen_ai"
+
+
+def test_ai_spans_carry_openinference_gen_ai_or_llm_attributes():
+    assert is_ai_span(raw({"openinference.span.kind": "RETRIEVER"}))
+    assert is_ai_span(raw({"gen_ai.operation.name": "execute_tool"}))
+    assert is_ai_span(raw({"llm.request.type": "chat"}))
+    assert not is_ai_span(raw({"http.method": "GET", "db.system": "postgresql"}))
+    assert not is_ai_span(raw({}, resource={"gen_ai.system": "openai"}))

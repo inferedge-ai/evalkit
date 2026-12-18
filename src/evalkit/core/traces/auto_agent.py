@@ -9,6 +9,8 @@ UNKNOWN = "unknown"
 OTEL_DEFAULT_SERVICE = "unknown_service"
 MAX_NAME_LENGTH = 150
 LLM_PRESETS = ("openinference", "gen_ai")
+AI_ATTRIBUTE = "openinference.span.kind"
+AI_PREFIXES = ("gen_ai.", "llm.")
 
 
 def build_auto_agent_name(root: RawSpan) -> str:
@@ -17,6 +19,10 @@ def build_auto_agent_name(root: RawSpan) -> str:
         service = UNKNOWN
     span_name = root.name.strip() or UNKNOWN
     return f"{service}:{span_name}".replace("@", "_").replace("/", "_")[:MAX_NAME_LENGTH]
+
+
+def is_ai_span(span: RawSpan) -> bool:
+    return any(key == AI_ATTRIBUTE or key.startswith(AI_PREFIXES) for key in span.attributes)
 
 
 def find_root(spans: list[RawSpan]) -> RawSpan | None:

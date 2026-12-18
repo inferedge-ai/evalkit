@@ -232,9 +232,17 @@ async def test_spans_of_a_trace_without_its_root_join_the_agent_holding_the_trac
     llm = {"openinference.span.kind": "LLM", "evalkit.agent": "chat"}
     root = span(span_id="1" * 16, attributes=llm)
     assert (await send(token, root)).status_code == 200
-    child = span(span_id="2" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})
-    follow_up = await send(token, child)
+    tool = span(
+        span_id="2" * 16,
+        parent="1" * 16,
+        name="search",
+        attributes={"openinference.span.kind": "TOOL"},
+    )
+    follow_up = await send(token, tool)
     assert (follow_up.status_code, follow_up.json()) == (200, {})
+    http = span(span_id="3" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})
+    refused = await send(token, http)
+    assert refused.json()["partialSuccess"]["rejectedSpans"] == "1"
     stored = await stored_sessions(session_factory)
     chat = await agent_id(session_factory, "chat@admin")
     assert stored == {"1" * 16: (chat, None), "2" * 16: (chat, None)}
@@ -257,8 +265,8 @@ HTTP_ONLY = (
     ),
 )
 REFUSED = (
-    "2 spans name no agent and their traces have no LLM span; name the agent with the "
-    "evalkit.agent span or resource attribute, or the X-Evalkit-Agent header"
+    "2 spans name no agent and are not LLM, agent or RAG spans; name the agent with the "
+    "evalkit.agent span or resource attribute, or the X-Evalkit-Agent header, to send them"
 )
 
 
@@ -277,7 +285,10 @@ async def test_an_unnamed_trace_without_an_llm_span_is_refused_through_partial_s
         if "otel spans refused" in r.getMessage()
     ]
     assert refused == [
-        ("INFO", "otel spans refused: workspace=admin spans=2 reason=no agent and no llm span")
+        (
+            "INFO",
+            "otel spans refused: workspace=admin spans=2 reason=no agent and not an ai span",
+        )
     ]
 
 
@@ -352,26 +363,42 @@ async def test_an_llm_call_behind_an_http_root_is_one_run_once_the_trace_settles
     api, token, session_factory, caplog
 ):
     caplog.set_level("INFO", logger="evalkit.core.app_runs")
-    assert (await send(token, chat_completion(), HTTP_ROOT)).status_code == 200
+    resp = await send(token, chat_completion(), HTTP_ROOT)
+    assert resp.json()["partialSuccess"]["rejectedSpans"] == "1"
     stored = await stored_sessions(session_factory)
-    assert [session for _, session in stored.values()] == [None, None]
-    result = await run_pass(api, session_factory, "demo:POST _chat@admin")
+    assert {span_id: session for span_id, (_, session) in stored.items()} == {"2" * 16: None}
+    result = await run_pass(api, session_factory, "demo:ChatCompletion@admin")
     assert result.stored == 1
     stored = await stored_sessions(session_factory)
-    assert [session for _, session in stored.values()] == [TRACE, TRACE]
+    assert [session for _, session in stored.values()] == [TRACE]
     [run] = await stored_runs(session_factory)
     assert (run.harness_run_id, run.trajectory_status) == (TRACE, "valid")
-    ref = path("demo:POST _chat@admin")
+    ref = path("demo:ChatCompletion@admin")
     trajectory = (await api.get(f"/api/agents/{ref}/runs/{TRACE}/trajectory")).json()
     assert [s["source"] for s in trajectory["steps"]] == ["user", "agent"]
     assigned = [r.getMessage() for r in caplog.records if "trace sessions" in r.getMessage()]
-    assert assigned == ["trace sessions assigned: agent=demo:POST _chat@admin traces=1"]
+    assert assigned == ["trace sessions assigned: agent=demo:ChatCompletion@admin traces=1"]
+
+
+async def test_an_unnamed_http_trace_without_ai_spans_is_refused(api, token, session_factory):
+    root = span(span_id="1" * 16, name="GET /users/123", attributes={"http.method": "GET"})
+    query = span(
+        span_id="2" * 16,
+        parent="1" * 16,
+        name="SELECT users",
+        attributes={"db.system": "postgresql"},
+        offset=1_000_000,
+    )
+    resp = await send(token, root, query)
+    assert resp.json()["partialSuccess"]["rejectedSpans"] == "2"
+    assert await auto_agents(api, "admin") == set()
+    assert await stored_sessions(session_factory) == {}
 
 
 async def test_a_trace_inside_the_settle_window_waits(api, token, session_factory):
     assert (await send(token, chat_completion(), HTTP_ROOT)).status_code == 200
     api.app.state.cfg.otel.settle_seconds = 3600
-    agent = await AgentStore(session_factory, "default").get("demo:POST _chat@admin")
+    agent = await AgentStore(session_factory, "default").get("demo:ChatCompletion@admin")
     result = await store_app_runs(app_run_services(api.app.state).deps("default"), agent)
     assert result.stored == 0
     assert {s for _, s in (await stored_sessions(session_factory)).values()} == {None}
@@ -379,7 +406,10 @@ async def test_a_trace_inside_the_settle_window_waits(api, token, session_factor
 
 async def test_a_root_after_its_llm_span_becomes_one_run(api, token, session_factory):
     assert (await send(token, chat_completion())).status_code == 200
-    resp = await send(token, HTTP_ROOT)
+    root = span(
+        span_id="1" * 16, name="invoke_agent", attributes={"gen_ai.operation.name": "invoke_agent"}
+    )
+    resp = await send(token, root)
     assert (resp.status_code, resp.json()) == (200, {})
     assert (await run_pass(api, session_factory, "demo:ChatCompletion@admin")).stored == 1
     stored = await stored_sessions(session_factory)
@@ -447,11 +477,12 @@ async def test_a_later_session_id_wins_over_the_trace_id(api, token, session_fac
 async def test_a_span_after_the_assignment_joins_the_session_and_the_run_is_rebuilt(
     api, token, session_factory
 ):
-    assert (await send(token, chat_completion(), HTTP_ROOT)).status_code == 200
-    ref = "demo:POST _chat@admin"
+    assert (await send(token, chat_completion())).status_code == 200
+    ref = "demo:ChatCompletion@admin"
     assert (await run_pass(api, session_factory, ref)).stored == 1
+    tool = {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "search"}
     late = span(
-        span_id="3" * 16, parent="2" * 16, name="POST /v1/chat", attributes={}, offset=2_000_000
+        span_id="3" * 16, parent="2" * 16, name="execute_tool", attributes=tool, offset=2_000_000
     )
     resp = await send(token, late)
     assert (resp.status_code, resp.json()) == (200, {})
@@ -501,7 +532,8 @@ async def test_an_unnamed_span_never_joins_another_workspaces_agent(api, token, 
 
 async def test_one_trace_in_a_batch_goes_to_one_auto_agent(api, token, session_factory):
     root = span(span_id="1" * 16)
-    child = span(span_id="2" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})
+    tool = {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "search"}
+    child = span(span_id="2" * 16, parent="1" * 16, name="execute_tool search", attributes=tool)
     assert (await send(token, child, root)).status_code == 200
     stored = await stored_sessions(session_factory)
     auto = await agent_id(session_factory, "demo:chat gpt-4o@admin")

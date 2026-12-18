@@ -62,11 +62,13 @@
   token's workspace, or in your personal workspace for a login token, with
   the `openinference` or `gen_ai` mapping preset, whichever reads one of
   the spans as an LLM call (`openinference` first).
-  Only a trace with an LLM span gets an auto agent; a trace an agent already
-  holds goes to that agent. The collector refuses every other span that
-  names no agent through OTLP partial success (`rejected_spans`,
-  `error_message`): the batch still answers 200 and its other spans are
-  stored. Spans that would go to an archived auto agent are refused the
+  From traces that name no agent, evalkit takes only LLM, agent and RAG
+  spans (`openinference.span.kind`, `gen_ai.*` or `llm.*` attributes); name
+  the agent to send HTTP, database or other spans. Only a trace with an LLM
+  span gets an auto agent; a trace an agent already holds goes to that
+  agent. The collector refuses every other span that names no agent through
+  OTLP partial success (`rejected_spans`, `error_message`): the batch still
+  answers 200 and its other spans are stored. Spans that would go to an archived auto agent are refused the
   same way; a named archived agent still gets 409. Once a trace has settled, the app-run pass gives a trace with no
   session id on any span and an LLM span its trace id as session id, and
   stores the call as an app run with its trajectory and gauges. This covers

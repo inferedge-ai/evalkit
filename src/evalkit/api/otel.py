@@ -38,6 +38,7 @@ from evalkit.core.traces.auto_agent import (
     find_earliest,
     find_llm_preset,
     find_root,
+    is_ai_span,
 )
 from evalkit.core.traces.mapping import session_id_of
 from evalkit.core.traces.presets import read_preset
@@ -62,6 +63,10 @@ SPAN_KINDS = {
 }
 STATUS_CODES = {0: "UNSET", 1: "OK", 2: "ERROR"}
 Resolved = list[tuple[AgentDefinition, list[RawSpan]]]
+NOT_AI = (
+    "name no agent and are not LLM, agent or RAG spans; name the agent with the "
+    f"{AGENT_ATTRIBUTE} span or resource attribute, or the {AGENT_HEADER} header, to send them"
+)
 NO_LLM_SPAN = (
     "name no agent and their traces have no LLM span; name the agent with the "
     f"{AGENT_ATTRIBUTE} span or resource attribute, or the {AGENT_HEADER} header"
@@ -380,7 +385,11 @@ async def _resolve_unnamed(
     spans: list[RawSpan], ws: WorkspaceRef, created_by: int | None, stores: TenantStores
 ) -> tuple[Resolved, Refused]:
     _check_workspace_live(ws, None)
-    by_trace = group_by_trace(spans)
+    refused = Refused()
+    not_ai = [span for span in spans if not is_ai_span(span)]
+    if not_ai:
+        refused.add(not_ai, "no agent and not an ai span", NOT_AI)
+    by_trace = group_by_trace(span for span in spans if is_ai_span(span))
     holders = await stores.spans.find_trace_agents(ws.id, list(by_trace))
     by_holder: dict[int, list[RawSpan]] = {}
     by_name: dict[str, list[RawSpan]] = {}
@@ -398,7 +407,6 @@ async def _resolve_unnamed(
         name = build_auto_agent_name(find_root(group) or find_earliest(group))
         by_name.setdefault(name, []).extend(group)
         presets.setdefault(name, preset)
-    refused = Refused()
     if no_llm:
         refused.add(no_llm, "no agent and no llm span", NO_LLM_SPAN)
     resolved: Resolved = []
