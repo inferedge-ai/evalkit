@@ -133,7 +133,12 @@
   app-run pass of its embedded worker: every CLI command set the root logger
   to WARNING and `serve` never raised it. The `evalkit` loggers now log at
   INFO with timestamps; libraries such as `httpx` stay at WARNING.
-
+- **Evaluators:** Fixed small costs reading 0. `gauge_agent_cost_usd` and
+  `gauge_judge_cost_usd` were rounded to 4 decimals, so one cheap call (21
+  tokens in and 3 out on `gpt-4o-mini`) read $0; they now keep 10 decimals.
+  The web UI shows a cost under $0.01 with two significant digits
+  (`$0.0000053`) on the run page, the trajectory and the scorecards,
+  instead of `$0.0000`.
 - **Web UI:** Switching workspace while on one of the workspace's Settings
   pages opens that page afresh for the new workspace. Before, a form or
   dialog opened for the old workspace stayed open, with what had been typed

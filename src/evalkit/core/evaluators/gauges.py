@@ -41,7 +41,7 @@ async def gauge_cached_tokens(ctx: EvalContext, config: dict[str, Any]) -> list[
 @builtin_gauge("gauge_agent_cost_usd", requires={"token_usage"})
 async def gauge_agent_cost_usd(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     value = ctx.metrics.cost_usd if ctx.metrics else None
-    return _reading("gauge_agent_cost_usd", round(value, 4) if value is not None else None)
+    return _reading("gauge_agent_cost_usd", round(value, 10) if value is not None else None)
 
 
 @builtin_gauge("gauge_judge_cost_usd")
@@ -57,7 +57,7 @@ async def gauge_judge_cost_usd(ctx: EvalContext, config: dict[str, Any]) -> list
     total = cost_usd(rates, usage.input_tokens, usage.output_tokens, 0)
     return _reading(
         "gauge_judge_cost_usd",
-        round(total, 4),
+        round(total, 10),
         f"{usage.input_tokens} in / {usage.output_tokens} out judge tokens",
     )
 
