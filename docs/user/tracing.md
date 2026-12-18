@@ -118,7 +118,7 @@ The collector picks the agent per span: the span's `evalkit.agent` attribute fir
 - A login token writes agents in workspaces you can write to: your own, or a shared one where you are a writer.
 - A named agent must exist (404 otherwise) and must not be archived (409). The collector creates an agent only for LLM traces whose spans name none: see [Single LLM calls](#single-llm-calls).
 
-If any span of a batch is refused, the whole batch is refused.
+Any of these refusals (403, 404, 409), like a malformed body (400) or a batch over the size limit (413), refuses the whole batch: nothing in it is stored. Spans that name no agent and whose trace has no LLM span are different: the collector refuses only those, through OTLP partial success, answers 200 and stores the rest of the batch (see [Single LLM calls](#single-llm-calls)).
 
 Put the session id on the outermost span of each turn, in the attribute your mapping's `session_id` rule names (`session.id` in the `openinference` preset, `gen_ai.conversation.id` in `gen_ai`). Each span belongs to the session of its outermost ancestor that carries one, even when the span carries a session attribute of its own. A span with no such ancestor keeps its own session. So a root span with a session sets the session for the whole trace, and a root span without one (an HTTP server's request span) does not matter.
 
