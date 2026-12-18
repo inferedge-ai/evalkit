@@ -297,6 +297,22 @@ async def test_a_mixed_batch_stores_named_and_llm_spans_and_refuses_the_rest(
     assert await auto_agents(api, "admin") == {"demo:chat gpt-4o"}
 
 
+async def test_unnamed_spans_of_a_trace_with_named_spans_in_the_batch_join_that_agent(
+    api, token, session_factory
+):
+    root = span(span_id="1" * 16, name="turn", attributes={"evalkit.agent": "chat"})
+    llm = span(span_id="2" * 16, parent="1" * 16, offset=1_000_000)
+    http = span(
+        span_id="3" * 16, parent="2" * 16, name="POST /v1/chat", attributes={}, offset=2_000_000
+    )
+    resp = await send(token, llm, http, root)
+    assert (resp.status_code, resp.json()) == (200, {})
+    chat = await agent_id(session_factory, "chat@admin")
+    assert {a for a, _ in (await stored_sessions(session_factory)).values()} == {chat}
+    assert len(await stored_sessions(session_factory)) == 3
+    assert await auto_agents(api, "admin") == set()
+
+
 async def test_one_trace_in_a_batch_goes_to_one_auto_agent(api, token, session_factory):
     root = span(span_id="1" * 16)
     child = span(span_id="2" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})

@@ -334,6 +334,27 @@ def _group_by_trace(spans: list[RawSpan]) -> dict[str, list[RawSpan]]:
     return by_trace
 
 
+def _attach_unnamed_to_named(
+    resolved: Resolved, unnamed: list[RawSpan]
+) -> tuple[Resolved, list[RawSpan]]:
+    tops: dict[str, tuple[tuple[bool, datetime], int]] = {}
+    for index, (_, spans) in enumerate(resolved):
+        for span in spans:
+            key = (span.parent_span_id is not None, span.start_time)
+            top = tops.get(span.trace_id)
+            if top is None or key < top[0]:
+                tops[span.trace_id] = (key, index)
+    joined = [list(spans) for _, spans in resolved]
+    rest: list[RawSpan] = []
+    for span in unnamed:
+        top = tops.get(span.trace_id)
+        if top is None:
+            rest.append(span)
+        else:
+            joined[top[1]].append(span)
+    return [(agent, joined[i]) for i, (agent, _) in enumerate(resolved)], rest
+
+
 async def _resolve_unnamed(
     spans: list[RawSpan], ws: WorkspaceRef, created_by: int | None, stores: TenantStores
 ) -> tuple[Resolved, int]:
@@ -400,7 +421,7 @@ async def _resolve_for_workspace(
     resolved = [
         (await _load_workspace_agent(ref, ws, stores), spans) for ref, spans in by_ref.items()
     ]
-    unnamed = groups.get(None)
+    resolved, unnamed = _attach_unnamed_to_named(resolved, groups.get(None, []))
     if not unnamed:
         return resolved, 0
     auto, rejected = await _resolve_unnamed(unnamed, ws, None, stores)
@@ -417,7 +438,7 @@ async def _resolve_for_user(
         if named is not None:
             by_ref.setdefault(_user_agent(named, user), []).extend(spans)
     resolved = [(await _user_record(ref, actor, stores), spans) for ref, spans in by_ref.items()]
-    unnamed = groups.get(None)
+    resolved, unnamed = _attach_unnamed_to_named(resolved, groups.get(None, []))
     if not unnamed:
         return resolved, 0
     ws = await workspace_ref(stores, user.username)
