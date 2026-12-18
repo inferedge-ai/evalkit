@@ -479,6 +479,26 @@ async def test_an_agent_session_whose_http_root_comes_later_keeps_its_session_id
     assert [session for _, session in stored.values()] == [None, "s-http"]
 
 
+async def test_an_unnamed_span_never_joins_another_workspaces_agent(api, token, session_factory):
+    await seed_agent(
+        session_factory,
+        "team",
+        "canonical",
+        harness_url=None,
+        trajectory_source=TrajectorySource.OTEL,
+        mapping=reference_mapping(),
+    )
+    minted = await api.post("/api/workspaces/canonical/tracing-tokens", json={"name": "t"})
+    shared = bearer(api, minted.json()["token"])
+    held = span(span_id="1" * 16, attributes={"evalkit.agent": "team"})
+    assert (await send(shared, held)).status_code == 200
+    await shared.aclose()
+    assert (await send(token, chat_completion())).status_code == 200
+    stored = await stored_sessions(session_factory)
+    assert stored["1" * 16][0] == await agent_id(session_factory, "team@canonical")
+    assert stored["2" * 16][0] == await agent_id(session_factory, "demo:ChatCompletion@admin")
+
+
 async def test_one_trace_in_a_batch_goes_to_one_auto_agent(api, token, session_factory):
     root = span(span_id="1" * 16)
     child = span(span_id="2" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})
