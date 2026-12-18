@@ -232,7 +232,7 @@ export function formatUsd(n: number): string {
   if (n >= 100) return `$${n.toFixed(0)}`;
   if (n >= 1) return `$${n.toFixed(2)}`;
   if (n <= 0 || n >= 0.01) return `$${n.toFixed(4)}`;
-  return `$${n.toFixed(1 - Math.floor(Math.log10(n)))}`;
+  return `$${n.toFixed(Math.min(1 - Math.floor(Math.log10(n)), 100))}`;
 }
 
 export function formatTokens(n: number): string {
