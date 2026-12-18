@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Callable
 from fnmatch import fnmatchcase
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 from evalkit.contracts.esf import (
     AttributeRule,
@@ -427,6 +427,25 @@ def token_counts(buckets: dict[str, Any]) -> dict[str, int | None] | None:
     }
 
 
+def read_kind(raw: RawSpan, mapping: MappingDocument | None) -> EsfKind:
+    doc = mapping if mapping is not None else MappingDocument(schema_version="1")
+    rekind = next((r.kind for r in doc.rekind_spans if span_matches(r, raw)), None)
+    if rekind is not None:
+        return rekind
+    if doc.kind is None:
+        return "other"
+    value = raw.attributes.get(doc.kind.attribute)
+    if doc.kind.path is not None:
+        value = try_json(value)
+        for step in doc.kind.path.split("."):
+            value = step_into(value, step)
+    if doc.kind.values is not None:
+        value = doc.kind.values.get(str(value), "other") if value is not None else None
+    if doc.kind.json_:
+        value = try_json(value)
+    return cast(EsfKind, value) if isinstance(value, str) and value in KINDS else "other"
+
+
 def to_esf(raw: RawSpan, mapping: MappingDocument | None) -> EsfSpan:
     read: set[str] = set()
     attributes = raw.attributes
@@ -455,9 +474,9 @@ def to_esf(raw: RawSpan, mapping: MappingDocument | None) -> EsfSpan:
     doc = mapping if mapping is not None else MappingDocument(schema_version="1")
     known = doc.known_attributes
     rule(doc.session_id)
-    kind_value = rule(doc.kind)
-    rekind = next((r.kind for r in doc.rekind_spans if span_matches(r, raw)), None)
-    kind: EsfKind = rekind or (kind_value if kind_value in KINDS else "other")
+    if doc.kind is not None:
+        read.add(doc.kind.attribute)
+    kind = read_kind(raw, doc)
     read.update(match_attributes(doc))
     main = doc.main_agent is not None and span_matches(doc.main_agent, raw)
     is_llm = kind == "llm"

@@ -506,6 +506,41 @@ async def test_a_persons_unnamed_llm_call_lands_in_their_personal_workspace(api)
     await alice.aclose()
 
 
+BAD_TOOL_CALL_ID = {
+    "openinference.span.kind": "LLM",
+    "llm.input_messages.0.message.role": "tool",
+    "llm.input_messages.0.message.tool_call_id": 7,
+}
+
+
+async def test_int_tool_call_id_on_a_named_llm_span(api, token, session_factory):
+    bad = span(
+        span_id="1" * 16, name="llm", attributes={"evalkit.agent": "chat", **BAD_TOOL_CALL_ID}
+    )
+    other = span(
+        trace="5" * 32,
+        span_id="5" * 16,
+        name="turn",
+        attributes={"evalkit.agent": "chat", "openinference.span.kind": "CHAIN", "session.id": "s"},
+    )
+    assert (await send(token, bad, other)).status_code == 200
+    assert "5" * 16 in await stored_sessions(session_factory)
+    await run_pass(api, session_factory, "chat@admin")
+    assert (await stored_sessions(session_factory))["1" * 16][1] == TRACE
+
+
+async def test_non_string_text_part_on_an_unnamed_gen_ai_span(api, token):
+    attrs = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.request.model": "gpt-4o",
+        "gen_ai.input.messages": json.dumps(
+            [{"role": "user", "content": [{"type": "text", "text": 1}]}]
+        ),
+    }
+    assert (await send(token, span(attributes=attrs))).status_code == 200
+    assert await auto_agents(api, "admin") == {"demo:chat gpt-4o"}
+
+
 async def test_an_archived_auto_agent_keeps_named_spans_of_the_batch(api, token, session_factory):
     assert (await send(token, span())).status_code == 200
     archived = await api.post(f"/api/agents/{path('demo:chat gpt-4o@admin')}/archive")

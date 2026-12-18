@@ -1,7 +1,7 @@
 from functools import cache
 
 from evalkit.contracts.esf import MappingDocument
-from evalkit.core.traces.mapping import to_esf
+from evalkit.core.traces.mapping import read_kind
 from evalkit.core.traces.presets import read_preset
 from evalkit.core.traces.raw import RawSpan
 
@@ -35,6 +35,6 @@ def load_preset_document(name: str) -> MappingDocument:
 def find_llm_preset(spans: list[RawSpan]) -> str | None:
     for name in LLM_PRESETS:
         document = load_preset_document(name)
-        if any(to_esf(span, document).kind == "llm" for span in spans):
+        if any(read_kind(span, document) == "llm" for span in spans):
             return name
     return None
