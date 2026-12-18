@@ -124,7 +124,7 @@ Put the session id on the outermost span of each turn, in the attribute your map
 
 ### Agent behind an HTTP server
 
-When the agent runs behind FastAPI, Express or any other instrumented HTTP server, the server's request span (`POST /chat`) is the root of the trace and carries no session id. Pick one:
+When the agent runs behind FastAPI, Express or any other instrumented HTTP server, the server's request span (`POST /chat`) is the root of the trace and carries no session id. With no session id anywhere in the trace, each request that makes an LLM call is a run of its own (see [Single LLM calls](#single-llm-calls)). To group several requests into one session, pick one:
 
 - Start a span of your own around each turn and put the session id on it. The agent's spans underneath join that session:
 
@@ -174,7 +174,7 @@ The auto agent:
 - All the spans of one trace in a batch go to one agent, named from the trace's root span, or from the earliest of them when the root is not in the batch.
 - `gen_ai` span names hold the model, so a service that calls two models gets two agents. Name the agent with `evalkit.agent` to keep them together.
 
-One call is one run. A root span that the agent's mapping reads as an LLM call, with no session id, is a session of its own, whose id is the trace id. Spans under it, such as an HTTP client span, join it. This holds for named agents too. Once the session has settled, the next pass stores it as an app run (see [Stored app runs](#stored-app-runs)): its trajectory has the call's messages and one agent step with the model, tokens and answer, and its gauges are read like any other run's.
+One call is one run. A trace that has its root span, an LLM span and no session id on any span is a session of its own, whose id is the trace id. An LLM span is one the agent's mapping reads as kind `llm`; it may arrive in the same batch as the root or an earlier one. So a lone LLM call is a run, and so is an LLM call under an HTTP server's request span (`POST /chat` > `ChatCompletion`). Traces without an LLM span, such as health checks, and traces where any span carries a session id keep their sessions as before. This holds for named agents too. A root span that arrives before the trace's LLM span stays without a session: the root usually ends, and is exported, last. Once the session has settled, the next pass stores it as an app run (see [Stored app runs](#stored-app-runs)): its trajectory has the call's messages and one agent step with the model, tokens and answer, and its gauges are read like any other run's.
 
 ## Deployed agents
 

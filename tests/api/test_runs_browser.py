@@ -351,7 +351,9 @@ async def test_traces_without_a_session_settle_and_have_a_duration(api):
     )
     assert created.status_code == 200, created.text
     headers = {**PROTO, "X-Evalkit-Agent": "sdk"}
-    await client.post("/api/otel/v1/traces", content=otlp_payload(session_id=None), headers=headers)
+    await client.post(
+        "/api/otel/v1/traces", content=otlp_payload(session_id=None, child=False), headers=headers
+    )
     params = {"no_session": "true"}
     running = (await client.get("/api/agents/sdk@admin/runs", params=params)).json()
     assert [r["status"] for r in running["runs"]] == ["running"]

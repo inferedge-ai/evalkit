@@ -324,6 +324,81 @@ async def test_unnamed_spans_of_a_trace_with_named_spans_in_the_batch_join_that_
     assert await auto_agents(api, "admin") == set()
 
 
+async def test_an_llm_call_behind_an_http_root_is_one_run_in_its_traces_session(
+    api, token, session_factory
+):
+    root = span(span_id="1" * 16, name="POST /chat", attributes={"http.method": "POST"})
+    llm = span(span_id="2" * 16, parent="1" * 16, name="ChatCompletion", offset=1_000_000)
+    assert (await send(token, llm, root)).status_code == 200
+    stored = await stored_sessions(session_factory)
+    assert [session for _, session in stored.values()] == [TRACE, TRACE]
+    ref = path("demo:POST _chat@admin")
+    session = (await api.get(f"/api/agents/{ref}/sessions/{TRACE}/trajectory")).json()
+    trajectory = session["trajectory"]
+    assert trajectory["session_id"] == TRACE
+    assert [s["source"] for s in trajectory["steps"]] == ["user", "agent"]
+
+
+async def test_a_root_after_its_llm_span_in_an_earlier_batch_takes_the_trace_id(
+    api, token, session_factory
+):
+    llm = span(span_id="2" * 16, parent="1" * 16, name="ChatCompletion", offset=1_000_000)
+    assert (await send(token, llm)).status_code == 200
+    assert [s for _, s in (await stored_sessions(session_factory)).values()] == [None]
+    root = span(span_id="1" * 16, name="POST /chat", attributes={"http.method": "POST"})
+    resp = await send(token, root)
+    assert (resp.status_code, resp.json()) == (200, {})
+    stored = await stored_sessions(session_factory)
+    assert [session for _, session in stored.values()] == [TRACE, TRACE]
+    assert len({agent for agent, _ in stored.values()}) == 1
+
+
+async def test_a_named_agents_llm_call_behind_an_http_root_takes_the_trace_id(
+    api, token, session_factory
+):
+    named = {"evalkit.agent": "chat"}
+    root = span(span_id="1" * 16, name="POST /chat", attributes=named)
+    llm = span(
+        span_id="2" * 16,
+        parent="1" * 16,
+        name="ChatCompletion",
+        attributes={**named, "openinference.span.kind": "LLM"},
+        offset=1_000_000,
+    )
+    assert (await send(token, llm, root)).status_code == 200
+    stored = await stored_sessions(session_factory)
+    assert [session for _, session in stored.values()] == [TRACE, TRACE]
+
+
+async def test_a_health_check_trace_keeps_no_session(api, token, session_factory):
+    named = {"evalkit.agent": "chat"}
+    root = span(span_id="1" * 16, name="GET /health", attributes=named)
+    query = span(
+        span_id="2" * 16, parent="1" * 16, name="SELECT", attributes=named, offset=1_000_000
+    )
+    assert (await send(token, query, root)).status_code == 200
+    stored = await stored_sessions(session_factory)
+    assert [session for _, session in stored.values()] == [None, None]
+
+
+async def test_an_agent_session_whose_http_root_comes_later_keeps_its_session_id(
+    api, token, session_factory
+):
+    named = {"evalkit.agent": "chat"}
+    agent = span(
+        span_id="2" * 16,
+        parent="1" * 16,
+        name="llm",
+        attributes={**named, "openinference.span.kind": "LLM", "session.id": "s-http"},
+        offset=1_000_000,
+    )
+    assert (await send(token, agent)).status_code == 200
+    root = span(span_id="1" * 16, name="POST /chat", attributes=named)
+    assert (await send(token, root)).status_code == 200
+    stored = await stored_sessions(session_factory)
+    assert [session for _, session in stored.values()] == [None, "s-http"]
+
+
 async def test_one_trace_in_a_batch_goes_to_one_auto_agent(api, token, session_factory):
     root = span(span_id="1" * 16)
     child = span(span_id="2" * 16, parent="1" * 16, name="POST /v1/chat", attributes={})
