@@ -260,7 +260,7 @@ async def test_simulator_fidelity_flags_a_broken_simulated_user(
             conversation_fidelity.FidelityCheck(
                 check=check, held=check != "goal_leak", turn=2 if check == "goal_leak" else None
             )
-            for check in conversation_fidelity.CHECKS
+            for check in (*conversation_fidelity.MESSAGE_CHECKS, conversation_fidelity.FINISH)
         ]
         return conversation_fidelity.FidelityOutput(checks=checks), JudgeUsage()
 
@@ -273,7 +273,7 @@ async def test_simulator_fidelity_flags_a_broken_simulated_user(
 
     [detail] = await env.details(exp.id)
     [row] = [e for e in detail.evaluations if e.name == "simulator_fidelity"]
-    assert (row.value, row.label, row.error) == (0.8, "flag", None)
+    assert (row.value, row.label, row.error) == (pytest.approx(5 / 6), "flag", None)
 
 
 async def test_simulator_failure_invalidates_the_run_with_its_reason(
