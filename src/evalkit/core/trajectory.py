@@ -111,6 +111,14 @@ class TrajectoryView:
             calls.extend(step.tool_calls or [])
         return calls
 
+    def failed_tool_calls(self) -> list[ToolCall]:
+        failed: list[ToolCall] = []
+        for step in self._all_steps():
+            results = step.observation.results if step.observation else []
+            ids = {r.source_call_id for r in results if (r.extra or {}).get("is_error") is True}
+            failed.extend(c for c in step.tool_calls or [] if c.tool_call_id in ids)
+        return failed
+
     def errored_tool_call_count(self) -> int:
         return sum(_errored_results(step) for step in self._all_steps())
 
