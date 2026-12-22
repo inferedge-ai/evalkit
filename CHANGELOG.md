@@ -144,6 +144,10 @@
   also left out of pass^k. `evalkit lint` adds `W-CONVERSATION-GOAL-UNSCORED`
   and `W-IMPORTANCE-ONE-TURN`.
 
+- **Evaluators:** In a conversation, `tool_trajectory_match` and
+  `required_tools_called` no longer count a call that returned an error
+  (`extra.is_error`). Other cases are scored as before.
+
 - **Evaluators:** A run has a new status, `invalid`: evalkit's own judge
   failed while playing the user or checking a turn, so the failure says
   nothing about the agent. An invalid run is not scored and not counted as

@@ -226,7 +226,7 @@ In a conversation case, a rubric can say how much it matters. An entry is then a
 
 ### tool_trajectory_match
 
-Expected tool calls, matched by name and args. Tool names must match the trajectory exactly. The score is the share of expected calls found; `ordered: true` also requires them in this order.
+Expected tool calls, matched by name and args. Tool names must match the trajectory exactly. The score is the share of expected calls found; `ordered: true` also requires them in this order. In a conversation, a call that returned an error does not count.
 
 ```yaml
 evaluators:
@@ -243,7 +243,7 @@ evaluators:
 
 ### required_tools_called
 
-Tools the agent must call at least once. The score is the share called.
+Tools the agent must call at least once. The score is the share called. In a conversation, a call that returned an error does not count.
 
 ```yaml
 evaluators:
