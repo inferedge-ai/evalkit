@@ -36,10 +36,139 @@ def test_scripted_and_golden_parse():
     assert [turn.role for turn in golden.history] == ["user", "assistant"]
 
 
+SCENARIO = {
+    "persona": "A busy shop owner.",
+    "goal": "Get a refund for order 123.",
+    "known": {"order_number": "123"},
+    "unknown": ["the courier's name"],
+    "constraints": ["never shares a card number"],
+    "difficulty": "hard",
+}
+
+
+def test_simulated_and_hybrid_parse():
+    simulated = ConversationSpec.model_validate(
+        {"user": {"mode": "simulated", **SCENARIO}, "max_turns": 6, "success_condition": "refund"}
+    )
+    assert simulated.user.known == {"order_number": "123"}
+    assert simulated.user.difficulty == "hard" and simulated.success_condition == "refund"
+    hybrid = ConversationSpec.model_validate(
+        {"user": {"mode": "hybrid", "goal": "g", "turns": ["It is 123."]}, "max_turns": 3}
+    )
+    assert hybrid.user.turns == ["It is 123."] and hybrid.user.difficulty == "normal"
+
+
 @pytest.mark.parametrize("mode", ["simulated", "hybrid"])
-def test_simulated_and_hybrid_are_not_supported_yet(mode):
-    with pytest.raises(ValidationError, match="not supported yet"):
-        ConversationSpec.model_validate({"user": {"mode": mode}})
+def test_simulated_needs_goal(mode):
+    with pytest.raises(ValidationError, match="conversation.user.goal"):
+        ConversationSpec.model_validate({"user": {"mode": mode, "turns": ["x"]}, "max_turns": 5})
+
+
+def test_simulated_takes_no_turns():
+    with pytest.raises(ValidationError, match="use hybrid mode"):
+        ConversationSpec.model_validate(
+            {"user": {"mode": "simulated", "goal": "g", "turns": ["x"]}, "max_turns": 5}
+        )
+
+
+def test_hybrid_needs_turns_and_goal():
+    with pytest.raises(ValidationError, match="hybrid mode needs conversation.user.turns"):
+        ConversationSpec.model_validate({"user": {"mode": "hybrid", "goal": "g"}, "max_turns": 5})
+
+
+@pytest.mark.parametrize("max_turns", [1, 3])
+def test_hybrid_turns_below_max_turns(max_turns):
+    with pytest.raises(ValidationError, match="leaves no turn for the simulated user"):
+        ConversationSpec.model_validate(
+            {"user": {"mode": "hybrid", "goal": "g", "turns": ["a", "b"]}, "max_turns": max_turns}
+        )
+
+
+@pytest.mark.parametrize("field", list(SCENARIO))
+def test_scripted_rejects_scenario_fields(field):
+    with pytest.raises(ValidationError, match=f"conversation.user.{field}"):
+        ConversationSpec.model_validate(
+            {"user": {"mode": "scripted", field: SCENARIO[field]}, "max_turns": 2}
+        )
+
+
+def test_scripted_rejects_success_condition():
+    with pytest.raises(ValidationError, match="success_condition"):
+        ConversationSpec.model_validate({"user": {"mode": "scripted"}, "success_condition": "x"})
+
+
+def test_golden_rejects_success_condition():
+    with pytest.raises(ValidationError, match="success_condition"):
+        ConversationSpec.model_validate(
+            {"user": {"mode": "golden"}, "history": GOLDEN_HISTORY, "success_condition": "x"}
+        )
+
+
+def test_golden_rejects_persona():
+    with pytest.raises(ValidationError, match="conversation.user.persona"):
+        ConversationSpec.model_validate(
+            {"user": {"mode": "golden", "persona": "p"}, "history": GOLDEN_HISTORY}
+        )
+
+
+@pytest.mark.parametrize("key", ["Order", "1st", "order-number", ""])
+def test_known_keys_are_snake_case(key):
+    with pytest.raises(ValidationError):
+        ConversationSpec.model_validate(
+            {"user": {"mode": "simulated", "goal": "g", "known": {key: "x"}}, "max_turns": 2}
+        )
+
+
+def test_scripted_hash_unchanged():
+    case = Case.model_validate(
+        {
+            "id": "c",
+            "input": {"question": "Hi"},
+            "conversation": {"user": {"mode": "scripted", "turns": ["It is 123."]}, "max_turns": 3},
+        }
+    )
+    assert content_hash(case) == "290c1f6fa942a059"
+
+
+def test_scenario_fields_change_the_hash():
+    base = {"user": {"mode": "simulated", "goal": "g"}, "max_turns": 4}
+    harder = {"user": {"mode": "simulated", "goal": "g", "difficulty": "hard"}, "max_turns": 4}
+    assert content_hash(conversation_case(base)) != content_hash(conversation_case(harder))
+
+
+def test_simulated_case_needs_max_turns_after_suite_defaults(tmp_path):
+    p = tmp_path / "cases.yaml"
+    p.write_text(
+        "cases:\n"
+        "- id: s\n  input: {question: q}\n"
+        "  conversation: {user: {mode: simulated, goal: g}}\n"
+    )
+    with pytest.raises(CaseSchemaError, match="simulated mode needs max_turns"):
+        load_cases_from_yaml(p)
+
+
+def test_suite_max_turns_fills_simulated_cases(tmp_path):
+    p = tmp_path / "cases.yaml"
+    p.write_text(
+        "defaults: {max_turns: 6}\n"
+        "cases:\n"
+        "- id: s\n  input: {question: q}\n"
+        "  conversation: {user: {mode: simulated, goal: g}}\n"
+    )
+    cases, _ = load_cases_from_yaml(p)
+    assert cases[0].conversation is not None and cases[0].conversation.max_turns == 6
+
+
+def test_suite_max_turns_must_leave_room_for_hybrid(tmp_path):
+    p = tmp_path / "cases.yaml"
+    p.write_text(
+        "defaults: {max_turns: 2}\n"
+        "cases:\n"
+        "- id: h\n  input: {question: q}\n"
+        "  conversation: {user: {mode: hybrid, goal: g, turns: [a]}}\n"
+    )
+    with pytest.raises(CaseSchemaError, match="case 'h'.*leaves no turn"):
+        load_cases_from_yaml(p)
 
 
 @pytest.mark.parametrize(
@@ -156,3 +285,38 @@ def test_suite_max_turns_bounds(tmp_path):
     )
     with pytest.raises(CaseSchemaError):
         load_cases_from_yaml(p)
+
+
+def test_simulated_rejects_history():
+    with pytest.raises(ValidationError, match="history"):
+        ConversationSpec.model_validate(
+            {
+                "user": {"mode": "simulated", "goal": "refund"},
+                "history": GOLDEN_HISTORY,
+                "max_turns": 4,
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"user": {"mode": "simulated", **SCENARIO}, "max_turns": 6, "success_condition": "done"},
+        {"user": {"mode": "hybrid", "turns": ["Hi"], "goal": "refund"}, "max_turns": 4},
+    ],
+)
+def test_simulated_specs_roundtrip_without_defaults(spec):
+    parsed = ConversationSpec.model_validate(spec)
+    dumped = parsed.model_dump(mode="json", exclude_defaults=True)
+    assert ConversationSpec.model_validate(dumped) == parsed
+
+
+@pytest.mark.parametrize("field", ["goal", "persona", "success_condition"])
+def test_scenario_text_must_not_be_blank(field):
+    spec: dict = {"user": {"mode": "simulated", "goal": "refund"}, "max_turns": 4}
+    if field == "success_condition":
+        spec[field] = "   "
+    else:
+        spec["user"][field] = "   "
+    with pytest.raises(ValidationError):
+        ConversationSpec.model_validate(spec)

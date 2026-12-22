@@ -31,10 +31,11 @@ from evalkit.config import LocalConfig
 from evalkit.contracts.atif import TrajectoryValidationError, validate_trajectory
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import ExperimentStatus, RunStatus, TrajectoryStatus
-from evalkit.contracts.settings import JudgeSettings
+from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.agents import AgentDefinition, explicit
 from evalkit.core.blob import trajectory_key
 from evalkit.core.capabilities import sdk_capabilities
+from evalkit.core.conversation.simulated import SimulatorSetup
 from evalkit.core.conversation.trajectory_merge import align_turns
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.python_eval import PythonEvaluator
@@ -53,8 +54,10 @@ from evalkit.core.runner import (
     judge_key_for,
     missing_local_keys,
     rescore_experiment,
+    resolve_simulator,
     run_leased,
 )
+from evalkit.core.server_evaluators import simulates
 from evalkit.core.traces.check import render_check
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE, TASK_SESSION_ATTRIBUTE
 from evalkit.core.traces.poll import PollBudget, choose_poll_budget, poll_trajectory
@@ -316,6 +319,7 @@ async def run_case(
     model: str | None,
     provider: Any,
     session_trajectory: bool = False,
+    simulator: SimulatorSetup | None = None,
 ) -> Outcome:
     if case.conversation is None:
         return await call_task_traced(
@@ -353,6 +357,7 @@ async def run_case(
         session=session,
         started=datetime.now(UTC),
         session_trajectory=session_trajectory,
+        simulator=simulator,
     )
 
 
@@ -595,6 +600,12 @@ async def _dry_run(
     agent_ref = definition.reference
     store = HttpStore(api)
     cases = await store.cases_for(slug(dataset_ref), selection, agent=slug(agent_ref))
+    played = sorted(case.case_id for case in cases if simulates([case]))
+    if played:
+        progress(
+            f"dry run skips {', '.join(played)}: a simulated user needs the experiment's judge"
+        )
+        cases = [case for case in cases if case.case_id not in played]
     check_inputs(slug(agent_ref), sdk_capabilities(definition), cases)
     cases = cases[:count]
     check_conversation_task(spec, cases)
@@ -688,6 +699,7 @@ async def arun_experiment(
     dry_run: bool | int = False,
     trajectory_wait_seconds: int | None = None,
     judge: JudgeSettings | None = None,
+    simulator: SimulatorSettings | None = None,
     evaluation_concurrency: int = EVALUATION_CONCURRENCY,
     api_transport: httpx2.AsyncBaseTransport | None = None,
     custom_eval_transport: httpx2.AsyncBaseTransport | None = None,
@@ -700,6 +712,8 @@ async def arun_experiment(
     Same arguments and result as `run_experiment`. The arguments after
     `evaluation_concurrency` exist for tests.
     """
+    if resume is not None and simulator is not None:
+        raise ValueError("simulator sets up a new experiment; a resumed one keeps its own")
     local = LocalConfig.find_or_default(_config_search_starts()).resolve_env(scoring=not dry_run)
     spec = inspect_task(task)
     if model is not None and ignores_model(spec):
@@ -766,7 +780,7 @@ async def arun_experiment(
                 agent=slug(agent_ref),
             )
             check_conversation_task(spec, selected)
-            judge_key_for(judge, judge.api_key if judge else None, selected)
+            judge_key_for(judge, judge.api_key if judge else None, selected, plays_user=True)
             revision = git_revision(on_disk) if on_disk is not None and on_disk.is_dir() else None
             exp, dropped = await store.start_experiment(
                 ExperimentRequest(
@@ -780,6 +794,7 @@ async def arun_experiment(
                     evalkit_version=version.current(),
                     code_evaluators=sorted(python_evaluators) or None,
                     judge=judge,
+                    simulator=simulator,
                     holder=holder,
                     trajectory_wait_seconds=trajectory_wait_seconds,
                 )
@@ -809,7 +824,8 @@ async def arun_experiment(
         check_conversation_task(spec, list(cases.values()))
         for line in await missing_local_keys(deps, definition, cases.values()):
             progress(line)
-        judge_key(deps, exp.config.judge, cases.values())
+        judge_key(deps, exp.config.judge, cases.values(), plays_user=True)
+        played_by = resolve_simulator(deps, exp, cases.values())
         slots = asyncio.Semaphore(max(concurrency or definition.settings.max_concurrent_runs, 1))
         summaries: list[RunSummary] = []
         used_sessions: set[str] = set()
@@ -826,6 +842,7 @@ async def arun_experiment(
                     model=model,
                     provider=provider,
                     session_trajectory=sdk_capabilities(definition).provides.session_trajectory,
+                    simulator=played_by,
                 )
             summaries.append(
                 await settle_and_record(
@@ -988,6 +1005,7 @@ def run_experiment(
     dry_run: bool | int = False,
     trajectory_wait_seconds: int | None = None,
     judge: JudgeSettings | None = None,
+    simulator: SimulatorSettings | None = None,
     evaluation_concurrency: int = EVALUATION_CONCURRENCY,
 ) -> ExperimentResult:
     """Run an experiment: call `task` once per case and repetition, store the runs on
@@ -1031,7 +1049,12 @@ def run_experiment(
             default judge. `Judge(provider=...)` names an LLM provider configured on
             the server: they run on the server with its stored key.
             `Judge(base_url=..., api_key=...)` brings your own judge: they run on this
-            machine. The key is never stored.
+            machine. The key is never stored. A dataset with simulated or hybrid
+            conversation cases needs `Judge(base_url=..., api_key=...)`: the simulated
+            user is played from this machine.
+        simulator: How the simulated user is played, as `Simulator(model=...,
+            temperature=..., seed=...)`. Defaults to the judge's settings. Only for a
+            new experiment: a resumed one keeps its own.
         evaluation_concurrency: How many runs are scored at once.
 
     Returns:
@@ -1062,6 +1085,7 @@ def run_experiment(
             dry_run=dry_run,
             trajectory_wait_seconds=trajectory_wait_seconds,
             judge=judge,
+            simulator=simulator,
             evaluation_concurrency=evaluation_concurrency,
         )
     )

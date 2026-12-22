@@ -53,7 +53,7 @@ from evalkit.config import DEFAULT_PORT, Config, LocalConfig, MissingEnvError, l
 from evalkit.contracts.cases import REGISTRY_FILENAME, CaseEvaluators, is_case_yaml
 from evalkit.contracts.enums import SyncSource
 from evalkit.contracts.notes import API_TYPE_NOTE, JUDGE_MODEL_NOTE
-from evalkit.contracts.settings import JudgeSettings
+from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.agents import AgentDefinition, Driver, driver, explicit, server_may_drive
 from evalkit.core.capabilities import sdk_capabilities
 from evalkit.core.dataset_readme import README_FILENAME, parse_dataset_readme_file
@@ -788,6 +788,7 @@ def _run_on_server(
     revision: GitRevision,
     judge: dict | None,
     evaluation_concurrency: int | None,
+    simulator: SimulatorSettings | None = None,
 ) -> int:
     client = _client()
     if resume:
@@ -803,6 +804,7 @@ def _run_on_server(
             "cases": revision.model_dump(exclude_none=True) or None,
             "evalkit_version": version.current(),
             "judge": judge,
+            "simulator": simulator.model_dump(exclude_none=True) if simulator else None,
             "evaluation_concurrency": evaluation_concurrency,
         }
         created = client.post("/api/experiments", json=payload).json()
@@ -889,6 +891,25 @@ def run(
         help=f"How many runs are scored at once. Default: {EVALUATION_CONCURRENCY} here, or "
         "the server's runner.evaluation_concurrency for a shared agent, which is also its limit.",
     ),
+    simulator_model: str | None = typer.Option(
+        None,
+        "--simulator-model",
+        help="The model that plays the simulated user, on the judge's endpoint. Default: the "
+        "judge's model.",
+    ),
+    simulator_temperature: float | None = typer.Option(
+        None,
+        "--simulator-temperature",
+        min=0,
+        max=2,
+        help="Sampling temperature of the simulated user. Default: the judge's.",
+    ),
+    simulator_seed: int | None = typer.Option(
+        None,
+        "--simulator-seed",
+        min=0,
+        help="Seed for the simulated user's model, for models that take one.",
+    ),
 ):
     """Run an experiment. Your own agent runs from this machine; results land on the server.
 
@@ -937,6 +958,9 @@ def run(
         judge_model, judge_provider, judge_base_url, judge_api_type, judge_effort
     )
     judge_key = _judge_api_key(judge, judge_api_key_env, resuming=resume is not None)
+    simulator = _simulator_override(
+        simulator_model, simulator_temperature, simulator_seed, resuming=resume is not None
+    )
     if route is Driver.SERVER:
         exp_id = _run_on_server(
             dataset_slug,
@@ -948,6 +972,7 @@ def run(
             revision,
             judge,
             evaluation_concurrency,
+            simulator,
         )
     else:
         progress = _Progress()
@@ -966,6 +991,7 @@ def run(
                     progress=progress,
                     judge=JudgeSettings.model_validate(judge) if judge else None,
                     judge_api_key=judge_key,
+                    simulator=simulator,
                     evaluation_concurrency=evaluation_concurrency or EVALUATION_CONCURRENCY,
                 )
             )
@@ -1015,6 +1041,20 @@ ENDPOINT_JUDGE_SETTINGS = (
     "max_tokens",
     "params",
 )
+
+
+def _simulator_override(
+    model: str | None, temperature: float | None, seed: int | None, *, resuming: bool
+) -> SimulatorSettings | None:
+    if model is None and temperature is None and seed is None:
+        return None
+    if resuming:
+        raise ApiError(
+            "--simulator-* flags set up a new experiment; a resumed one keeps its simulator"
+        )
+    if model == "":
+        raise ApiError("--simulator-model needs a model name")
+    return SimulatorSettings(model=model, temperature=temperature, seed=seed)
 
 
 def _judge_override(

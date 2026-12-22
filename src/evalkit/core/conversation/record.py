@@ -6,13 +6,27 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from evalkit.contracts.conversation import ConversationSpec, UserMode
+from evalkit.contracts.conversation import (
+    SIMULATED_MODES,
+    ConversationSpec,
+    UserMode,
+    turn_limit_problem,
+)
 from evalkit.core.conversation.transport import Message, TurnReply
 
 MAX_MESSAGE_CHARS = 20_000
 
 EndedBy = Literal[
-    "user_done", "script_end", "max_turns", "agent_ended", "timeout", "error", "cancelled"
+    "user_done",
+    "script_end",
+    "transfer",
+    "out_of_scope",
+    "max_turns",
+    "agent_ended",
+    "timeout",
+    "error",
+    "cancelled",
+    "simulator_error",
 ]
 
 
@@ -58,6 +72,10 @@ class ConversationState:
 def turn_limit(spec: ConversationSpec) -> int:
     if spec.user.mode == "golden":
         return 1
+    if spec.user.mode in SIMULATED_MODES:
+        if spec.max_turns is None:
+            raise ValueError(turn_limit_problem(spec))
+        return spec.max_turns
     script = 1 + len(spec.user.turns)
     return min(spec.max_turns or script, script)
 
@@ -70,6 +88,7 @@ def conversation_record(
     session_id: str | None,
     reason: str | None = None,
     notes: Sequence[str] = (),
+    simulator: dict | None = None,
 ) -> ConversationRecord:
     history_len = len(spec.history)
     sent = state.messages[history_len:]
@@ -84,6 +103,7 @@ def conversation_record(
         turn_run_ids=list(state.run_ids),
         session_id=session_id,
         messages=capped,
+        simulator=simulator,
         truncated=any(a is not b for a, b in zip(capped, state.messages, strict=True)),
         notes=list(notes),
     )

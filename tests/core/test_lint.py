@@ -289,3 +289,39 @@ def test_jargon_in_scripted_turns_is_flagged():
         {"user": {"mode": "scripted", "turns": ["call get_order(123)"]}, "max_turns": 2}
     )
     assert codes(run_lint([case])) == ["W-JARGON"]
+
+
+def test_jargon_in_simulated_scenario_is_flagged():
+    spec = {
+        "user": {
+            "mode": "simulated",
+            "persona": "knows get_order(123)",
+            "goal": "get a refund",
+            "known": {"order": "call mcp__orders"},
+            "constraints": ["uses get_order(1)"],
+        },
+        "max_turns": 4,
+        "success_condition": "refund offered",
+    }
+    findings = run_lint([chat_case(spec)])
+    assert codes(findings) == ["W-JARGON", "W-JARGON", "W-JARGON"]
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        {"mode": "simulated", "goal": "refund"},
+        {"mode": "hybrid", "turns": ["Hi"], "goal": "refund"},
+    ],
+)
+def test_simulated_without_success_condition_warns(user):
+    assert codes(run_lint([chat_case({"user": user, "max_turns": 4})])) == ["W-SIM-NO-STOP"]
+
+
+def test_simulated_with_success_condition_does_not_warn():
+    spec = {
+        "user": {"mode": "simulated", "goal": "refund"},
+        "max_turns": 4,
+        "success_condition": "a refund is offered",
+    }
+    assert codes(run_lint([chat_case(spec)])) == []

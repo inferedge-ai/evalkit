@@ -4,7 +4,10 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from evalkit.contracts.harness import Accepts, Capabilities
+from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.capabilities import SDK_CONTRACT_VERSION, supports_conversation
+from evalkit.core.conversation import simulated
+from evalkit.core.conversation.simulated import SimulatedReply, SimulatorSetup
 from evalkit.sdk import RunResult
 from evalkit.sdk.binding import inspect_task
 from evalkit.sdk.runner import ROOT_SPAN_NAME, check_conversation_task, run_case
@@ -280,3 +283,52 @@ async def test_turn_marks_start_at_each_turn_s_root_span():
     assert [m.answer for m in outcome.turn_marks] == ["ok", "ok", "ok"]
     marks = [m.started.timestamp() * 1e6 for m in outcome.turn_marks]
     assert all(abs(m - s.start_time / 1000) <= 1 for m, s in zip(marks, roots, strict=True))
+
+
+async def test_a_simulated_user_plays_the_sdk_conversation_in_its_session(monkeypatch):
+    replies = iter(
+        [
+            SimulatedReply(message="Order A-1.", stop=None, revealed=[]),
+            SimulatedReply(message="", stop="done", reason="sorted", revealed=[]),
+        ]
+    )
+    sessions = []
+
+    async def fake(*args, **kwargs):
+        sessions.append(kwargs["session_id"])
+        kwargs["usage"].input_tokens += 10
+        return next(replies), kwargs["usage"]
+
+    monkeypatch.setattr(simulated, "call_judge", fake)
+    case = CaseView(
+        case_ref=1,
+        case_id="sim",
+        content_hash="h",
+        input={"question": "hi"},
+        conversation={"user": {"mode": "simulated", "goal": "fix my order"}, "max_turns": 4},
+    )
+    setup = SimulatorSetup(
+        judge=JudgeSettings(base_url="http://judge.test/v1", model="m"),
+        api_key="k",
+        settings=None,
+        cost_map={"m": {"input_cost_per_token": 1e-3, "output_cost_per_token": 0}},
+    )
+    task = lambda messages: f"a{len(messages)}"  # noqa: E731
+    outcome = await run_case(
+        task,
+        inspect_task(task),
+        blob=None,
+        case=case,
+        repetition=1,
+        exp_id=7,
+        model=None,
+        provider=traced()[0],
+        simulator=setup,
+    )
+    assert outcome.status == "completed"
+    assert outcome.answer == "a3"
+    assert outcome.conversation is not None
+    assert outcome.conversation["ended_by"] == "user_done"
+    assert outcome.conversation["simulator"]["calls"] == 2
+    assert outcome.conversation["simulator"]["cost_usd"] == pytest.approx(0.02)
+    assert sessions == [outcome.session_id, outcome.session_id]

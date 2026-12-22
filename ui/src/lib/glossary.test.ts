@@ -24,6 +24,7 @@ const GAUGE_NAMES = [
   "gauge_cached_tokens",
   "gauge_agent_cost_usd",
   "gauge_judge_cost_usd",
+  "gauge_simulator_cost_usd",
   "gauge_total_tool_calls",
   "gauge_errored_tool_calls",
   "gauge_subagents",

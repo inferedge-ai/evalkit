@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 
 from evalkit.contracts.cases import Case
 from evalkit.core.access import WorkspaceRef
-from evalkit.core.importer import import_dataset, incoming_case, load_files
+from evalkit.core.importer import import_dataset, incoming_case, load_files, turn_limit_findings
 from evalkit.core.review import CaseEventKind, CaseReview, CaseState, CaseVersion
 from evalkit.db import models
 from evalkit.db.cases import current_cases, find_dataset_row, tag_counts
@@ -650,3 +650,16 @@ def test_incoming_case_carries_the_conversation_without_defaults():
     assert (
         incoming_case(Case(id="p", input={"question": "q"}), "a.yaml", [], []).conversation is None
     )
+
+
+def test_cases_built_in_code_are_checked_for_max_turns():
+    case = Case.model_validate(
+        {
+            "id": "sim",
+            "input": {"question": "Hi"},
+            "conversation": {"user": {"mode": "simulated", "goal": "refund"}},
+        }
+    )
+    findings = turn_limit_findings([case, Case(id="p", input={"question": "q"})])
+    assert [(f.code, f.case_id) for f in findings] == [("E-SCHEMA", "sim")]
+    assert "needs max_turns" in findings[0].message

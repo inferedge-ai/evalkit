@@ -34,6 +34,7 @@ from evalkit.db.session import make_session_factory, tenant_session
 from evalkit.db.store import PgStore
 from evalkit.sdk import (
     RunResult,
+    Simulator,
     aevaluate_experiment,
     arun_experiment,
     evaluator,
@@ -605,6 +606,23 @@ async def test_only_a_base_url_judge_needs_a_local_key_and_names_it_before_any_t
     await aevaluate_experiment(
         experiment_id=keyed.experiment_id, judge=JudgeSettings(**own, api_key="jk")
     )
+
+
+async def test_run_experiment_records_simulator(env):
+    srv, blob, provider = env
+    common = {
+        "dataset": "finance",
+        "workspace": "canonical",
+        "agent": "pushed",
+        "task": lambda q: RunResult(answer="ok", trajectory=DEFAULT_TRAJECTORY),
+        "tracer_provider": provider,
+    }
+    simulator = Simulator(model="user-model", temperature=0.2, seed=5)
+    result = await arun_experiment(**common, simulator=simulator)
+    exp, _ = await srv.experiment(result.experiment_id)
+    assert exp.config.simulator == simulator
+    with pytest.raises(ValueError, match="resumed one keeps its own"):
+        await arun_experiment(**common, simulator=simulator, resume=result.experiment_id)
 
 
 async def test_dry_run_applies_case_ids_and_tags(env):

@@ -27,7 +27,7 @@ from pydantic import (
     model_validator,
 )
 
-from evalkit.contracts.conversation import MAX_TURNS, ConversationSpec
+from evalkit.contracts.conversation import MAX_TURNS, ConversationSpec, turn_limit_problem
 
 AnswerRubricType = Literal[
     "factual_retrieval",
@@ -596,6 +596,12 @@ def load_cases_from_yaml(path: Path) -> tuple[list[Case], list[Overlay]]:
         for item in case_items
         if (case := _check(Case, item, "id", problems)) is not None
     ]
+    problems.extend(
+        SchemaProblem(case.id, [problem])
+        for case in cases
+        if case.conversation is not None
+        and (problem := turn_limit_problem(case.conversation)) is not None
+    )
     default_agents = defaults.agents
     overlays = [
         overlay

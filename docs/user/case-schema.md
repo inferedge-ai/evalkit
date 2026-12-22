@@ -64,8 +64,12 @@ A case with a `conversation` block is a conversation: evalkit plays the user and
 
 `input.question` is always the user's first message. `conversation.user.mode` says who plays the user after that:
 
-- `scripted`: evalkit sends `input.question`, then each message in `conversation.user.turns`, in order, and records each reply. `max_turns` caps the number of user messages, `input.question` included, and turns past it are not sent; `defaults.max_turns` sets it for every scripted case of a suite that leaves it out.
+- `scripted`: evalkit sends `input.question`, then each message in `conversation.user.turns`, in order, and records each reply. `max_turns` caps the number of user messages, `input.question` included, and turns past it are not sent; `defaults.max_turns` sets it for every scripted, simulated or hybrid case of a suite that leaves it out.
 - `golden`: a fixed conversation in `conversation.history` comes first, alternating user and assistant turns and ending with an assistant turn. The agent answers `input.question` once, and only that reply is the agent's.
+- `simulated`: after `input.question`, an LLM plays the user from a hidden scenario until it is done or `max_turns` is reached. The scenario is `conversation.user.goal` (required: what the user wants), `persona` (who they are and how they talk), `known` (facts they give when asked, keyed by a snake_case name, at most one new fact per message), `unknown` (things they answer "I don't know" to), `constraints` (rules they hold to) and `difficulty` (`cooperative`, `normal` or `hard`: how terse they are and how much they push back). `conversation.success_condition` says when the conversation is over from the user's side.
+- `hybrid`: like `simulated`, but evalkit first sends `input.question` and each message in `conversation.user.turns`, and the LLM takes over after them.
+
+`simulated` and `hybrid` cases need `max_turns`, on the case or from `defaults.max_turns`; in a `hybrid` case it must be larger than the scripted messages, `input.question` included, so the simulated user gets at least one turn. The scenario fields and `success_condition` are refused in `scripted` and `golden` cases. Without `success_condition` the simulated user has no stated end point, so runs can go on to `max_turns`; `evalkit lint` warns `W-SIM-NO-STOP`.
 
 ```yaml
 - id: refund-scripted
@@ -89,6 +93,20 @@ A case with a `conversation` block is a conversation: evalkit plays the user and
     history:
       - {role: user, content: "Hi, my order 123 arrived broken."}
       - {role: assistant, content: "Sorry about that. I can send a replacement."}
+
+- id: refund-simulated
+  input:
+    question: "Hi, my order arrived broken."
+  conversation:
+    user:
+      mode: simulated
+      persona: "A busy shop owner who writes short messages."
+      goal: "Get a refund, not a replacement, for the broken order."
+      known: {order_number: "123"}
+      unknown: ["the courier's name"]
+      difficulty: hard
+    max_turns: 6
+    success_condition: "The agent confirms a refund for order 123."
 ```
 
 The evaluators are the same as for any other case. The ones under `evaluators.output` read the agent's last reply; the ones under `evaluators.trajectory` read the trajectory of the whole conversation.

@@ -7,8 +7,8 @@ from evalkit.contracts.atif import Trajectory, TrajectoryValidationError, valida
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import RunStatus
 from evalkit.core.conversation.loop import ConversationOutcome, drive_conversation
-from evalkit.core.conversation.players import player_for
 from evalkit.core.conversation.record import ConversationState, conversation_record
+from evalkit.core.conversation.simulated import SimulatorSetup
 from evalkit.core.conversation.trajectory_merge import (
     TurnMark,
     TurnTrajectory,
@@ -16,6 +16,7 @@ from evalkit.core.conversation.trajectory_merge import (
     merge_turns,
 )
 from evalkit.core.conversation.transport import TurnReply, TurnRequest
+from evalkit.core.conversation.users import player_for
 from evalkit.sdk.outcome import Outcome
 
 TurnCall = Callable[[list[dict[str, str]], int], Awaitable[Outcome]]
@@ -51,12 +52,14 @@ async def converse(
     session: str,
     started: datetime,
     session_trajectory: bool = False,
+    simulator: SimulatorSetup | None = None,
 ) -> Outcome:
     transport = SdkTransport(call)
     state = ConversationState()
+    player = player_for(spec, case_input, simulator, session_id=lambda: session)
     result = await drive_conversation(
         transport,
-        player_for(spec, case_input),
+        player,
         spec,
         state=state,
         conversation_timeout_s=None,
@@ -71,7 +74,11 @@ async def converse(
         for turn, user in zip(turns, users, strict=False)
     ]
     record = conversation_record(
-        spec, state, ended_by=result.ended_by, session_id=outcome.session_id
+        spec,
+        state,
+        ended_by=result.ended_by,
+        session_id=outcome.session_id,
+        simulator=player.record(simulator.cost_map) if simulator else None,
     )
     outcome.conversation = record.model_dump(mode="json")
     return outcome

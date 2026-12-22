@@ -10,8 +10,9 @@ from evalkit.contracts.enums import RunStatus, TrajectoryStatus
 from evalkit.contracts.harness import Capabilities, FileRef, RunMetadata
 from evalkit.core.conversation.harness_transport import HarnessTransport
 from evalkit.core.conversation.loop import drive_conversation
-from evalkit.core.conversation.players import player_for
 from evalkit.core.conversation.record import ConversationState, conversation_record
+from evalkit.core.conversation.simulated import SimulatorSetup
+from evalkit.core.conversation.users import player_for
 from evalkit.core.harness import HarnessClient
 
 
@@ -41,6 +42,7 @@ async def converse_on_harness(
     file_refs: list[FileRef] | None,
     model: str | None,
     metadata: RunMetadata,
+    simulator: SimulatorSetup | None = None,
 ) -> HarnessConversation:
     spec = ConversationSpec.model_validate(conversation)
     transport = HarnessTransport(
@@ -54,10 +56,11 @@ async def converse_on_harness(
         conversation_timeout_s=client.agent.settings.conversation_timeout_seconds,
     )
     state = ConversationState()
+    player = player_for(spec, input, simulator, session_id=lambda: transport.session_id)
     # The transport holds the conversation's time budget, so it can stop the
     # running turn and still return what the earlier turns produced.
     result = await drive_conversation(
-        transport, player_for(spec, input), spec, state=state, conversation_timeout_s=None
+        transport, player, spec, state=state, conversation_timeout_s=None
     )
     trajectory, trajectory_status, note = await transport.fetch_trajectory()
     record = conversation_record(
@@ -66,6 +69,7 @@ async def converse_on_harness(
         ended_by="timeout" if transport.timed_out else result.ended_by,
         session_id=transport.session_id,
         notes=transport.notes,
+        simulator=player.record(simulator.cost_map) if simulator else None,
     )
     metrics: dict = {"conversation": record.model_dump(mode="json")}
     last = transport.last_status
