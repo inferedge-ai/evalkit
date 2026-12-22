@@ -285,6 +285,8 @@ Returns:
   {"data": [{"id", "number", "workspace", "dataset", "agent", "created_by", "status",
     "status_error", "repetitions", "started_at", "ended_at", "progress", "scores", ...}],
    "meta": {"count", "total": null, "has_more", "next_offset"?}}
+  `progress.invalid_runs` counts runs whose simulated user or stop judge failed: not \
+scored, not errored; resuming the experiment runs them again.
 
 Errors:
   - `not_found` — unknown workspace.

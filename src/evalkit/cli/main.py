@@ -1177,6 +1177,8 @@ def _progress_text(progress: dict) -> str:
         parts.append(f"{progress['errored']} errored")
     if progress.get("partly_errored"):
         parts.append(f"{progress['partly_errored']} partly errored")
+    if invalid := progress.get("invalid_runs"):
+        parts.append(f"{invalid} {'run' if invalid == 1 else 'runs'} invalid")
     return ", ".join(parts)
 
 
@@ -1186,6 +1188,8 @@ def _describe_errored(progress: dict) -> str:
         parts.append(f"{progress['errored']} of {progress['total']} cases errored")
     if progress.get("partly_errored"):
         parts.append(f"{progress['partly_errored']} of {progress['total']} cases partly errored")
+    if invalid := progress.get("invalid_runs"):
+        parts.append(f"{invalid} {'run' if invalid == 1 else 'runs'} invalid")
     return ", ".join(parts)
 
 

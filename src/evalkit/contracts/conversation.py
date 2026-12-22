@@ -82,7 +82,20 @@ class ConversationSpec(BaseModel):
     success_condition: ScenarioText | None = Field(
         default=None,
         description="Simulated and hybrid modes: when the conversation is over from the user's "
-        "side.",
+        "side. A judge checks it after each agent reply and ends the conversation once it holds.",
+    )
+    stop_on_stuck: bool = Field(
+        default=False,
+        description="End the conversation as soon as a judge finds the agent failed the user "
+        "message it was just given. Leave it off for cases that test recovering from a "
+        "mistake.",
+    )
+    expect: dict[Annotated[int, Field(ge=1)], ScenarioText] = Field(
+        default_factory=dict,
+        json_schema_extra={"propertyNames": {"pattern": "^[1-9][0-9]*$"}},
+        description="What the agent's reply to scripted user message N must do, keyed by N "
+        "(1 is input.question). A reply that does not ends the conversation. The reply to "
+        "the last message sent is not checked: nothing would follow it.",
     )
 
     @model_validator(mode="after")
@@ -92,10 +105,13 @@ class ConversationSpec(BaseModel):
             raise ValueError("conversation.history is for golden mode")
         if mode == "golden":
             _check_golden(self)
+            _check_no_stop_checks(self)
         elif mode in SIMULATED_MODES:
             _check_simulated(self)
         else:
             _check_no_scenario(self)
+        if mode != "golden":
+            _check_expect_turns(self)
         return self
 
 
@@ -146,6 +162,34 @@ def _check_simulated(spec: ConversationSpec) -> None:
             "simulated user takes over"
         )
     if spec.max_turns is not None and (problem := turn_limit_problem(spec)):
+        raise ValueError(problem)
+
+
+def _check_no_stop_checks(spec: ConversationSpec) -> None:
+    if spec.stop_on_stuck or spec.expect:
+        raise ValueError(
+            "golden mode generates one reply, so it takes no conversation.stop_on_stuck or "
+            "conversation.expect"
+        )
+
+
+def expect_problem(spec: ConversationSpec) -> str | None:
+    """Checked again once suite defaults are applied, since max_turns can come from them."""
+    scripted = 1 + len(spec.user.turns)
+    if spec.max_turns is not None:
+        scripted = min(scripted, spec.max_turns)
+    outside = sorted(turn for turn in spec.expect if turn > scripted)
+    if not outside:
+        return None
+    listed = ", ".join(str(turn) for turn in outside)
+    return (
+        f"conversation.expect names user message {listed}, but only messages 1 to "
+        f"{scripted} are scripted and sent (1 is input.question)"
+    )
+
+
+def _check_expect_turns(spec: ConversationSpec) -> None:
+    if problem := expect_problem(spec):
         raise ValueError(problem)
 
 

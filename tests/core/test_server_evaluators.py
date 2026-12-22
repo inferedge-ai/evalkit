@@ -15,7 +15,7 @@ from evalkit.core.judge import JudgeUsage
 from evalkit.core.runner import (
     ExperimentRequest,
     MissingJudgeKey,
-    NeedsOwnSimulatorJudge,
+    NeedsOwnConversationJudge,
     NoJudge,
     evaluate_experiment,
     harness_capabilities,
@@ -26,8 +26,8 @@ from evalkit.core.server_evaluators import (
     ExtensionEvaluatorInfo,
     Location,
     ServerScore,
+    judges_conversations,
     resolve_location,
-    simulates,
 )
 from evalkit.core.workspace import parse_slug
 from evalkit.store.base import ScoreRow
@@ -198,7 +198,7 @@ async def test_prepare_refuses_provider_judge_for_local_simulated_cases(
     tmp_path, stub_judges, session_factory, mode
 ):
     env = await seed_env(session_factory, tmp_path)
-    with pytest.raises(NeedsOwnSimulatorJudge, match="--judge-base-url"):
+    with pytest.raises(NeedsOwnConversationJudge, match="--judge-base-url"):
         await prepare_simulated(
             env, PROVIDER, server_driven=False, cases=[simulated_case(mode=mode)]
         )
@@ -234,6 +234,43 @@ async def test_prepare_needs_no_judge_for_a_scripted_case(tmp_path, stub_judges,
     assert exp.config.judge is None
 
 
+def stop_checked_case(extra):
+    return Case.model_validate(
+        {
+            "id": "stop-1",
+            "input": {"question": "Hi"},
+            "conversation": {
+                "user": {"mode": "scripted", "turns": ["And then?", "Thanks"]},
+                **extra,
+            },
+            "evaluators": {},
+        }
+    )
+
+
+STOP_CHECKS = [{"stop_on_stuck": True}, {"expect": {1: "Greets the user"}}]
+
+
+@pytest.mark.parametrize("extra", STOP_CHECKS)
+async def test_prepare_refuses_provider_judge_for_local_stop_checked_cases(
+    tmp_path, stub_judges, session_factory, extra
+):
+    env = await seed_env(session_factory, tmp_path)
+    with pytest.raises(NeedsOwnConversationJudge, match="--judge-base-url"):
+        await prepare_simulated(
+            env, PROVIDER, server_driven=False, cases=[stop_checked_case(extra)]
+        )
+
+
+@pytest.mark.parametrize("extra", STOP_CHECKS)
+async def test_prepare_needs_a_judge_for_stop_checked_cases(
+    tmp_path, stub_judges, session_factory, extra
+):
+    env = await seed_env(session_factory, tmp_path)
+    with pytest.raises(NoJudge):
+        await prepare_simulated(env, None, server_driven=False, cases=[stop_checked_case(extra)])
+
+
 async def test_prepare_allows_provider_judge_when_server_driven(
     tmp_path, stub_judges, session_factory
 ):
@@ -258,19 +295,32 @@ async def test_simulated_case_needs_a_judge(tmp_path, stub_judges, session_facto
         await prepare_simulated(env, None, server_driven=True)
 
 
-def test_simulates_only_for_simulated_and_hybrid_users():
+def test_judges_conversations_with_a_simulated_user_or_stop_checks():
     views = {
         mode: SimpleNamespace(conversation={"user": {"mode": mode}})
         for mode in ("scripted", "simulated", "hybrid")
     }
-    assert not simulates([views["scripted"], SimpleNamespace(conversation=None)])
-    assert simulates([views["scripted"], views["simulated"]])
-    assert simulates([views["hybrid"]])
+    assert not judges_conversations([views["scripted"], SimpleNamespace(conversation=None)])
+    assert judges_conversations([views["scripted"], views["simulated"]])
+    assert judges_conversations([views["hybrid"]])
+    for extra in ({"stop_on_stuck": True}, {"expect": {2: "Finds the order"}}):
+        case = SimpleNamespace(conversation={"user": {"mode": "scripted"}, **extra})
+        assert judges_conversations([case])
+    stopless = {"user": {"mode": "scripted"}, "stop_on_stuck": False, "expect": {}}
+    assert not judges_conversations([SimpleNamespace(conversation=stopless)])
 
 
 @pytest.mark.parametrize("plays_user", [True, False])
-def test_judge_key_for_simulated_cases_only_when_playing_the_user(plays_user):
-    cases = [SimpleNamespace(conversation={"user": {"mode": "simulated"}}, effective_evaluators={})]
+@pytest.mark.parametrize(
+    "conversation",
+    [
+        {"user": {"mode": "simulated"}},
+        {"user": {"mode": "scripted"}, "stop_on_stuck": True},
+        {"user": {"mode": "scripted"}, "expect": {1: "Greets the user"}},
+    ],
+)
+def test_judge_key_for_judged_conversations_only_when_playing_the_user(plays_user, conversation):
+    cases = [SimpleNamespace(conversation=conversation, effective_evaluators={})]
     if plays_user:
         with pytest.raises(MissingJudgeKey, match=JUDGE_URL):
             judge_key_for(BYOK, None, cases, plays_user=True)

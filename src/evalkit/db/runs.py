@@ -441,18 +441,36 @@ async def run_details(session: AsyncSession, exp_id: int) -> list[RunDetail]:
 
 
 FINISHED = frozenset(
-    {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.TIMEOUT, RunStatus.CANCELLED}
+    {
+        RunStatus.COMPLETED,
+        RunStatus.FAILED,
+        RunStatus.TIMEOUT,
+        RunStatus.CANCELLED,
+        RunStatus.INVALID,
+    }
 )
 
 
+def is_invalid_run() -> ColumnElement[bool]:
+    return models.AgentRun.status == RunStatus.INVALID.value
+
+
 def is_scorable_run() -> ColumnElement[bool]:
-    return models.AgentRun.output.is_not(None) | (
-        (models.AgentRun.status == RunStatus.COMPLETED.value) & models.AgentRun.answer.is_not(None)
+    return ~is_invalid_run() & (
+        models.AgentRun.output.is_not(None)
+        | (
+            (models.AgentRun.status == RunStatus.COMPLETED.value)
+            & models.AgentRun.answer.is_not(None)
+        )
     )
 
 
 def is_errored_run() -> ColumnElement[bool]:
-    return models.AgentRun.status.in_([s.value for s in FINISHED]) & ~is_scorable_run()
+    return (
+        models.AgentRun.status.in_([s.value for s in FINISHED])
+        & ~is_invalid_run()
+        & ~is_scorable_run()
+    )
 
 
 class AgentRunItem(BaseModel):

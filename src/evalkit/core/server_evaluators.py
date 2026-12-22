@@ -82,10 +82,14 @@ def judging_extension_evaluators(
     )
 
 
-def simulates(cases: Iterable[CaseView]) -> bool:
-    return any(
-        (case.conversation or {}).get("user", {}).get("mode") in SIMULATED_MODES for case in cases
-    )
+def judges_conversations(cases: Iterable[CaseView]) -> bool:
+    return any(_judged(case.conversation) for case in cases if case.conversation)
+
+
+def _judged(conversation: dict) -> bool:
+    if conversation.get("user", {}).get("mode") in SIMULATED_MODES:
+        return True
+    return bool(conversation.get("stop_on_stuck") or conversation.get("expect"))
 
 
 def needs_judge(

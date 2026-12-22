@@ -57,7 +57,7 @@ from evalkit.core.runner import (
     resolve_simulator,
     run_leased,
 )
-from evalkit.core.server_evaluators import simulates
+from evalkit.core.server_evaluators import judges_conversations
 from evalkit.core.traces.check import render_check
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE, TASK_SESSION_ATTRIBUTE
 from evalkit.core.traces.poll import PollBudget, choose_poll_budget, poll_trajectory
@@ -122,7 +122,8 @@ class RunSummary(BaseModel):
     Attributes:
         case_id: The case.
         repetition: 1 for the first repetition, 2 for the second, and so on.
-        status: `completed`, `failed`, `cancelled` or `timeout`.
+        status: `completed`, `failed`, `cancelled`, `timeout` or `invalid` (a
+            conversation whose simulated user or stop judge failed: not scored).
         trajectory_status: `valid`, `partial`, `invalid` or `unavailable`, or `None`
             when no trajectory was read.
         session_id: The session the run's spans belong to.
@@ -600,10 +601,10 @@ async def _dry_run(
     agent_ref = definition.reference
     store = HttpStore(api)
     cases = await store.cases_for(slug(dataset_ref), selection, agent=slug(agent_ref))
-    played = sorted(case.case_id for case in cases if simulates([case]))
+    played = sorted(case.case_id for case in cases if judges_conversations([case]))
     if played:
         progress(
-            f"dry run skips {', '.join(played)}: a simulated user needs the experiment's judge"
+            f"dry run skips {', '.join(played)}: their conversations need the experiment's judge"
         )
         cases = [case for case in cases if case.case_id not in played]
     check_inputs(slug(agent_ref), sdk_capabilities(definition), cases)
@@ -1049,9 +1050,9 @@ def run_experiment(
             default judge. `Judge(provider=...)` names an LLM provider configured on
             the server: they run on the server with its stored key.
             `Judge(base_url=..., api_key=...)` brings your own judge: they run on this
-            machine. The key is never stored. A dataset with simulated or hybrid
-            conversation cases needs `Judge(base_url=..., api_key=...)`: the simulated
-            user is played from this machine.
+            machine. The key is never stored. A dataset with conversation cases where a
+            judge plays the user or checks each turn needs
+            `Judge(base_url=..., api_key=...)`: that judge is called from this machine.
         simulator: How the simulated user is played, as `Simulator(model=...,
             temperature=..., seed=...)`. Defaults to the judge's settings. Only for a
             new experiment: a resumed one keeps its own.

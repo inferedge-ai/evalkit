@@ -144,8 +144,26 @@
             }
           ],
           "default": null,
-          "description": "Simulated and hybrid modes: when the conversation is over from the user's side.",
+          "description": "Simulated and hybrid modes: when the conversation is over from the user's side. A judge checks it after each agent reply and ends the conversation once it holds.",
           "title": "Success Condition"
+        },
+        "stop_on_stuck": {
+          "default": false,
+          "description": "End the conversation as soon as a judge finds the agent failed the user message it was just given. Leave it off for cases that test recovering from a mistake.",
+          "title": "Stop On Stuck",
+          "type": "boolean"
+        },
+        "expect": {
+          "additionalProperties": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "description": "What the agent's reply to scripted user message N must do, keyed by N (1 is input.question). A reply that does not ends the conversation. The reply to the last message sent is not checked: nothing would follow it.",
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "title": "Expect",
+          "type": "object"
         }
       },
       "required": [

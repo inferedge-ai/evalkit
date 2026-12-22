@@ -182,6 +182,7 @@ async def test_experiment_lifecycle_and_scorecard(api):
         "evaluated": 2,
         "errored": 0,
         "partly_errored": 0,
+        "invalid_runs": 0,
     }
     assert status["case_states"] == {"case-1": "evaluated", "case-2": "evaluated"}
     exp_id = status["id"]

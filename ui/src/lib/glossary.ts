@@ -53,8 +53,8 @@ export const GLOSSARY: Record<string, string> = {
   gauge_agent_cost_usd:
     "Estimated cost of the agent's own LLM usage, priced from its token usage.",
   gauge_judge_cost_usd: "evalkit's own judge spend scoring this run.",
-  gauge_simulator_cost_usd:
-    "evalkit's own spend playing the simulated user in this conversation.",
+  gauge_conversation_judge_cost_usd:
+    "evalkit's own judge spend running this conversation: playing the simulated user and checking each turn.",
   gauge_total_tool_calls: "Tool calls the agent made during the run.",
   gauge_errored_tool_calls: "Tool calls whose result came back as an error.",
   gauge_subagents: "Subagent trajectories the run spawned.",

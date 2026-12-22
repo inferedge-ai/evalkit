@@ -53,7 +53,7 @@ Prints the scorecard, then `link: <url>`, the experiment's page in the web UI.
 - `resume` (`int | None`): An experiment id to resume: runs only the cases it has not finished.
 - `dry_run` (`bool | int`): `True` runs one case without creating an experiment and prints the answer and what the server made of the session; an int runs that many.
 - `trajectory_wait_seconds` (`int | None`): How long to wait for a run's spans to settle into a trajectory. Defaults to the agent's setting.
-- `judge` (`Judge | None`): The judge for LLM-graded built-in evaluators. Defaults to the server's default judge. `Judge(provider=...)` names an LLM provider configured on the server: they run on the server with its stored key. `Judge(base_url=..., api_key=...)` brings your own judge: they run on this machine. The key is never stored. A dataset with simulated or hybrid conversation cases needs `Judge(base_url=..., api_key=...)`: the simulated user is played from this machine.
+- `judge` (`Judge | None`): The judge for LLM-graded built-in evaluators. Defaults to the server's default judge. `Judge(provider=...)` names an LLM provider configured on the server: they run on the server with its stored key. `Judge(base_url=..., api_key=...)` brings your own judge: they run on this machine. The key is never stored. A dataset with conversation cases where a judge plays the user or checks each turn needs `Judge(base_url=..., api_key=...)`: that judge is called from this machine.
 - `simulator` (`Simulator | None`): How the simulated user is played, as `Simulator(model=..., temperature=..., seed=...)`. Defaults to the judge's settings. Only for a new experiment: a resumed one keeps its own.
 - `evaluation_concurrency` (`int`): How many runs are scored at once.
 
@@ -427,7 +427,7 @@ One run of an experiment.
 
 - `case_id` (`str`): The case.
 - `repetition` (`int`): 1 for the first repetition, 2 for the second, and so on.
-- `status` (`str`): `completed`, `failed`, `cancelled` or `timeout`.
+- `status` (`str`): `completed`, `failed`, `cancelled`, `timeout` or `invalid` (a conversation whose simulated user or stop judge failed: not scored).
 - `trajectory_status` (`str | None`): `valid`, `partial`, `invalid` or `unavailable`, or `None` when no trajectory was read.
 - `session_id` (`str | None`): The session the run's spans belong to.
 - `trajectory_note` (`str | None`): Why the trajectory is partial or unavailable, or a note on a valid one whose mapping read no LLM or tool steps; `None` otherwise.

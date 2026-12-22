@@ -10,7 +10,9 @@ export function columnShown(report: Report, col: string): boolean {
 
 export function describeErroredRuns(row: CaseRow): string | null {
   if (row.errored_runs === 0) return null;
-  return row.errored_runs >= row.repetitions ? "errored" : "partly errored";
+  return row.errored_runs >= row.repetitions - (row.invalid_runs ?? 0)
+    ? "errored"
+    : "partly errored";
 }
 
 export function rowFailing(row: CaseRow): boolean {

@@ -70,6 +70,7 @@ def test_flow_06_shared_run_lives_in_the_shared_workspace(cli):
             "evaluated": 1,
             "errored": 0,
             "partly_errored": 0,
+            "invalid_runs": 0,
         }
         assert len(alice.get(f"/api/experiments/{exp_id}/runs").json()) == 2
         ui = alice.post(
@@ -259,6 +260,7 @@ def test_flow_06_resume_reruns_only_missing_runs_and_reevaluate_keeps_scores(cli
             "evaluated": 2,
             "errored": 2,
             "partly_errored": 0,
+            "invalid_runs": 0,
         }
         first = alice.get(f"/api/experiments/{exp_id}/runs").json()
         assert all(r["agent_run"]["status"] == "failed" for r in first)

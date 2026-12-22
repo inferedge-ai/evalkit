@@ -312,6 +312,7 @@ class AggregateRows(BaseModel):
     run_errors: list[tuple[str, str]]
     repetitions_seen: dict[str, int]
     errored_runs: dict[str, int] = Field(default_factory=dict)
+    invalid_runs: dict[str, int] = Field(default_factory=dict)
     selected_cases: int = 0
     sources: dict[str, str]
 
@@ -325,6 +326,7 @@ class Progress(BaseModel):
     evaluated: int
     errored: int = 0
     partly_errored: int = 0
+    invalid_runs: int = 0
 
 
 class HistoryPoint(BaseModel):

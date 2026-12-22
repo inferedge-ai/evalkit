@@ -155,7 +155,28 @@ def _conversation_findings(case: Case) -> list[Finding]:
         )
     findings.extend(_script_findings(case))
     findings.extend(_simulated_findings(case))
+    findings.extend(_expect_findings(case))
     return findings
+
+
+def _expect_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if conversation is None or conversation.user.mode != "scripted" or not conversation.expect:
+        return []
+    last = 1 + len(conversation.user.turns)
+    if conversation.max_turns is not None:
+        last = min(last, conversation.max_turns)
+    if min(conversation.expect) < last:
+        return []
+    return [
+        _finding(
+            "warning",
+            "W-CONVERSATION-EXPECT-LAST-TURN",
+            case,
+            "conversation.expect only checks the last turn, which ends the conversation anyway; "
+            "put what the final reply must do in evaluators.output",
+        )
+    ]
 
 
 def _simulated_findings(case: Case) -> list[Finding]:

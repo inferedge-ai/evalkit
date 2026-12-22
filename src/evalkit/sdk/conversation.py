@@ -9,6 +9,7 @@ from evalkit.contracts.enums import RunStatus
 from evalkit.core.conversation.loop import ConversationOutcome, drive_conversation
 from evalkit.core.conversation.record import ConversationState, conversation_record
 from evalkit.core.conversation.simulated import SimulatorSetup
+from evalkit.core.conversation.stop_judge import stop_judge_for
 from evalkit.core.conversation.trajectory_merge import (
     TurnMark,
     TurnTrajectory,
@@ -57,14 +58,17 @@ async def converse(
     transport = SdkTransport(call)
     state = ConversationState()
     player = player_for(spec, case_input, simulator, session_id=lambda: session)
+    checker = stop_judge_for(spec, simulator, session_id=lambda: session)
     result = await drive_conversation(
         transport,
         player,
         spec,
         state=state,
         conversation_timeout_s=None,
+        stop_check=checker,
     )
     turns = transport.outcomes
+    costs = simulator.cost_map if simulator else {}
     users = [m.content for m in result.messages if m.role == "user"][len(spec.history) // 2 :]
     outcome = _combined(
         result, turns, session=session, started=started, session_trajectory=session_trajectory
@@ -84,8 +88,10 @@ async def converse(
         state,
         ended_by=result.ended_by,
         session_id=outcome.session_id,
+        reason=result.reason,
         notes=player.notes,
-        simulator=player.record(simulator.cost_map) if simulator else None,
+        simulator=player.record(costs) or None,
+        stop_judge=checker.record(costs) if checker else None,
     )
     outcome.conversation = record.model_dump(mode="json")
     return outcome

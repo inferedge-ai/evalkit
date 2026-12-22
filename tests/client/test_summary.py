@@ -182,6 +182,27 @@ def test_summary_reports_a_case_with_one_errored_repetition_as_partly_errored():
     assert "  content        1.00" in lines
 
 
+def test_summary_counts_invalid_runs():
+    report = {
+        **REPORT,
+        "buckets": {"content": 1.0},
+        "selected_cases": 2,
+        "invalid_runs": 1,
+        "total_runs": 4,
+        "cases": [_case("a", 1.0), _case("b", 1.0)],
+    }
+    lines = summary_lines(report)
+    assert (
+        "cases: 2, 1 of 4 runs invalid (evalkit's judge failed playing the user or checking"
+        " a turn; not scored, resume the experiment to run them again)"
+    ) in lines
+
+
+def test_summary_counts_invalid_runs_without_a_total():
+    report = {**REPORT, "invalid_runs": 1, "cases": [_case("a", 1.0)]}
+    assert any(line.startswith("cases: 1, 1 run invalid (") for line in summary_lines(report))
+
+
 def test_summary_counts_coverage_against_the_selected_cases():
     report = {
         **REPORT,
