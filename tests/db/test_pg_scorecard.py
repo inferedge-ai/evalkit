@@ -161,6 +161,7 @@ EXPECTED = {
             "errors": {},
             "run_errors": [],
             "errored_runs": 0,
+            "invalid_runs": 0,
             "repetitions": 2,
             "overall": pytest.approx(1.6 / 3),
             "baseline_overall": 0.2,
@@ -173,6 +174,7 @@ EXPECTED = {
             "errors": {"broken": "500 from evaluator"},
             "run_errors": ["harness crashed"],
             "errored_runs": 1,
+            "invalid_runs": 0,
             "repetitions": 2,
             "overall": 1.0,
             "baseline_overall": 1.0,
@@ -290,11 +292,42 @@ async def test_errored_follows_the_run_status_and_answer(
     assert ("q-3" in scored) == (finished and not errored)
 
 
-DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE = (
+async def test_an_invalid_run_is_neither_scored_nor_errored(session_factory, experiments):
+    current, _ = experiments
+    run = run_record(
+        RunStatus.INVALID, answer="half", output={"total": 1}, error="simulated user failed"
+    )
+    async with session_factory() as s:
+        await record_run(s, current, "q-3", 1, run, None)
+        report = assemble_report(await aggregate(s, current))
+        scored = {r.case.case_id for r in await runs_to_score(s, current, force=True)}
+        counted = await progress(s, current)
+    assert (report.errored_cases, counted.errored) == (0, 0)
+    assert (report.invalid_runs, counted.invalid_runs) == (1, 1)
+    assert report.total_runs == 5
+    assert "q-3" not in scored
+
+
+async def test_a_case_whose_other_runs_errored_is_errored(session_factory, experiments):
+    current, _ = experiments
+    invalid = run_record(RunStatus.INVALID, error="stop judge failed")
+    async with session_factory() as s:
+        await record_run(s, current, "q-3", 1, run_record(RunStatus.FAILED, error="boom"), None)
+        await record_run(s, current, "q-3", 2, invalid, None)
+        report = assemble_report(await aggregate(s, current))
+        counted = await progress(s, current)
+    assert (report.errored_cases, report.invalid_runs) == (1, 1)
+    q3 = next(row for row in report.cases if row.case_id == "q-3")
+    assert (q3.errored_runs, q3.invalid_runs, q3.run_errors) == (1, 1, ["boom"])
+    assert (counted.errored, counted.partly_errored, counted.invalid_runs) == (1, 1, 1)
+
+
+DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE, INVALID = (
     RunFacts(finished=True, scorable=True, evaluated=True),
     RunFacts(finished=True, scorable=True, evaluated=False),
     RunFacts(finished=True, scorable=False, evaluated=False),
     RunFacts(finished=False, scorable=True, evaluated=False),
+    RunFacts(finished=True, scorable=False, evaluated=False, invalid=True),
 )
 
 
@@ -309,6 +342,8 @@ DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE = (
         (2, [DONE, FAILED_NO_OUTPUT], "evaluated"),
         (2, [FAILED_NO_OUTPUT, FAILED_NO_OUTPUT], "evaluated"),
         (2, [DONE, DONE], "evaluated"),
+        (1, [INVALID], "ran"),
+        (2, [DONE, INVALID], "ran"),
     ],
 )
 def test_case_state_table(repetitions, runs, state):

@@ -75,6 +75,7 @@ async def test_workspace_agent_creates_record_without_running(api):
         "evaluated": 0,
         "errored": 0,
         "partly_errored": 0,
+        "invalid_runs": 0,
     }
     assert summary["can_change"] is True and summary["server_may_drive"] is False
     agents = {a["slug"]: a for a in (await client.get("/api/agents")).json()}

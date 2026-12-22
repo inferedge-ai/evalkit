@@ -325,3 +325,29 @@ def test_simulated_with_success_condition_does_not_warn():
         "success_condition": "a refund is offered",
     }
     assert codes(run_lint([chat_case(spec)])) == []
+
+
+@pytest.mark.parametrize(
+    ("spec", "warns"),
+    [
+        ({"user": {"mode": "scripted", "turns": ["a"]}, "expect": {2: "x"}}, True),
+        (
+            {"user": {"mode": "scripted", "turns": ["a", "b"]}, "max_turns": 2, "expect": {2: "x"}},
+            True,
+        ),
+        ({"user": {"mode": "scripted", "turns": ["a"]}, "expect": {1: "x", 2: "y"}}, False),
+        ({"user": {"mode": "scripted", "turns": ["a"]}}, False),
+        (
+            {
+                "user": {"mode": "hybrid", "goal": "g", "turns": ["a"]},
+                "max_turns": 4,
+                "success_condition": "done",
+                "expect": {2: "x"},
+            },
+            False,
+        ),
+    ],
+)
+def test_expect_only_on_the_last_turn_warns(spec, warns):
+    found = codes(run_lint([chat_case(spec)]))
+    assert ("W-CONVERSATION-EXPECT-LAST-TURN" in found) is warns

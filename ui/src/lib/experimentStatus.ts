@@ -34,6 +34,7 @@ export const RUN_STATUS_TONE: Record<string, BadgeVariant> = {
   failed: "fail",
   timeout: "fail",
   cancelled: "secondary",
+  invalid: "partial",
 };
 
 export function progressLabel(progress: Progress): string {
@@ -42,6 +43,7 @@ export function progressLabel(progress: Progress): string {
     `${ran}/${total} ran`,
     `${evaluated}/${total} evaluated`,
     ...erroredParts(progress, "errored", "partly errored"),
+    ...invalidParts(progress, false),
   ].join(" · ");
 }
 
@@ -58,10 +60,18 @@ function erroredParts(
   ];
 }
 
+function invalidParts(progress: Progress, short: boolean): string[] {
+  const count = progress.invalid_runs;
+  if (!count) return [];
+  if (short) return [`${count} invalid`];
+  return [`${count} ${count === 1 ? "run" : "runs"} invalid`];
+}
+
 export function shortProgress(progress: Progress): string {
   return [
     `${progress.evaluated}/${progress.total}`,
     ...erroredParts(progress, "err", "part err"),
+    ...invalidParts(progress, true),
   ].join(" · ");
 }
 
@@ -79,6 +89,10 @@ export function erroredNote(report: Report): string | null {
   if (report.partly_errored_cases)
     notes.push(
       `${report.partly_errored_cases} of ${total} cases partly errored: scored only on the runs that completed.`,
+    );
+  if (report.invalid_runs)
+    notes.push(
+      `${report.invalid_runs} of ${report.total_runs} runs invalid: evalkit's judge failed playing the user or checking a turn, so they are not scored or counted against the agent. Resume the experiment to run them again.`,
     );
   return notes.length ? notes.join(" ") : null;
 }

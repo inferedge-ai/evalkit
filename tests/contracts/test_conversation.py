@@ -320,3 +320,77 @@ def test_scenario_text_must_not_be_blank(field):
         spec["user"][field] = "   "
     with pytest.raises(ValidationError):
         ConversationSpec.model_validate(spec)
+
+
+SCRIPTED = {"user": {"mode": "scripted", "turns": ["It is 123.", "Thanks"]}, "max_turns": 3}
+
+
+def test_stop_checks_parse_on_scripted_cases():
+    spec = ConversationSpec.model_validate(
+        {**SCRIPTED, "stop_on_stuck": True, "expect": {2: "The agent finds order 123"}}
+    )
+    assert spec.stop_on_stuck and spec.expect == {2: "The agent finds order 123"}
+
+
+@pytest.mark.parametrize("extra", [{"stop_on_stuck": True}, {"expect": {1: "Asks for the order"}}])
+def test_golden_rejects_stop_on_stuck_and_expect(extra):
+    with pytest.raises(ValidationError, match="golden mode generates one reply"):
+        ConversationSpec.model_validate(
+            {"user": {"mode": "golden"}, "history": GOLDEN_HISTORY, **extra}
+        )
+
+
+@pytest.mark.parametrize(
+    ("spec", "turn"),
+    [
+        (SCRIPTED, 4),
+        ({"user": {"mode": "simulated", "goal": "g"}, "max_turns": 4}, 2),
+        ({"user": {"mode": "hybrid", "goal": "g", "turns": ["a"]}, "max_turns": 4}, 3),
+    ],
+)
+def test_expect_key_outside_script_rejected(spec, turn):
+    with pytest.raises(ValidationError, match=f"names user message {turn}"):
+        ConversationSpec.model_validate({**spec, "expect": {turn: "x"}})
+
+
+def test_expect_keys_start_at_one():
+    with pytest.raises(ValidationError):
+        ConversationSpec.model_validate({**SCRIPTED, "expect": {0: "x"}})
+
+
+def test_expect_on_a_hybrid_script_parses():
+    spec = {"user": {"mode": "hybrid", "goal": "g", "turns": ["a"]}, "max_turns": 4}
+    assert ConversationSpec.model_validate({**spec, "expect": {2: "x"}}).expect == {2: "x"}
+
+
+def test_stop_checks_change_the_hash_and_roundtrip():
+    checked = {**SCRIPTED, "stop_on_stuck": True, "expect": {2: "Finds the order"}}
+    assert content_hash(conversation_case(checked)) != content_hash(conversation_case(SCRIPTED))
+    parsed = ConversationSpec.model_validate(checked)
+    dumped = parsed.model_dump(mode="json", exclude_defaults=True)
+    assert ConversationSpec.model_validate(dumped) == parsed
+
+
+def test_expect_from_yaml_keys(tmp_path):
+    (tmp_path / "c.yaml").write_text(
+        "id: c\ninput: {question: Hi}\nconversation:\n  user: {mode: scripted, turns: [a]}\n"
+        "  expect:\n    2: Finds the order\n",
+        encoding="utf-8",
+    )
+    [case], _ = load_cases_from_yaml(tmp_path / "c.yaml")
+    assert case.conversation is not None and case.conversation.expect == {2: "Finds the order"}
+
+
+def test_expect_key_past_max_turns_rejected():
+    with pytest.raises(ValidationError, match="names user message 3"):
+        ConversationSpec.model_validate({**SCRIPTED, "max_turns": 2, "expect": {3: "x"}})
+
+
+def test_expect_key_past_suite_max_turns_rejected(tmp_path):
+    (tmp_path / "c.yaml").write_text(
+        "defaults: {max_turns: 2}\ncases:\n- id: c\n  input: {question: Hi}\n"
+        "  conversation:\n    user: {mode: scripted, turns: [a, b]}\n    expect: {3: x}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CaseSchemaError, match="names user message 3"):
+        load_cases_from_yaml(tmp_path / "c.yaml")

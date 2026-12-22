@@ -45,7 +45,7 @@ from evalkit.core.runner import (
     ACTIVE,
     ExperimentRequest,
     InvalidCaseInputs,
-    NeedsOwnSimulatorJudge,
+    NeedsOwnConversationJudge,
     NeedsServerJudge,
     NoJudge,
     NothingRunnable,
@@ -365,7 +365,7 @@ async def create_experiment(
         NothingRunnable,
         NoJudge,
         NeedsServerJudge,
-        NeedsOwnSimulatorJudge,
+        NeedsOwnConversationJudge,
     ) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx2.HTTPError as exc:

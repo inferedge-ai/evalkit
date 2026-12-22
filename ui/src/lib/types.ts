@@ -221,6 +221,7 @@ export interface Progress {
   evaluated: number;
   errored?: number;
   partly_errored?: number;
+  invalid_runs?: number;
 }
 
 export interface Experiment {
@@ -301,6 +302,7 @@ export interface CaseRow {
   errors: Record<string, string>;
   run_errors: string[];
   errored_runs: number;
+  invalid_runs?: number;
   repetitions: number;
   overall: number | null;
   baseline_overall: number | null;
@@ -335,6 +337,8 @@ export interface Report {
   selected_cases: number;
   errored_cases: number;
   partly_errored_cases: number;
+  invalid_runs: number;
+  total_runs: number;
   gauges: GaugeStat[];
   evaluator_columns: string[];
   baseline_id: string | null;

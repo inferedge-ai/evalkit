@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from evalkit.contracts.enums import EvaluationSource, EvaluatorKind, RunKind, RunStatus
-from evalkit.db.experiments import create_experiment
+from evalkit.db.experiments import create_experiment, has_pending_runs
 from evalkit.db.models import AgentRun, Evaluation, Experiment, ExperimentRun
 from evalkit.db.runs import (
     harness_run_id_used,
@@ -121,6 +121,21 @@ async def test_pending_runs_after_one_completed_and_one_failed(session_factory, 
         CaseRep(case_id="q-2", repetition=1),
         CaseRep(case_id="q-2", repetition=2),
     ]
+
+
+async def test_an_invalid_run_is_pending_and_replaced_on_resume(session_factory, exp_id):
+    invalid = attempt("h1", RunStatus.INVALID, "simulated user failed: down")
+    async with session_factory() as s:
+        first = await record_run(s, exp_id, "q-1", 1, invalid, None)
+        for n, (case_id, rep) in enumerate([("q-1", 2), ("q-2", 1), ("q-2", 2)]):
+            done = attempt(f"done-{n}", RunStatus.COMPLETED)
+            await record_run(s, exp_id, case_id, rep, done, None)
+        pending = await pending_runs(s, exp_id)
+        left = await has_pending_runs(s, exp_id)
+        retry = await record_run(s, exp_id, "q-1", 1, attempt("h2", RunStatus.COMPLETED), None)
+        await s.commit()
+    assert (pending, left) == ([CaseRep(case_id="q-1", repetition=1)], True)
+    assert retry.experiment_run_id == first.experiment_run_id
 
 
 async def test_runs_to_score_skips_errored_runs_and_lists_done(session_factory, exp_id):

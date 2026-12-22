@@ -5,8 +5,8 @@
 ### Before you upgrade
 
 - **Server:** Run `evalkit db upgrade` before the server starts: migration
-  `0029` adds the `tracing_tokens` table and `0030` the nullable
-  `case_versions.conversation` column.
+  `0029` adds the `tracing_tokens` table, `0030` the nullable
+  `case_versions.conversation` column and `0031` the `invalid` run status.
 - **CLI:** `evalkit tokens create --agent` is gone and `POST /api/tokens`
   answers 410. Mint a tracing token instead:
   `evalkit tokens create --workspace <workspace> --name <name>`. Agent tokens
@@ -70,12 +70,44 @@
   local or SDK run of one needs a judge you bring: with a provider judge the
   server answers 400. Each run stores what the simulated user cost under
   `metrics.conversation.simulator` (model, prompt hash, calls, retries,
-  tokens, `cost_usd`), and the new gauge `gauge_simulator_cost_usd` reads it.
+  tokens, `cost_usd`), and the new gauge `gauge_conversation_judge_cost_usd` reads it.
   A conversation ends with `ended_by` `user_done`, `transfer` or
   `out_of_scope` when the simulated user stops it. When the simulated user
-  breaks its rules twice in a row or the judge call fails, the run fails with
-  "simulated user failed: …" and `ended_by` `simulator_error`. A dry run
+  breaks its rules twice in a row or the judge call fails, the run is
+  `invalid` with "simulated user failed: …" and `ended_by` `simulator_error`. A dry run
   (`run_experiment(dry_run=True)`) skips simulated and hybrid cases.
+
+- **Evaluators:** A judge can end a conversation case early. With
+  `conversation.success_condition`, it ends a simulated or hybrid
+  conversation with `ended_by` `goal_met` once the goal is reached. With
+  `conversation.stop_on_stuck: true`, it ends one with `ended_by`
+  `agent_stuck` when the agent's last reply failed the user message it
+  answered. `conversation.expect` (`{N: "what reply N must do"}`) checks the
+  reply to scripted user message N only (a simulated case scripts only
+  message 1, `input.question`); a key past the script or
+  `max_turns` is refused, and `evalkit lint` warns
+  `W-CONVERSATION-EXPECT-LAST-TURN` when every key is on the last message.
+  `golden` cases refuse both fields. An early end leaves the run `completed`
+  and scored, with the judge's reason in `metrics.conversation.reason` and
+  its usage in `metrics.conversation.stop_judge`. A failed judge call makes
+  the run `invalid` with "stop judge failed: …" and `ended_by`
+  `stop_judge_error`.
+  These cases need a judge, a local or SDK run of one needs a judge you
+  bring, and a dry run skips them. `gauge_conversation_judge_cost_usd` adds
+  the stop judge's cost to the simulated user's.
+
+- **Evaluators:** A run has a new status, `invalid`: evalkit's own judge
+  failed while playing the user or checking a turn, so the failure says
+  nothing about the agent. An invalid run is not scored and not counted as
+  errored, and `evalkit run --resume` runs it again. Migration `0031` adds
+  the status; downgrading it turns invalid runs into failed ones.
+
+- **Evaluators:** Invalid runs are counted where errored cases are. The
+  scorecard has `invalid_runs` and `total_runs` (and `invalid_runs` per case),
+  experiment progress has `invalid_runs`, `evalkit status`, `evalkit
+  experiments list` and the run summary say "N runs invalid", and the
+  experiment page notes them and gives the run status `invalid` its own badge.
+  A case is errored when every run that is not invalid errored.
 
 - **Server:** The Harness API takes conversations. A harness that declares
   `accepts.conversation` gets each user turn as its own `POST /runs` with

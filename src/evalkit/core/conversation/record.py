@@ -27,6 +27,9 @@ EndedBy = Literal[
     "error",
     "cancelled",
     "simulator_error",
+    "goal_met",
+    "agent_stuck",
+    "stop_judge_error",
 ]
 
 
@@ -89,6 +92,7 @@ def conversation_record(
     reason: str | None = None,
     notes: Sequence[str] = (),
     simulator: dict | None = None,
+    stop_judge: dict | None = None,
 ) -> ConversationRecord:
     history_len = len(spec.history)
     sent = state.messages[history_len:]
@@ -104,6 +108,7 @@ def conversation_record(
         session_id=session_id,
         messages=capped,
         simulator=simulator,
+        stop_judge=stop_judge,
         truncated=any(a is not b for a, b in zip(capped, state.messages, strict=True)),
         notes=list(notes),
     )

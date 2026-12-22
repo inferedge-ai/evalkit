@@ -8,7 +8,7 @@ from evalkit.contracts.cases import Case
 from evalkit.contracts.enums import ExperimentStatus
 from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.blob import tenant_prefix
-from evalkit.core.conversation import simulated
+from evalkit.core.conversation import simulated, stop_judge
 from evalkit.core.judge import JudgeFailed
 from evalkit.core.runner import ExperimentRequest, NoJudge, resolve_simulator
 from evalkit.store.base import Selection
@@ -192,7 +192,13 @@ def play_user(monkeypatch, *replies):
         return reply, kwargs["usage"]
 
     monkeypatch.setattr(simulated, "call_judge", fake)
+    monkeypatch.setattr(stop_judge, "call_judge", keep_going)
     return calls
+
+
+async def keep_going(*args, **kwargs):
+    kwargs["usage"].input_tokens += 50
+    return stop_judge.TurnCheck(reason="not yet", goal_met=False, stuck=False), kwargs["usage"]
 
 
 async def simulate(env, case):
@@ -232,13 +238,14 @@ async def test_simulated_case_records_the_simulator(
     assert simulator["retries"] == 0
     assert simulator["input_tokens"] == 200
     assert simulator["cost_usd"] == pytest.approx(200 * 1e-6 + 20 * 2e-6)
+    assert conversation["stop_judge"]["calls"] == 2
     assert {c["model"] for c in calls} == {"judge-model"}
     assert {c["tag"] for c in calls} == {"eval-simulated-user"}
     assert run.session_id is not None
     assert [c["session_id"] for c in calls] == [run.session_id, run.session_id]
 
 
-async def test_simulator_failure_fails_the_run_with_its_reason(
+async def test_simulator_failure_invalidates_the_run_with_its_reason(
     tmp_path, stub_judges, session_factory, monkeypatch
 ):
     play_user(monkeypatch, JudgeFailed("the judge's openai endpoint answered 500: down"))
@@ -247,12 +254,54 @@ async def test_simulator_failure_fails_the_run_with_its_reason(
 
     [detail] = await env.details(exp.id)
     run = detail.agent_run
-    assert run.status == "failed"
+    assert run.status == "invalid"
+    assert detail.evaluations == []
     assert run.error == ("simulated user failed: the judge's openai endpoint answered 500: down")
     conversation = run.metrics["conversation"]
     assert conversation["ended_by"] == "simulator_error"
     assert conversation["turns"] == 2
     assert conversation["simulator"]["calls"] == 1
+    assert conversation["stop_judge"]["calls"] == 2
+
+
+async def test_a_stuck_agent_ends_the_run_with_the_stop_judges_reason(
+    tmp_path, stub_judges, session_factory, monkeypatch
+):
+    calls = []
+
+    async def fake(*args, **kwargs):
+        calls.append(kwargs)
+        kwargs["usage"].input_tokens += 100
+        stuck = len(calls) == 2
+        return stop_judge.TurnCheck(
+            reason="it lost the order", goal_met=False, stuck=stuck
+        ), kwargs["usage"]
+
+    monkeypatch.setattr(stop_judge, "call_judge", fake)
+    fake_harness = FakeHarness(conversation="stateless")
+    env = await seed_env(session_factory, tmp_path, fake_harness)
+    case = Case.model_validate(
+        {
+            "id": "stuck",
+            "input": {"question": "Hi, order 1 arrived broken."},
+            "conversation": {
+                "user": {"mode": "scripted", "turns": ["It is 123.", "Hello?", "Thanks."]},
+                "stop_on_stuck": True,
+            },
+        }
+    )
+    exp = await simulate(env, case)
+
+    [detail] = await env.details(exp.id)
+    run = detail.agent_run
+    assert run.status == "completed"
+    conversation = run.metrics["conversation"]
+    assert (conversation["ended_by"], conversation["turns"]) == ("agent_stuck", 2)
+    assert conversation["reason"] == "it lost the order"
+    assert conversation["simulator"] is None
+    assert conversation["stop_judge"]["calls"] == 2
+    assert {c["tag"] for c in calls} == {"eval-stop-judge"}
+    assert [c["session_id"] for c in calls] == [run.session_id, run.session_id]
 
 
 SIMULATED = SimpleNamespace(
@@ -284,6 +333,17 @@ def runner_deps(tmp_path):
 
 def test_resolve_simulator_is_none_without_a_simulated_case(tmp_path):
     assert resolve_simulator(runner_deps(tmp_path), experiment(None), [SCRIPTED]) is None
+
+
+def test_resolve_simulator_sets_up_the_judge_for_a_stop_checked_case(tmp_path):
+    judge = JudgeSettings(base_url="http://judge.test/v1", model="m")
+    stop_checked = SimpleNamespace(
+        conversation={"user": {"mode": "scripted"}, "expect": {2: "Finds the order"}},
+        evaluators={},
+        effective_evaluators={},
+    )
+    setup = resolve_simulator(runner_deps(tmp_path), experiment(judge), [stop_checked])
+    assert setup is not None and setup.judge == judge
 
 
 def test_resolve_simulator_needs_a_judge(tmp_path):

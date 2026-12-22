@@ -358,7 +358,7 @@ def test_player_for_builds_a_simulated_player_with_a_setup():
         player_for(spec("hybrid", turns=["one"]), {"question": "hi"})
 
 
-async def test_a_failed_simulator_fails_the_conversation(judge):
+async def test_a_failed_simulator_invalidates_the_conversation(judge):
     judge(JudgeFailed("the judge's openai endpoint answered 500: down"))
 
     class Echo:
@@ -369,6 +369,6 @@ async def test_a_failed_simulator_fails_the_conversation(judge):
         Echo(), player(), spec(), state=ConversationState(), conversation_timeout_s=None
     )
     assert outcome.ended_by == "simulator_error"
-    assert outcome.status is RunStatus.FAILED
+    assert outcome.status is RunStatus.INVALID
     assert outcome.error == "simulated user failed: the judge's openai endpoint answered 500: down"
     assert outcome.answer == "ok"

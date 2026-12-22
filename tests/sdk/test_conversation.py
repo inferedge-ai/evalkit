@@ -6,8 +6,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from evalkit.contracts.harness import Accepts, Capabilities
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.capabilities import SDK_CONTRACT_VERSION, supports_conversation
-from evalkit.core.conversation import simulated
+from evalkit.core.conversation import simulated, stop_judge
 from evalkit.core.conversation.simulated import SimulatedReply, SimulatorSetup
+from evalkit.core.conversation.stop_judge import TurnCheck
 from evalkit.sdk import RunResult
 from evalkit.sdk.binding import inspect_task
 from evalkit.sdk.runner import ROOT_SPAN_NAME, check_conversation_task, run_case
@@ -332,3 +333,48 @@ async def test_a_simulated_user_plays_the_sdk_conversation_in_its_session(monkey
     assert outcome.conversation["simulator"]["calls"] == 2
     assert outcome.conversation["simulator"]["cost_usd"] == pytest.approx(0.02)
     assert sessions == [outcome.session_id, outcome.session_id]
+
+
+async def test_a_stuck_agent_ends_the_sdk_conversation_and_records_the_stop_judge(monkeypatch):
+    sessions = []
+
+    async def fake(*args, **kwargs):
+        sessions.append(kwargs["session_id"])
+        kwargs["usage"].input_tokens += 10
+        return TurnCheck(reason="it ignored the order number", goal_met=False, stuck=True), kwargs[
+            "usage"
+        ]
+
+    monkeypatch.setattr(stop_judge, "call_judge", fake)
+    setup = SimulatorSetup(
+        judge=JudgeSettings(base_url="http://judge.test/v1", model="m"),
+        api_key="k",
+        settings=None,
+        cost_map={"m": {"input_cost_per_token": 1e-3, "output_cost_per_token": 0}},
+    )
+    task = lambda messages: f"a{len(messages)}"  # noqa: E731
+    outcome = await run_case(
+        task,
+        inspect_task(task),
+        blob=None,
+        case=chat_case(stop_on_stuck=True),
+        repetition=1,
+        exp_id=7,
+        model=None,
+        provider=traced()[0],
+        simulator=setup,
+    )
+    assert outcome.status == "completed"
+    conversation = outcome.conversation
+    assert conversation is not None
+    assert (conversation["ended_by"], conversation["turns"]) == ("agent_stuck", 1)
+    assert conversation["reason"] == "it ignored the order number"
+    assert conversation["simulator"] is None
+    assert conversation["stop_judge"]["calls"] == 1
+    assert conversation["stop_judge"]["cost_usd"] == pytest.approx(0.01)
+    assert sessions == [outcome.session_id]
+
+
+async def test_a_stop_checked_case_without_a_judge_is_refused():
+    with pytest.raises(ValueError, match="needs a judge to check its turns"):
+        await run(lambda messages: "a", chat_case(stop_on_stuck=True))

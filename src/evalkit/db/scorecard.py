@@ -14,7 +14,7 @@ from evalkit.core.scorecard import (
 )
 from evalkit.db import models
 from evalkit.db.experiments import get_experiment, list_experiments
-from evalkit.db.runs import FINISHED, is_errored_run, is_scorable_run
+from evalkit.db.runs import FINISHED, is_errored_run, is_invalid_run, is_scorable_run
 from evalkit.store.base import AggregateRows, HistoryPoint, Progress, RunState
 
 Case, Evaluation, ExperimentRun, AgentRun = (
@@ -75,7 +75,13 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
     )
     runs = (
         await session.execute(
-            select(Case.case_id, ExperimentRun.repetition, AgentRun.error, is_errored_run())
+            select(
+                Case.case_id,
+                ExperimentRun.repetition,
+                AgentRun.error,
+                is_errored_run(),
+                is_invalid_run(),
+            )
             .join(Case, Case.id == ExperimentRun.case_ref)
             .join(AgentRun, AgentRun.id == ExperimentRun.agent_run_id)
             .where(ExperimentRun.experiment_id == exp_id)
@@ -95,18 +101,22 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
     ).scalar_one()
     repetitions: dict[str, int] = {}
     errored: dict[str, int] = {}
-    for case_id, _, _, run_errored in runs:
+    invalid: dict[str, int] = {}
+    for case_id, _, _, run_errored, run_invalid in runs:
         repetitions[case_id] = repetitions.get(case_id, 0) + 1
         if run_errored:
             errored[case_id] = errored.get(case_id, 0) + 1
+        if run_invalid:
+            invalid[case_id] = invalid.get(case_id, 0) + 1
     return AggregateRows(
         experiment=experiment,
         case_scores=[(c, n, float(m), e, b) for _, c, n, m, e, b in scores.all()],
         case_gauges=[(c, n, float(m)) for c, n, m in gauges.all()],
         case_errors=[(c, n, e) for c, n, e in errors.all()],
-        run_errors=[(c, e) for c, _, e, _ in runs if e],
+        run_errors=[(c, e) for c, _, e, _, invalid_run in runs if e and not invalid_run],
         repetitions_seen=repetitions,
         errored_runs=errored,
+        invalid_runs=invalid,
         selected_cases=selected,
         sources={name: _source(source, producer) for name, source, producer in sources.all()},
     )
@@ -116,13 +126,14 @@ class RunFacts(NamedTuple):
     finished: bool
     scorable: bool
     evaluated: bool
+    invalid: bool = False
 
 
 def case_state(repetitions: int, runs: list[RunFacts]) -> RunState:
     finished = [run for run in runs if run.finished]
     if not finished:
         return "pending"
-    if len(finished) < repetitions:
+    if len(finished) < repetitions or any(run.invalid for run in finished):
         return "ran"
     if all(run.evaluated for run in finished if run.scorable):
         return "evaluated"
@@ -167,7 +178,12 @@ async def _case_facts(
     facts: dict[tuple[int, str], list[RunFacts]] = {}
     for exp_id, case_id, status, scorable, evaluated in runs.all():
         facts.setdefault((exp_id, case_id), []).append(
-            RunFacts(RunStatus(status) in FINISHED, bool(scorable), bool(evaluated))
+            RunFacts(
+                RunStatus(status) in FINISHED,
+                bool(scorable),
+                bool(evaluated),
+                RunStatus(status) is RunStatus.INVALID,
+            )
         )
     out: dict[int, dict[str, RunState]] = {exp_id: {} for exp_id in exp_ids}
     for exp_id, case_id in pinned.all():
@@ -186,7 +202,9 @@ async def case_states(session: AsyncSession, exp_id: int) -> dict[str, RunState]
     return (await case_states_many(session, [exp_id]))[exp_id]
 
 
-def _progress(states: dict[str, RunState], errored: dict[str, Errored]) -> Progress:
+def _progress(
+    states: dict[str, RunState], errored: dict[str, Errored], invalid_runs: int
+) -> Progress:
     kinds = [errored.get(case_id) for case_id in states]
     return Progress(
         total=len(states),
@@ -194,6 +212,7 @@ def _progress(states: dict[str, RunState], errored: dict[str, Errored]) -> Progr
         evaluated=sum(1 for s in states.values() if s == "evaluated"),
         errored=kinds.count("all"),
         partly_errored=kinds.count("some"),
+        invalid_runs=invalid_runs,
     )
 
 
@@ -205,13 +224,20 @@ async def progress(session: AsyncSession, exp_id: int) -> Progress:
 async def progress_many(session: AsyncSession, exp_ids: list[int]) -> dict[int, Progress]:
     states, facts = await _case_facts(session, exp_ids)
     errored: dict[int, dict[str, Errored]] = {exp_id: {} for exp_id in exp_ids}
+    invalid: dict[int, int] = dict.fromkeys(exp_ids, 0)
     for (exp_id, case_id), runs in facts.items():
+        invalid_runs = sum(1 for run in runs if run.invalid)
+        invalid[exp_id] += invalid_runs
         kind = classify_errored(
-            sum(1 for run in runs if run.finished and not run.scorable), len(runs)
+            sum(1 for run in runs if run.finished and not run.scorable and not run.invalid),
+            len(runs) - invalid_runs,
         )
         if kind is not None:
             errored[exp_id][case_id] = kind
-    return {exp_id: _progress(cases, errored[exp_id]) for exp_id, cases in states.items()}
+    return {
+        exp_id: _progress(cases, errored[exp_id], invalid[exp_id])
+        for exp_id, cases in states.items()
+    }
 
 
 async def list_scores(

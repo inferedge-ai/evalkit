@@ -71,6 +71,16 @@ A case with a `conversation` block is a conversation: evalkit plays the user and
 
 `simulated` and `hybrid` cases need `max_turns`, on the case or from `defaults.max_turns`; in a `hybrid` case it must be larger than the scripted messages, `input.question` included, so the simulated user gets at least one turn. The scenario fields and `success_condition` are refused in `scripted` and `golden` cases. Without `success_condition` the simulated user has no stated end point, so runs can go on to `max_turns`; `evalkit lint` warns `W-SIM-NO-STOP`.
 
+A judge can end a conversation early, after any agent reply that is not the last one the case can get. It checks only what the case asks for:
+
+- `success_condition` (`simulated` and `hybrid`): the judge ends the conversation with `ended_by` `goal_met` once the agent has done what it says.
+- `stop_on_stuck: true` (`scripted`, `simulated`, `hybrid`): the judge ends it with `ended_by` `agent_stuck` when the agent's last reply failed the user message it answered: it refused, ignored or misread it, or contradicted the conversation. A fair clarifying question is not stuck. Leave it off for cases that test how the agent recovers from a mistake.
+- `expect`: what the agent's reply to scripted user message N must do, keyed by N (1 is `input.question`). A `simulated` case scripts only message 1, so it takes only key 1. The judge checks the reply to message N only, and a reply that does not do it ends the conversation with `ended_by` `agent_stuck`. A key past the last scripted message, or past `max_turns`, is refused. The reply to the last message sent is never checked, since nothing would follow it; `evalkit lint` warns `W-CONVERSATION-EXPECT-LAST-TURN` when every key is on it.
+
+An early end is a result about the agent: the run stays `completed`, is scored like any other, and `metrics.conversation.reason` holds the judge's one-sentence reason. These checks call the experiment's judge with its own settings; a dataset with such cases needs a judge, as simulated cases do. `golden` cases refuse `stop_on_stuck` and `expect`.
+
+When evalkit's own judge fails while it plays the user ("simulated user failed: …", `ended_by` `simulator_error`) or checks a turn ("stop judge failed: …", `ended_by` `stop_judge_error`), the run's status is `invalid`. The failure is in the measuring, not in the agent, so an invalid run is neither scored nor counted as errored. `evalkit run … --resume <id>` runs it again.
+
 ```yaml
 - id: refund-scripted
   input:
@@ -80,6 +90,9 @@ A case with a `conversation` block is a conversation: evalkit plays the user and
       mode: scripted
       turns: ["It is order 123.", "Thanks, that's all."]
     max_turns: 3
+    stop_on_stuck: true
+    expect:
+      2: "The agent finds order 123 and offers a refund or a replacement."
   evaluators:
     trajectory:
       trajectory_rubrics:

@@ -375,7 +375,14 @@ def test_status_shows_the_lease_holder_of_an_active_experiment(monkeypatch):
 
 
 def test_status_and_experiments_list_tell_errored_from_partly_errored_cases(monkeypatch):
-    progress = {"total": 6, "ran": 6, "evaluated": 6, "errored": 3, "partly_errored": 1}
+    progress = {
+        "total": 6,
+        "ran": 6,
+        "evaluated": 6,
+        "errored": 3,
+        "partly_errored": 1,
+        "invalid_runs": 2,
+    }
     exp = {
         "id": 7,
         "number": 3,
@@ -397,10 +404,13 @@ def test_status_and_experiments_list_tell_errored_from_partly_errored_cases(monk
         main_module, "_connection", lambda: connection.Connection("u", "t", "admin")
     )
     status = runner.invoke(cli_app, ["status", "7"])
-    assert "6/6 ran, 6/6 evaluated, 3 errored, 1 partly errored" in status.output
+    assert "6/6 ran, 6/6 evaluated, 3 errored, 1 partly errored, 2 runs invalid" in status.output
     listed = runner.invoke(cli_app, ["experiments", "list"])
     assert listed.exit_code == 0, listed.output
-    assert "3 of 6 cases errored, 1 of 6 cases partly errored  content 1.00" in listed.output
+    assert (
+        "3 of 6 cases errored, 1 of 6 cases partly errored, 2 runs invalid  content 1.00"
+        in listed.output
+    )
 
 
 def test_summary_lists_run_and_evaluator_errors(capsys):

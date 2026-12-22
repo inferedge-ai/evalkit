@@ -90,6 +90,10 @@ def _selected(report: dict) -> int:
     return max(report.get("selected_cases", 0), len(report["cases"]))
 
 
+def _runs(count: int) -> str:
+    return f"{count} run" if count == 1 else f"{count} runs"
+
+
 def _cases_text(report: dict) -> str:
     selected, ran = _selected(report), len(report["cases"])
     parts = [f"{selected}" if ran == selected else f"{ran} of {selected} ran"]
@@ -99,6 +103,13 @@ def _cases_text(report: dict) -> str:
         )
     if partly := report.get("partly_errored_cases", 0):
         parts.append(f"{partly} partly errored (scored only on the runs that completed)")
+    if invalid := report.get("invalid_runs", 0):
+        total = report.get("total_runs")
+        count = f"{invalid} of {total} runs" if total else _runs(invalid)
+        parts.append(
+            f"{count} invalid (evalkit's judge failed playing the user or checking a turn;"
+            " not scored, resume the experiment to run them again)"
+        )
     return ", ".join(parts)
 
 

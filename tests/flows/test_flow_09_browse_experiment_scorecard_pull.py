@@ -87,6 +87,7 @@ def test_flow_09_experiment_list_page_scorecard_and_summary_agree(
         "evaluated": 2,
         "errored": 0,
         "partly_errored": 0,
+        "invalid_runs": 0,
     }
     assert body["case_states"] == {"flow09-1": "evaluated", "flow09-2": "evaluated"}
     assert body["can_change"] is True and body["server_may_drive"] is True

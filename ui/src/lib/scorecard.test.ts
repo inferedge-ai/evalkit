@@ -52,6 +52,14 @@ describe("scorecard errors", () => {
     );
   });
 
+  it("leaves invalid runs out when labelling a row errored", () => {
+    expect(
+      describeErroredRuns(
+        row({ errored_runs: 1, invalid_runs: 1, repetitions: 2 }),
+      ),
+    ).toBe("errored");
+  });
+
   it("keeps errored rows when focusing an evaluator and sorts them first", () => {
     expect(hasColumn(errored, "presentation_judge")).toBe(true);
     expect(hasColumn(row({}), "presentation_judge")).toBe(false);

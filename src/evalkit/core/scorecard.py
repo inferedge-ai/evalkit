@@ -105,6 +105,7 @@ class CaseRow(BaseModel):
     errors: dict[str, str] = Field(default_factory=dict)
     run_errors: list[str] = Field(default_factory=list)
     errored_runs: int = 0
+    invalid_runs: int = 0
     repetitions: int = 1
     overall: float | None = None
     baseline_overall: float | None = None
@@ -139,6 +140,8 @@ class Report(BaseModel):
     selected_cases: int = 0
     errored_cases: int = 0
     partly_errored_cases: int = 0
+    invalid_runs: int = 0
+    total_runs: int = 0
     gauges: list[GaugeStat]
     evaluator_columns: list[str]
     baseline_id: str | None = None
@@ -167,6 +170,8 @@ def _aggregate_rows(agg: AggregateRows) -> dict[str, CaseRow]:
         rows[case_id].run_errors.append(error)
     for case_id, count in agg.errored_runs.items():
         rows[case_id].errored_runs = count
+    for case_id, count in agg.invalid_runs.items():
+        rows[case_id].invalid_runs = count
     for case_id, row in rows.items():
         row.overall = _mean(bucketed.get(case_id, []))
     return rows
@@ -265,7 +270,10 @@ def _report(
             )
         )
 
-    kinds = [classify_errored(row.errored_runs, row.repetitions) for row in rows.values()]
+    kinds = [
+        classify_errored(row.errored_runs, row.repetitions - row.invalid_runs)
+        for row in rows.values()
+    ]
 
     baseline_id = None
     if baseline is not None:
@@ -284,6 +292,8 @@ def _report(
             "bucket_cases": bucket_cases,
             "errored_cases": kinds.count("all"),
             "partly_errored_cases": kinds.count("some"),
+            "invalid_runs": sum(row.invalid_runs for row in rows.values()),
+            "total_runs": sum(row.repetitions for row in rows.values()),
             "gauges": gauges,
             "evaluator_columns": order_evaluator_columns(evaluator_names),
             "baseline_id": baseline_id,

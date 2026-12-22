@@ -92,10 +92,10 @@ from evalkit.core.server_evaluators import (
     ServerEvaluators,
     ServerScore,
     configured_builtins,
+    judges_conversations,
     judging_extension_evaluators,
     needs_judge,
     resolve_location,
-    simulates,
 )
 from evalkit.core.traces.poll import HARNESS_HINT, TASK_HINT, choose_poll_budget, poll_trajectory
 from evalkit.core.traces.sessions import SessionReader
@@ -251,12 +251,12 @@ class NeedsServerJudge(ValueError):
         super().__init__(NEEDS_SERVER_JUDGE.format(name=evaluator))
 
 
-class NeedsOwnSimulatorJudge(ValueError):
+class NeedsOwnConversationJudge(ValueError):
     def __init__(self) -> None:
         super().__init__(
-            "this dataset has simulated-user cases; a run your machine drives plays the user "
-            "with a judge you bring: pass --judge-base-url and --judge-api-key-env, or "
-            "Judge(base_url=..., api_key=...)"
+            "this dataset has conversation cases where a judge plays the user or checks each "
+            "turn; a run your machine drives calls that judge itself, so bring one: pass "
+            "--judge-base-url and --judge-api-key-env, or Judge(base_url=..., api_key=...)"
         )
 
 
@@ -670,7 +670,9 @@ async def prepare_experiment(
         raise NothingRunnable(dataset.ref, dropped)
     check_inputs(req.agent, caps, cases)
     shadowed = set(remote_evaluators) | set(req.code_evaluators or [])
-    if judge is None and (needs_judge(cases, extension_evaluators, shadowed) or simulates(cases)):
+    if judge is None and (
+        needs_judge(cases, extension_evaluators, shadowed) or judges_conversations(cases)
+    ):
         raise NoJudge()
     if judge is not None and judge.provider is None:
         judging = [
@@ -680,8 +682,13 @@ async def prepare_experiment(
         ]
         if judging:
             raise NeedsServerJudge(judging[0])
-    if judge is not None and judge.provider is not None and not server_driven and simulates(cases):
-        raise NeedsOwnSimulatorJudge()
+    if (
+        judge is not None
+        and judge.provider is not None
+        and not server_driven
+        and judges_conversations(cases)
+    ):
+        raise NeedsOwnConversationJudge()
     config = ExperimentConfig(
         model=model,
         judge=judge,
@@ -870,7 +877,9 @@ def judge_key_for(
     cases = list(cases)
     if judge is None or judge.base_url is None:
         return None
-    if not needs_judge(cases, extension_evaluators) and not (plays_user and simulates(cases)):
+    if not needs_judge(cases, extension_evaluators) and not (
+        plays_user and judges_conversations(cases)
+    ):
         return None
     if api_key is None:
         raise MissingJudgeKey(judge.base_url)
@@ -932,7 +941,7 @@ def resolve_simulator(
     deps: RunnerDeps, exp: Experiment, cases: Iterable[CaseView]
 ) -> SimulatorSetup | None:
     cases = list(cases)
-    if not simulates(cases):
+    if not judges_conversations(cases):
         return None
     judge = exp.config.judge
     if judge is None:
