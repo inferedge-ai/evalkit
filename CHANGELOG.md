@@ -96,6 +96,10 @@
   bring, and a dry run skips them. `gauge_conversation_judge_cost_usd` adds
   the stop judge's cost to the simulated user's.
 
+- **Evaluators:** A judge call that gets no answer (a timeout or a refused
+  connection) is tried once more. The first try gives up after 120 seconds,
+  the second after 300. An answered error is not tried again.
+
 - **Evaluators:** In a conversation case, `answer_rubrics` reads the whole
   conversation (without `conversation.history`) instead of the last reply, and
   `trajectory_rubric_score` is 1 when every rubric is satisfied and 0
