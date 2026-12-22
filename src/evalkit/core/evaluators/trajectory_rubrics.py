@@ -7,6 +7,7 @@ under 400k at the worst turn seen; compact ATIF JSON is 7-17% larger, so one
 call fits.
 
     score = satisfied / total
+    in a conversation: 1 when every rubric is satisfied, else 0
 """
 
 from __future__ import annotations
@@ -188,7 +189,11 @@ async def trajectory_rubrics(ctx: EvalContext, config: dict[str, Any]) -> list[S
     parsed = await _judge(
         ctx, user_prompt(question, cfg.rubrics, trajectory, ctx.answer), len(cfg.rubrics)
     )
-    score = sum(1 for v in parsed.verdicts if v.satisfied) / len(cfg.rubrics)
+    satisfied = sum(1 for v in parsed.verdicts if v.satisfied)
+    if ctx.conversation is None:
+        score = satisfied / len(cfg.rubrics)
+    else:
+        score = float(satisfied == len(cfg.rubrics))
     return [
         ScoreRow(
             name=SCORE_NAME,

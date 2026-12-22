@@ -4,6 +4,8 @@ import pytest
 
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core.conversation.record import ConversationRecord
+from evalkit.core.conversation.transport import Message
 from evalkit.core.evaluators import presentation, rubrics
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext, execute
 from evalkit.core.judge import JudgeUsage
@@ -98,6 +100,75 @@ async def test_rubric_gap_retries_once(monkeypatch):
     assert len(calls) == 2
     assert "did not return" in calls[1]
     assert {r.name: r.score for r in rows}["answer_rubric_score"] == 1.0
+
+
+async def graded_answer(monkeypatch, context: EvalContext) -> str:
+    prompts = []
+
+    async def judge(cfg, **kwargs):
+        prompts.append(kwargs["user_prompt"])
+        verdict = rubrics.RubricVerdict(index=1, verdict="satisfied", source=None)
+        return rubrics.RubricJudgeOutput(verdicts=[verdict]), JudgeUsage()
+
+    monkeypatch.setattr(rubrics, "call_judge", judge)
+    config = {"rubrics": [{"rubric": "A.", "type": "derived_computation"}]}
+    await rubrics.answer_rubrics(context, config)
+    return prompts[0].split("\nANSWER\n", 1)[1]
+
+
+def conversation(*messages: tuple[str, str], history_len: int = 0) -> ConversationRecord:
+    return ConversationRecord(
+        turns=1,
+        max_turns=4,
+        ended_by="script_end",
+        mode="scripted",
+        history_len=history_len,
+        messages=[Message(role=role, content=text) for role, text in messages],
+    )
+
+
+async def test_rubrics_grade_the_answer_on_a_single_turn(monkeypatch):
+    assert await graded_answer(monkeypatch, ctx()) == "the answer"
+
+
+async def test_rubrics_grade_every_message_of_a_conversation(monkeypatch):
+    context = ctx()
+    context.conversation = conversation(
+        ("user", "Revenue?"), ("assistant", "$1.2B."), ("user", "Thanks"), ("assistant", "Welcome")
+    )
+    context.answer = "Welcome"
+    assert await graded_answer(monkeypatch, context) == (
+        "User: Revenue?\n\nAssistant: $1.2B.\n\nUser: Thanks\n\nAssistant: Welcome"
+    )
+
+
+async def test_rubrics_leave_out_history_the_agent_did_not_write(monkeypatch):
+    context = ctx()
+    context.conversation = conversation(
+        ("user", "Revenue?"),
+        ("assistant", "$1.2B."),
+        ("user", "And margin?"),
+        ("assistant", "the answer"),
+        history_len=2,
+    )
+    assert await graded_answer(monkeypatch, context) == (
+        "User: And margin?\n\nAssistant: the answer"
+    )
+
+
+async def test_rubrics_read_the_last_reply_uncut(monkeypatch):
+    context = ctx()
+    context.conversation = conversation(("user", "Revenue?"), ("assistant", "the ans"))
+    assert (await graded_answer(monkeypatch, context)).endswith("Assistant: the answer")
+
+
+async def test_rubrics_read_a_conversation_that_ends_on_the_user(monkeypatch):
+    context = ctx()
+    context.answer = ""
+    context.conversation = conversation(
+        ("user", "Revenue?"), ("assistant", "$1.2B."), ("user", "Sure?")
+    )
+    assert (await graded_answer(monkeypatch, context)).endswith("User: Sure?")
 
 
 async def test_presentation_points_weighting(monkeypatch):

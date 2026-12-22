@@ -448,12 +448,26 @@ def _row(name: str, score: float | None, explanation: str, skip_reason: str) -> 
     )
 
 
+def graded_text(ctx: EvalContext) -> str:
+    if ctx.conversation is None:
+        return ctx.answer
+    messages = ctx.conversation.messages[ctx.conversation.history_len :]
+    texts = [message.content for message in messages]
+    if messages and messages[-1].role == "assistant":
+        texts[-1] = ctx.answer
+    return "\n\n".join(
+        f"{message.role.capitalize()}: {text}"
+        for message, text in zip(messages, texts, strict=True)
+    )
+
+
 @builtin_evaluator("answer_rubrics", emits=ANSWER_RUBRIC_EMITS, uses_judge=True)
 async def answer_rubrics(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     cfg = AnswerRubrics.model_validate(config)
     case = ctx.require_case()
     question = str(compose_input(case.input, case.files).get("question", ""))
-    parsed = await _judge_verdicts(ctx, cfg.rubrics, user_prompt(question, cfg.rubrics, ctx.answer))
+    prompt = user_prompt(question, cfg.rubrics, graded_text(ctx))
+    parsed = await _judge_verdicts(ctx, cfg.rubrics, prompt)
 
     graded = _grade(cfg.rubrics, parsed.verdicts)
     content = aggregate(graded)
