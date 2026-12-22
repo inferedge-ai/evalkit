@@ -21,7 +21,7 @@ from evalkit.core.evaluators.trajectory_reader import (
     unplaced_lines,
 )
 from evalkit.core.judge import JudgeFailed, call_judge
-from evalkit.core.quotes import normal_text, quote_found
+from evalkit.core.quotes import PlainText, plain_text, quote_found, quote_in
 from evalkit.core.scorecard import CLAIM_GROUNDING, FLAG_LABEL
 from evalkit.core.turn_view import PlacedStep, Turn, TurnView, tool_call_views
 from evalkit.store.base import ScoreRow
@@ -49,7 +49,8 @@ assistant is right until the TRAJECTORY, up to that turn, shows otherwise.
                 sum, a difference, a percentage change or leaving out a sign.
                 It does not stand when the value is only a name or a date for
                 a period, a version or a step, common knowledge, or the
-                assistant's own suggestion.
+                assistant's own suggestion. For a link: stands when its address
+                appears in nothing given.
 
 When the value is right and only the words around it say more than was given,
 the objection does not stand.
@@ -68,6 +69,8 @@ INVENTED = "invented"
 FLAGGED = ("contradicted", INVENTED)
 OUTCOMES = (*VERDICTS[:2], INVENTED, *VERDICTS[2:])
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_LINK = re.compile(r"https?://[^\s)\]>\"'|\\]+")
+INCOMPLETE = "incomplete"
 UNCHECKED: Verdict = "unchecked"
 
 SYSTEM_PROMPT = """\
@@ -123,8 +126,8 @@ VERDICTS
                 date or an id, that the assistant could know only by being told,
                 and nothing given has it or leads to it.
   general       it does not need a source from the conversation: common
-                knowledge, how things usually work, everyday wording ("in one
-                tin", "today"), the assistant's own suggestion, estimate or
+                knowledge, how things usually work, everyday wording ("a
+                couple of steps"), the assistant's own suggestion, estimate or
                 worked example, or its account of what it did or did not do.
   unchecked     the part of a result that would decide it is cut.
 
@@ -178,39 +181,55 @@ class TurnResult:
     turn: int
     claims: tuple[dict[str, Any], ...] = ()
     error: Exception | None = None
-    too_long: bool = False
+    skipped: bool = False
 
 
 def _results(steps: Sequence[PlacedStep]) -> list[str]:
     return [call.result_text for call in tool_call_views(steps) if call.result_text is not None]
 
 
-def _given(view: TurnView, upto: int) -> dict[int, list[str]]:
-    given = {0: [m.content for m in view.history if m.role != "assistant"]}
-    for turn in view.turns:
-        if turn.index <= upto:
-            given[turn.index] = [turn.user, *_results(turn.steps)]
-    given[upto] = [*given.get(upto, []), *_results(view.unassigned_steps)]
-    return given
+@dataclass(frozen=True)
+class Given:
+    by_turn: dict[int, tuple[PlainText, ...]]
+    numbers: frozenset[float]
+    links: frozenset[str]
+    complete: bool
+
+    def place(self, item: Evidence) -> int | None:
+        turns = [
+            turn
+            for turn, texts in self.by_turn.items()
+            if any(quote_in(item.quote, text) for text in texts)
+        ]
+        return item.turn if item.turn in turns else max(turns, default=None)
 
 
 def _numbers(text: str) -> set[float]:
     return {float(found.replace(",", "")) for found in _NUMBER.findall(text)}
 
 
-def _known_numbers(view: TurnView, upto: int, given: dict[int, list[str]]) -> set[float]:
-    steps = [step for turn in view.turns if turn.index <= upto for step in turn.steps]
-    calls = tool_call_views([*steps, *view.unassigned_steps])
-    sent = [json.dumps(call.args, ensure_ascii=False) for call in calls]
-    said = [message.content for message in view.history]
-    return {n for text in (*sent, *said, *chain(*given.values())) for n in _numbers(text)}
+def _links(text: str) -> set[str]:
+    return {found.rstrip(".,;:/") for found in _LINK.findall(text.replace("\\/", "/"))}
 
 
-def _place(item: Evidence, given: dict[int, list[str]]) -> int | None:
-    turns = [
-        turn for turn, texts in given.items() if any(quote_found(item.quote, t) for t in texts)
+def _given(view: TurnView, upto: int) -> Given:
+    before = [turn for turn in view.turns if turn.index <= upto]
+    texts = {0: [m.content for m in view.history if m.role != "assistant"]}
+    for turn in before:
+        texts[turn.index] = [turn.user, *_results(turn.steps)]
+    texts.setdefault(upto, []).extend(_results(view.unassigned_steps))
+    calls = tool_call_views([*(s for t in before for s in t.steps), *view.unassigned_steps])
+    seen = [
+        *chain(*texts.values()),
+        *(json.dumps(call.args, ensure_ascii=False) for call in calls),
+        *(message.content for message in view.history),
     ]
-    return item.turn if item.turn in turns else max(turns, default=None)
+    return Given(
+        by_turn={turn: tuple(plain_text(text) for text in found) for turn, found in texts.items()},
+        numbers=frozenset(chain(*(_numbers(text) for text in seen))),
+        links=frozenset(chain(*(_links(text) for text in seen))),
+        complete=all(turn.steps_recorded for turn in before),
+    )
 
 
 def _trajectory(view: TurnView, upto: int, result_cap: int) -> str:
@@ -250,7 +269,7 @@ def _fitting_prompt(view: TurnView, turn: int, asked: str) -> str | None:
     return None
 
 
-def claim_problem(claim: Claim, turn: Turn, given: dict[int, list[str]]) -> str | None:
+def claim_problem(claim: Claim, turn: Turn, given: Given) -> str | None:
     if not quote_found(claim.quote, "\n".join(turn.shown)):
         return f"the quote {claim.quote!r} is not in what the assistant showed in turn {turn.index}"
     if claim.verdict not in ("grounded", "contradicted"):
@@ -258,9 +277,9 @@ def claim_problem(claim: Claim, turn: Turn, given: dict[int, list[str]]) -> str 
     if not claim.evidence:
         return f"{claim.value!r} is {claim.verdict}, but no evidence is given"
     for item in claim.evidence:
-        if len(normal_text(item.quote)) < MIN_EVIDENCE_CHARS:
+        if len(plain_text(item.quote).text) < MIN_EVIDENCE_CHARS:
             return f"the evidence {item.quote!r} is too short; quote the words around the value"
-        if _place(item, given) is None:
+        if given.place(item) is None:
             return (
                 f"the evidence {item.quote!r} is not in any tool result or user message up to"
                 f" turn {turn.index}; copy one unbroken piece"
@@ -282,6 +301,15 @@ async def _ask[T: BaseModel](ctx: EvalContext, prompt: str, output_type: type[T]
     return parsed
 
 
+def _merged(sound: Sequence[Claim], second: Sequence[Claim], bad: Sequence[Claim]) -> list[Claim]:
+    merged: dict[tuple[str, str, str], Claim] = {}
+    for claim in (*sound, *second):
+        merged.setdefault((claim.kind, claim.value, claim.quote), claim)
+    kept = {(claim.kind, plain_text(claim.value).text) for claim in merged.values()}
+    lost = [claim for claim in bad if (claim.kind, plain_text(claim.value).text) not in kept]
+    return [*merged.values(), *lost]
+
+
 def _again(prompt: str, problems: Sequence[str]) -> str:
     listed = "\n".join(f"- {problem}" for problem in problems)
     return (
@@ -290,25 +318,29 @@ def _again(prompt: str, problems: Sequence[str]) -> str:
     )
 
 
-def _outcome(claim: Claim, problem: str | None, known: set[float]) -> str:
+def _given_nowhere(claim: Claim, given: Given) -> bool:
+    if claim.kind == "figure":
+        return bool(_numbers(claim.value) - given.numbers)
+    return bool((_links(claim.value) or _links(claim.quote)) - given.links)
+
+
+def _outcome(claim: Claim, problem: str | None, given: Given) -> str:
     if problem is not None:
         return UNCHECKED
-    if claim.verdict == "unsupported" and claim.kind == "figure" and _numbers(claim.value) - known:
+    if claim.verdict == "unsupported" and given.complete and _given_nowhere(claim, given):
         return INVENTED
     return claim.verdict
 
 
-def _entry(
-    turn: Turn, claim: Claim, given: dict[int, list[str]], known: set[float]
-) -> dict[str, Any]:
+def _entry(turn: Turn, claim: Claim, given: Given) -> dict[str, Any]:
     problem = claim_problem(claim, turn, given)
-    evidence = [{"turn": _place(item, given), "quote": item.quote} for item in claim.evidence]
+    evidence = [{"turn": given.place(item), "quote": item.quote} for item in claim.evidence]
     return {
         "turn": turn.index,
         "kind": claim.kind,
         "quote": claim.quote,
         "value": claim.value,
-        "verdict": _outcome(claim, problem, known),
+        "verdict": _outcome(claim, problem, given),
         "evidence": [item for item in evidence if item["turn"] is not None],
         "note": claim.note if problem is None else f"{problem} (the judge said {claim.verdict})",
     }
@@ -341,7 +373,7 @@ async def _second_look(
 def _settled(entry: dict[str, Any], second: Objection | None) -> dict[str, Any]:
     if second is None:
         note = f"{entry['note']} (first judged {entry['verdict']}; the second look failed)"
-        return {**entry, "verdict": UNCHECKED, "note": note}
+        return {**entry, "verdict": UNCHECKED, "unconfirmed": entry["verdict"], "note": note}
     if second.stands:
         return entry
     note = f"{second.reason} (first judged {entry['verdict']}: {entry['note']})"
@@ -361,24 +393,27 @@ async def _confirmed(
 
 
 async def _check_turn(ctx: EvalContext, view: TurnView, turn: Turn) -> TurnResult:
+    if not turn.steps_recorded:
+        return TurnResult(turn.index, skipped=True)
     prompt = _fitting_prompt(view, turn.index, _claims_asked(turn.index))
     if prompt is None:
         LOGGER.warning("evals.claim_grounding.over_budget turn=%s", turn.index)
-        return TurnResult(turn.index, too_long=True)
+        return TurnResult(turn.index, skipped=True)
     given = _given(view, turn.index)
     try:
-        answer = await _ask(ctx, prompt, TurnClaims)
-        problems = [p for claim in answer.claims if (p := claim_problem(claim, turn, given))]
+        claims = (await _ask(ctx, prompt, TurnClaims)).claims
+        problems = [p for claim in claims if (p := claim_problem(claim, turn, given))]
         if problems:
             LOGGER.warning("evals.claim_grounding.recheck turn=%s", turn.index)
-            answer = await _ask(ctx, _again(prompt, problems), TurnClaims)
+            second = (await _ask(ctx, _again(prompt, problems), TurnClaims)).claims
+            sound = [claim for claim in claims if claim_problem(claim, turn, given) is None]
+            claims = _merged(sound, second, [claim for claim in claims if claim not in sound])
     except (JudgeFailed, ValidationError) as exc:
         LOGGER.warning(
             "evals.claim_grounding.turn_failed turn=%s error=%s", turn.index, type(exc).__name__
         )
         return TurnResult(turn.index, error=exc)
-    known = _known_numbers(view, turn.index, given)
-    entries = tuple(_entry(turn, claim, given, known) for claim in answer.claims)
+    entries = tuple(_entry(turn, claim, given) for claim in claims)
     return TurnResult(turn.index, claims=await _confirmed(ctx, view, turn.index, entries))
 
 
@@ -387,16 +422,19 @@ def _row(results: Sequence[TurnResult], truncated: bool) -> ScoreRow:
     counts: dict[str, int] = {
         v: sum(1 for claim in claims if claim["verdict"] == v) for v in OUTCOMES
     }
-    unread = [result.turn for result in results if result.error or result.too_long]
+    unread = [result.turn for result in results if result.error or result.skipped]
     body = {**counts, "turns_not_checked": unread, "verdicts": claims, "truncated": truncated}
     explanation = json.dumps(body, ensure_ascii=False)
     judged = len(claims) - counts[UNCHECKED] - counts["general"]
+    open_ended = bool(unread) or any("unconfirmed" in claim for claim in claims)
     if judged == 0:
-        return ScoreRow(name=CLAIM_GROUNDING, score=None, label="skip", explanation=explanation)
+        label = INCOMPLETE if open_ended else "skip"
+        return ScoreRow(name=CLAIM_GROUNDING, score=None, label=label, explanation=explanation)
+    clean = INCOMPLETE if open_ended else "pass"
     return ScoreRow(
         name=CLAIM_GROUNDING,
         score=counts["grounded"] / judged,
-        label=FLAG_LABEL if any(counts[v] for v in FLAGGED) else "pass",
+        label=FLAG_LABEL if any(counts[v] for v in FLAGGED) else clean,
         explanation=explanation,
         annotator_kind="LLM",
     )
