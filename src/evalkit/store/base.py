@@ -301,6 +301,18 @@ class RunDetail(BaseModel):
     evaluations: list[EvaluationRow] = Field(default_factory=list)
 
 
+class RunOutcome(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    case_id: str
+    repetition: int
+    finished: bool
+    errored: bool
+    invalid: bool
+    evaluator_errors: int
+    bucketed_scores: list[float]
+
+
 class AggregateRows(BaseModel):
     experiment: Experiment
     case_scores: list[tuple[str, str, float, str | None, str | None]]
@@ -312,6 +324,7 @@ class AggregateRows(BaseModel):
     invalid_runs: dict[str, int] = Field(default_factory=dict)
     selected_cases: int = 0
     sources: dict[str, str]
+    run_outcomes: list[RunOutcome] = Field(default_factory=list)
 
 
 RunState = Literal["pending", "ran", "evaluated"]

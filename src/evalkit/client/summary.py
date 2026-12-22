@@ -119,6 +119,27 @@ def _bucket_coverage(report: dict, bucket: str) -> str:
     return f"  ({covered} of {total} cases)" if covered < total else ""
 
 
+def _reliability_lines(report: dict) -> list[str]:
+    rel = report.get("reliability")
+    if not rel:
+        return []
+    ci = rel["pass_1_ci"]
+    parts = [f"pass^1 {_fmt(rel['pass_1'])} ({ci['low']:.2f}–{ci['high']:.2f})"]
+    top = rel["pass_k"][-1]
+    if top["k"] > 1:
+        covered = (
+            f" ({top['cases']} of {rel['cases']} cases)" if top["cases"] < rel["cases"] else ""
+        )
+        parts.append(f"pass^{top['k']} {_fmt(top['value'])}{covered}")
+    if rel["mean_spread"] is not None:
+        parts.append(f"P90–P10 {_fmt(rel['mean_spread'])}")
+    skipped = f", {rel['skipped_cases']} without a counted run" if rel["skipped_cases"] else ""
+    return [
+        f"reliability: {' · '.join(parts)}",
+        f"  ({_runs(rel['runs'])} over {rel['cases']} cases{skipped})",
+    ]
+
+
 def summary_lines(report: dict, base: dict | None = None) -> list[str]:
     lines = [f"\nexperiment {report['experiment_id']}  {report['name']} of {report['dataset']}"]
     if base is not None:
@@ -136,6 +157,7 @@ def summary_lines(report: dict, base: dict | None = None) -> list[str]:
             f"{_fmt_delta(base_buckets.get(bucket), value)}"
             for bucket, value in scored.items()
         ]
+    lines += _reliability_lines(report)
     lines.append("evaluators:")
     for stat in report["evaluators"]:
         errored = f", {stat['errors']} errored" if stat.get("errors") else ""

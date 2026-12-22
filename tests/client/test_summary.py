@@ -37,6 +37,46 @@ def test_summary_without_any_scored_bucket_has_no_buckets_heading():
     assert "buckets:" not in lines
 
 
+def _reliability(**kw):
+    return {
+        "runs": 18,
+        "cases": 5,
+        "skipped_cases": 0,
+        "pass_1": 0.72,
+        "pass_1_ci": {"low": 0.61, "high": 0.81},
+        "pass_k": [
+            {"k": 1, "value": 0.72, "cases": 5},
+            {"k": 4, "value": 0.4, "cases": 5},
+        ],
+        "mean_spread": 0.35,
+        **kw,
+    }
+
+
+def test_summary_shows_reliability_line_after_buckets():
+    lines = summary_lines({**REPORT, "reliability": _reliability()})
+    at = lines.index("reliability: pass^1 0.72 (0.61–0.81) · pass^4 0.40 · P90–P10 0.35")
+    assert lines[at + 1] == "  (18 runs over 5 cases)"
+    assert lines[at - 1].startswith("  trajectory")
+
+
+def test_summary_reliability_names_partial_coverage_and_skipped_cases():
+    rel = _reliability(
+        skipped_cases=1,
+        pass_k=[{"k": 1, "value": 0.72, "cases": 5}, {"k": 3, "value": 0.5, "cases": 2}],
+        mean_spread=None,
+    )
+    lines = summary_lines({**REPORT, "reliability": rel})
+    assert "reliability: pass^1 0.72 (0.61–0.81) · pass^3 0.50 (2 of 5 cases)" in lines
+    assert "  (18 runs over 5 cases, 1 without a counted run)" in lines
+
+
+def test_summary_without_reliability_has_no_line():
+    assert not any(line.startswith("reliability") for line in summary_lines(REPORT))
+    lines = summary_lines({**REPORT, "reliability": None})
+    assert not any(line.startswith("reliability") for line in lines)
+
+
 def _case(case_id, overall, **scores):
     return {
         "case_id": case_id,

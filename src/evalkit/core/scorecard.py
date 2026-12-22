@@ -18,7 +18,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from evalkit.store.base import AggregateRows
+from evalkit.core.reliability import PASS_THRESHOLD, CaseRuns, Reliability, reliability
+from evalkit.store.base import AggregateRows, RunOutcome
 
 GAUGE_PREFIX = "gauge_"
 
@@ -145,6 +146,7 @@ class Report(BaseModel):
     gauges: list[GaugeStat]
     evaluator_columns: list[str]
     baseline_id: str | None = None
+    reliability: Reliability | None = None
 
 
 def _mean(values: list[float]) -> float | None:
@@ -177,9 +179,37 @@ def _aggregate_rows(agg: AggregateRows) -> dict[str, CaseRow]:
     return rows
 
 
+def _counted(outcome: RunOutcome) -> bool:
+    if outcome.invalid or not outcome.finished:
+        return False
+    return outcome.errored or (outcome.evaluator_errors == 0 and bool(outcome.bucketed_scores))
+
+
+def _case_runs(outcomes: list[RunOutcome]) -> CaseRuns:
+    return CaseRuns(
+        passed=tuple(
+            not o.errored and all(v >= PASS_THRESHOLD for v in o.bucketed_scores) for o in outcomes
+        ),
+        scores=tuple(
+            sum(o.bucketed_scores) / len(o.bucketed_scores) for o in outcomes if not o.errored
+        ),
+    )
+
+
+def run_reliability(agg: AggregateRows) -> Reliability | None:
+    if agg.experiment.repetitions < 2:
+        return None
+    by_case: dict[str, list[RunOutcome]] = {}
+    for outcome in agg.run_outcomes:
+        runs = by_case.setdefault(outcome.case_id, [])
+        if _counted(outcome):
+            runs.append(outcome)
+    return reliability([_case_runs(runs) for _, runs in sorted(by_case.items())])
+
+
 def assemble_report(agg: AggregateRows, baseline: AggregateRows | None = None) -> Report:
     exp = agg.experiment
-    return _report(
+    report = _report(
         Report(
             experiment_id=str(exp.id),
             name=f"#{exp.number}",
@@ -202,6 +232,7 @@ def assemble_report(agg: AggregateRows, baseline: AggregateRows | None = None) -
         {name: bucket for _, name, _, _, bucket in agg.case_scores},
         None if baseline is None else (str(baseline.experiment.id), _aggregate_rows(baseline)),
     )
+    return report.model_copy(update={"reliability": run_reliability(agg)})
 
 
 def _report(

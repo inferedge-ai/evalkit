@@ -45,6 +45,13 @@ export const GLOSSARY: Record<string, string> = {
   "bucket:efficiency": "Mean max_response_time score across cases.",
   "bucket:custom": "Mean of all custom-evaluator scores across cases.",
 
+  "reliability:pass_1":
+    "Share of runs that passed: every bucketed score at least 0.80. Errored runs count as failures; invalid runs, unfinished runs and runs a judge failed to score are left out. The range is a 95% Wilson interval over all runs, approximate because runs of one case are not independent.",
+  "reliability:pass_k":
+    "Chance that k fresh runs of a case all pass, for k the most counted runs any case has, averaged over the cases with at least k counted runs.",
+  "reliability:spread":
+    "P90 minus P10 of the per-run mean score within a case, averaged over cases with at least two runs that did not error: how much one case's score moves between repetitions. Errored runs have no score and are not included.",
+
   gauge_duration_seconds: "Wall-clock time of the run.",
   gauge_input_tokens:
     "Input tokens the agent consumed, from the trajectory's token usage.",

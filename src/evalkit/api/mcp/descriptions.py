@@ -289,7 +289,8 @@ Errors:
 
 GET_EXPERIMENTS = """\
 Experiments by id ('scorecard of experiment 12', 'how did eval 40 score'): progress and, on \
-request, the scorecard: buckets, evaluator means, gauges.
+request, the scorecard: buckets, evaluator means, gauges, and with 2+ repetitions \
+reliability (pass^k, Wilson interval, P90-P10 spread).
 
 Sibling tools — pick the right one:
   - For aggregate scores of an experiment -> this tool with include=["scorecard"]
