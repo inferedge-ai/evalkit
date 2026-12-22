@@ -117,9 +117,26 @@
   the second after 300. An answered error is not tried again.
 
 - **Evaluators:** In a conversation case, `answer_rubrics` reads the whole
-  conversation (without `conversation.history`) instead of the last reply, and
-  `trajectory_rubric_score` is 1 when every rubric is satisfied and 0
-  otherwise. Both score other cases as before.
+  conversation (without `conversation.history`) instead of the last reply.
+
+- **Evaluators:** `trajectory_rubrics` grades a conversation turn by turn.
+  One unmet rubric fails the run: `trajectory_rubric_score` is 1 when every
+  rubric is met, else the share met, capped at 0.79. A rubric about how to
+  react to something is checked on every occasion it came up. One about
+  something that never came up is `not_exercised` and left out of the score.
+  `conversation.success_condition` and `conversation.expect` are graded as
+  rubrics too. Every verdict names the turn or step. An agent that shares no
+  trajectory is graded on its messages. A conversation over 400,000
+  characters is read with tools, which needs a judge that supports tool
+  calling. Other cases are scored as before.
+
+- **Evaluators:** A trajectory rubric can be a mapping with `importance`:
+  `minor` is reported and never fails a conversation; `critical` makes a
+  conversation in which it never came up `not_tested`. Such a run gets no
+  score, counts as neither passed nor failed, and is counted in the
+  scorecard's `not_tested_runs`. Runs flagged by `simulator_fidelity` are
+  also left out of pass^k. `evalkit lint` adds `W-CONVERSATION-GOAL-UNSCORED`
+  and `W-IMPORTANCE-ONE-TURN`.
 
 - **Evaluators:** A run has a new status, `invalid`: evalkit's own judge
   failed while playing the user or checking a turn, so the failure says

@@ -7,7 +7,12 @@ import pytest
 from evalkit.cli import main as cli_main
 from evalkit.cli import skill_targets
 from evalkit.client import api as client_api
-from evalkit.core.evaluators import presentation, rubrics, trajectory_rubrics
+from evalkit.core.evaluators import (
+    presentation,
+    rubrics,
+    trajectory_conversation,
+    trajectory_rubrics,
+)
 from evalkit.core.judge import JudgeUsage
 from evalkit.db import users
 
@@ -51,3 +56,4 @@ def stub_judges(monkeypatch):
     monkeypatch.setattr(rubrics, "call_judge", fake_rubric_judge)
     monkeypatch.setattr(presentation, "call_judge", fake_rubric_judge)
     monkeypatch.setattr(trajectory_rubrics, "call_judge", fake_rubric_judge)
+    monkeypatch.setattr(trajectory_conversation, "call_judge", fake_rubric_judge)

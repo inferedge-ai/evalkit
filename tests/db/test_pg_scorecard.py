@@ -29,7 +29,14 @@ Score = tuple[str, str, EvaluationSource, EvaluatorKind, float | None, str | Non
 
 
 def ev(
-    name, value=None, *, producer=None, source=EvaluationSource.BUILTIN, gauge=False, error=None
+    name,
+    value=None,
+    *,
+    producer=None,
+    source=EvaluationSource.BUILTIN,
+    gauge=False,
+    error=None,
+    label=None,
 ):
     return (
         name,
@@ -38,6 +45,7 @@ def ev(
         EvaluatorKind.GAUGE if gauge else EvaluatorKind.SCORE,
         value,
         error,
+        label,
     )
 
 
@@ -106,9 +114,15 @@ async def _store(s, exp_id, runs) -> None:
                 ref.experiment_run_id,
                 [
                     EvaluationRow(
-                        producer=producer, name=name, kind=kind, source=source, value=v, error=e
+                        producer=producer,
+                        name=name,
+                        kind=kind,
+                        source=source,
+                        value=v,
+                        error=e,
+                        label=label,
                     )
-                    for name, producer, source, kind, v, e in batch
+                    for name, producer, source, kind, v, e, label in batch
                 ],
             )
 
@@ -163,6 +177,7 @@ EXPECTED = {
             "errored_runs": 0,
             "invalid_runs": 0,
             "flagged_runs": 0,
+            "not_tested_runs": 0,
             "repetitions": 2,
             "overall": pytest.approx(1.6 / 3),
             "baseline_overall": 0.2,
@@ -177,6 +192,7 @@ EXPECTED = {
             "errored_runs": 1,
             "invalid_runs": 0,
             "flagged_runs": 0,
+            "not_tested_runs": 0,
             "repetitions": 2,
             "overall": 1.0,
             "baseline_overall": 1.0,
@@ -355,6 +371,24 @@ async def test_flagged_runs_count(session_factory, experiments):
     assert q3.overall == 1.0
     [stat] = [e for e in report.evaluators if e.name == "simulator_fidelity"]
     assert stat.bucket is None
+    assert report.reliability.runs == 4
+
+
+async def test_a_run_that_was_not_tested_neither_passes_nor_fails(session_factory, experiments):
+    current, _ = experiments
+    content = ev("answer_rubric_score", 1.0, producer="answer_rubric")
+    failed = ev("answer_rubric_score", 0.2, producer="answer_rubric")
+    untested = ev("trajectory_rubric_score", None, label="not_tested")
+    runs = {
+        ("q-3", 1): (None, [[content, untested]]),
+        ("q-3", 2): (None, [[failed, untested]]),
+    }
+    async with session_factory() as s:
+        await _store(s, current, runs)
+        report = assemble_report(await aggregate(s, current))
+    q3 = next(row for row in report.cases if row.case_id == "q-3")
+    assert (report.not_tested_runs, q3.not_tested_runs) == (1, 1)
+    assert "trajectory_rubric_score" not in q3.errors
 
 
 DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE, INVALID = (

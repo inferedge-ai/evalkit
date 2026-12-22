@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Any, Literal
 
@@ -82,6 +82,7 @@ class BuiltinEval:
     emits: tuple[str, ...]
     uses_judge: bool = False
     local_only: bool = False
+    reads_messages_alone: bool = False
 
 
 BUILTIN_EVALUATORS: dict[str, BuiltinEval] = {}
@@ -94,6 +95,7 @@ def builtin_evaluator(
     emits: tuple[str, ...] | None = None,
     uses_judge: bool = False,
     local_only: bool = False,
+    reads_messages_alone: bool = False,
 ):
     def decorate(fn: EvalFn) -> EvalFn:
         BUILTIN_EVALUATORS[name] = BuiltinEval(
@@ -104,6 +106,7 @@ def builtin_evaluator(
             emits=emits or (name,),
             uses_judge=uses_judge,
             local_only=local_only,
+            reads_messages_alone=reads_messages_alone,
         )
         return fn
 
@@ -130,7 +133,10 @@ async def execute(
     config: dict[str, Any],
     capabilities: Capabilities,
 ) -> list[ScoreRow]:
-    if not gate(evaluator, capabilities):
+    gated = not gate(evaluator, capabilities)
+    if gated and evaluator.reads_messages_alone and ctx.conversation is not None:
+        ctx, gated = replace(ctx, trajectory_view=None), False
+    if gated:
         missing = sorted(
             flag for flag in evaluator.requires if not getattr(capabilities.provides, flag, False)
         )

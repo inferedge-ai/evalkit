@@ -16,6 +16,7 @@ from evalkit.core.judge import SUBMIT_TOOL, JudgeTool
 from evalkit.core.turn_view import TurnView
 
 FINAL_ANSWER = "final answer"
+_TURN = re.compile(r"^turns? (?P<start>\d+)(?:-(?P<end>\d+))?$", re.IGNORECASE)
 _REF = re.compile(r"^(?P<agent>.+):(?P<start>\d+)(?:-(?P<end>\d+))?$")
 
 READER_LEGEND = f"""\
@@ -89,6 +90,11 @@ def step_ids(view: TurnView, *, include_subagents: bool) -> frozenset[str]:
     )
 
 
+def cited_places(view: TurnView) -> frozenset[str]:
+    turns = frozenset(f"turn:{turn.index}" for turn in view.turns)
+    return step_ids(view, include_subagents=True) | turns
+
+
 def evidence_problem(evidence: str, ids: frozenset[str]) -> str | None:
     refs = [ref.strip() for ref in re.split(r"[,;]", evidence) if ref.strip()]
     if not refs:
@@ -96,14 +102,16 @@ def evidence_problem(evidence: str, ids: frozenset[str]) -> str | None:
     for ref in refs:
         if ref.lower() == FINAL_ANSWER:
             continue
-        match = _REF.match(ref)
+        in_turns = _TURN.match(ref)
+        match = in_turns or _REF.match(ref)
         if match is None:
             return f'"{ref}" is not a step such as "main:4" or "main:4-5"'
+        agent = "turn" if in_turns else match["agent"]
         start = int(match["start"])
         end = int(match["end"] or start)
         if end < start:
             return f'"{ref}" ends before it starts'
         for number in (start, end):
-            if f"{match['agent']}:{number}" not in ids:
-                return f"{match['agent']}:{number} is not a step of this trajectory"
+            if f"{agent}:{number}" not in ids:
+                return f"{agent}:{number} is not a step of this trajectory"
     return None

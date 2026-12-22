@@ -211,6 +211,8 @@ def outcome(
     finished: bool = True,
     errored: bool = False,
     invalid: bool = False,
+    flagged: bool = False,
+    not_tested: bool = False,
     evaluator_errors: int = 0,
 ) -> RunOutcome:
     return RunOutcome(
@@ -219,6 +221,8 @@ def outcome(
         finished=finished,
         errored=errored,
         invalid=invalid,
+        flagged=flagged,
+        not_tested=not_tested,
         evaluator_errors=evaluator_errors,
         bucketed_scores=scores,
     )
@@ -280,6 +284,24 @@ def test_errored_run_counts_as_failure_even_with_evaluator_errors():
     )
     assert rel is not None
     assert (rel.runs, rel.pass_1, rel.mean_spread) == (2, 0.5, None)
+
+
+def test_flagged_and_untested_runs_are_left_out_of_reliability():
+    outcomes = repeated(
+        [
+            outcome("q-1", 1, [1.0]),
+            outcome("q-1", 2, [0.2]),
+            outcome("q-1", 3, [1.0], not_tested=True),
+            outcome("q-1", 4, [0.0], flagged=True),
+            outcome("q-1", 5, [0.1], not_tested=True),
+        ],
+        repetitions=5,
+    )
+    agg = outcomes.model_copy(update={"repetitions_seen": {"q-1": 5}})
+    rel = run_reliability(agg)
+    assert rel is not None
+    assert (rel.runs, rel.pass_1) == (3, pytest.approx(1 / 3))
+    assert assemble_report(agg).not_tested_runs == 1
 
 
 def test_no_reliability_when_every_run_drops_out():

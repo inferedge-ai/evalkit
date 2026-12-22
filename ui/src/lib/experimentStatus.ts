@@ -96,7 +96,11 @@ export function erroredNote(report: Report): string | null {
     );
   if (report.flagged_runs)
     notes.push(
-      `${report.flagged_runs} ${report.flagged_runs === 1 ? "conversation" : "conversations"} flagged: the simulated user broke its scenario; their scores are kept.`,
+      `${report.flagged_runs} ${report.flagged_runs === 1 ? "conversation" : "conversations"} flagged: the simulated user broke its scenario; their scores are kept, and pass^k leaves them out.`,
+    );
+  if (report.not_tested_runs)
+    notes.push(
+      `${report.not_tested_runs} ${report.not_tested_runs === 1 ? "conversation" : "conversations"} not tested: what the case tests never came up, so they neither passed nor failed.`,
     );
   return notes.length ? notes.join(" ") : null;
 }
