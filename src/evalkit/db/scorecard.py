@@ -1,6 +1,6 @@
 from typing import NamedTuple
 
-from sqlalchemy import ColumnElement, Select, func, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,7 @@ from evalkit.core.scorecard import (
     NOT_AGENT_SCORES,
     NOT_TESTED,
     SIMULATOR_FIDELITY,
+    TRAJECTORY_RUBRIC_SCORE,
     Errored,
     classify_errored,
 )
@@ -96,6 +97,7 @@ def _run_outcomes(exp_id: int) -> Select:
         & (Evaluation.source == EvaluationSource.BUILTIN.value)
         & (Evaluation.label == NOT_TESTED)
     )
+    behaviour = Evaluation.name == TRAJECTORY_RUBRIC_SCORE
     return (
         select(
             Case.case_id.label("case_id"),
@@ -104,7 +106,13 @@ def _run_outcomes(exp_id: int) -> Select:
             is_errored_run().label("errored"),
             is_invalid_run().label("invalid"),
             (func.count(Evaluation.id).filter(flagged) > 0).label("flagged"),
-            (func.count(Evaluation.id).filter(not_tested) > 0).label("not_tested"),
+            or_(
+                func.count(Evaluation.id).filter(not_tested & behaviour) > 0,
+                and_(
+                    func.count(Evaluation.id).filter(not_tested) > 0,
+                    func.count(Evaluation.id).filter(bucketed) == 0,
+                ),
+            ).label("not_tested"),
             func.count(Evaluation.id).filter(failed).label("evaluator_errors"),
             array_agg(Evaluation.value).filter(bucketed).label("bucketed_scores"),
         )

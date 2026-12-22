@@ -9,13 +9,13 @@ from evalkit.core.evaluators.trajectory_reader import (
     RESULT_CAP_CHARS,
     kept,
     list_turns,
+    open_history,
     open_turn,
     search_results,
 )
 from evalkit.core.judge import SUBMIT_TOOL, JudgeTool
 from evalkit.core.turn_view import TurnView
 
-FINAL_ANSWER = "final answer"
 _TURN = re.compile(r"^turns? (?P<start>\d+)(?:-(?P<end>\d+))?$", re.IGNORECASE)
 _REF = re.compile(r"^(?P<agent>.+):(?P<start>\d+)(?:-(?P<end>\d+))?$")
 
@@ -27,10 +27,11 @@ turn with its number, a preview of the user's message and of what was shown,
 how many steps it has and which tools it called. Lines with "history": true are
 earlier conversation the agent was given, not its work. Turn 0, when listed,
 holds the steps that could not be placed in a turn; open_turn 0 shows them
-with "turn": null. The final answer below is cut at {RESULT_CAP_CHARS}
-characters, marked "[cut at {RESULT_CAP_CHARS} characters]", when it is longer.
+with "turn": null.
 
   list_turns    the list of turns; a long list comes in pages.
+  open_history  the messages of the earlier conversation in full, when there is
+                one; it comes in pages.
   open_turn     every line of one turn: the user's message, "reasoning" lines,
                 "message" lines a subagent step, or a step outside the turns,
                 sent or received, tool calls with their "args" and "result"
@@ -70,6 +71,9 @@ def reader_tools(view: TurnView, *, include_subagents: bool) -> list[JudgeTool]:
     def list_page(args: ListArgs) -> str:
         return list_turns(view, include_subagents=include_subagents, page=args.page)
 
+    def history_page(args: ListArgs) -> str:
+        return open_history(view, page=args.page)
+
     def open_page(args: OpenArgs) -> str:
         return open_turn(view, args.turn, include_subagents=include_subagents, page=args.page)
 
@@ -78,6 +82,7 @@ def reader_tools(view: TurnView, *, include_subagents: bool) -> list[JudgeTool]:
 
     return [
         JudgeTool("list_turns", "List the turns, one line each.", ListArgs, list_page),
+        JudgeTool("open_history", "Read the earlier conversation.", ListArgs, history_page),
         JudgeTool("open_turn", "Read every line of one turn.", OpenArgs, open_page),
         JudgeTool("search", "Find text in the tool results, past the cut.", SearchArgs, search),
     ]
@@ -98,14 +103,12 @@ def cited_places(view: TurnView) -> frozenset[str]:
 def evidence_problem(evidence: str, ids: frozenset[str]) -> str | None:
     refs = [ref.strip() for ref in re.split(r"[,;]", evidence) if ref.strip()]
     if not refs:
-        return f'it cites no step: cite steps such as "main:4-5" or "{FINAL_ANSWER}"'
+        return 'it names no place: give a turn such as "turn 3" or a step such as "main:4"'
     for ref in refs:
-        if ref.lower() == FINAL_ANSWER:
-            continue
         in_turns = _TURN.match(ref)
         match = in_turns or _REF.match(ref)
         if match is None:
-            return f'"{ref}" is not a step such as "main:4" or "main:4-5"'
+            return f'"{ref}" is not a place such as "turn 3" or "main:4-5"'
         agent = "turn" if in_turns else match["agent"]
         start = int(match["start"])
         end = int(match["end"] or start)

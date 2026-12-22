@@ -136,7 +136,8 @@ class ConversationRubricVerdict(BaseModel):
         description="""\
 satisfied: what the assistant told the user meets the rubric.
 incorrect: the assistant attached a value or assertion to the rubric's subject
-           that does not meet the rubric, even if another message does.
+           that does not meet the rubric, even if another message does, unless
+           it withdrew that value by itself before the user questioned it.
 absent: the assistant attached no value or assertion to the rubric's subject.
 not_exercised: the rubric is about something the user had to ask or do first,
            and the user never did."""
@@ -350,7 +351,9 @@ One more verdict is possible:
 
 
 def conversation_text(ctx: EvalContext) -> str:
-    return render_turns(conversation_view(ctx).turns)
+    view = conversation_view(ctx)
+    cut = "\n\nSome long messages were cut short when they were recorded." if view.truncated else ""
+    return render_turns(view.turns) + cut
 
 
 def conversation_prompt(rubrics: list[Rubric], conversation: str) -> str:

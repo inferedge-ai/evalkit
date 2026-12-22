@@ -43,6 +43,7 @@ CLAIM_GROUNDING = "claim_grounding"
 FLAG_LABEL = "flag"
 NOT_AGENT_SCORES = frozenset({SIMULATOR_FIDELITY, CLAIM_GROUNDING})
 NOT_TESTED = "not_tested"
+TRAJECTORY_RUBRIC_SCORE = "trajectory_rubric_score"
 
 BUCKET_ORDER: tuple[str, ...] = (
     "content",

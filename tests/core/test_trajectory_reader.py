@@ -66,6 +66,16 @@ def parse(text: str) -> list[dict]:
     return [json.loads(line) for line in text.splitlines()]
 
 
+def test_the_earlier_conversation_can_be_read_in_full():
+    long = "x" * (reader.PREVIEW_CHARS + 50)
+    lines = parse(reader.open_history(turn_view(history=(Message(role="user", content=long),))))
+    assert lines == [
+        {"page": 1, "pages": 1},
+        {"history": True, "role": "user", "content": long},
+    ]
+    assert reader.open_history(turn_view()) == "there is no earlier conversation"
+
+
 def test_list_turns_summarises_each_turn_without_results():
     lines = parse(reader.list_turns(turn_view(), include_subagents=False))
     assert lines[0] == {"page": 1, "pages": 1}

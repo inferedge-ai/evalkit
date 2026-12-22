@@ -590,6 +590,9 @@ def test_a_missing_turn_is_filled_and_marked_partial():
     assert [(s.source, s.message) for s in merged.steps][-2:] == [("user", "more"), ("agent", "ok")]
     assert status == TrajectoryStatus.PARTIAL
     assert note == "turn 2 has no trajectory"
+    assert merged.extra["conversation_missing_turns"] == [2]
+    complete, _, _ = merge_turns([turn(1, "hi", [("agent", "hello")])], "s")
+    assert "conversation_missing_turns" not in complete.extra
 
 
 def test_session_trajectory_with_fewer_user_steps_than_turns_gets_a_note():
