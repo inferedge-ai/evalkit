@@ -362,3 +362,38 @@ async def test_tag_overrides_eval_judge(llm):
     assert route.calls[0].request.headers["x-litellm-tags"] == (
         "eval-simulator,evaluator:simulated_user"
     )
+
+
+async def verdict_from_judge(cfg: JudgeSettings = CFG) -> Verdict:
+    parsed, _ = await call_judge(
+        cfg,
+        api_key="k",
+        system_prompt="s",
+        user_prompt="u",
+        output_type=Verdict,
+        evaluator_name="x",
+    )
+    return parsed
+
+
+@pytest.mark.parametrize("failure", [httpx.ReadTimeout("slow"), httpx.ConnectError("down")])
+async def test_a_call_that_times_out_or_cannot_connect_is_tried_once_more(llm, failure):
+    answer = httpx.Response(200, json=completion('{"score": 1, "reason": "ok"}'))
+    route = llm.post(URL).mock(side_effect=[failure, answer])
+    assert (await verdict_from_judge()).score == 1
+    assert route.call_count == 2
+
+
+async def test_a_second_timeout_fails_the_call(llm):
+    slow = [httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow")]
+    route = llm.post(URL).mock(side_effect=slow)
+    with pytest.raises(JudgeFailed):
+        await verdict_from_judge()
+    assert route.call_count == 2
+
+
+async def test_an_answered_error_is_not_tried_again(llm):
+    route = llm.post(URL).mock(return_value=httpx.Response(400, json={"error": {"message": "no"}}))
+    with pytest.raises(JudgeFailed):
+        await verdict_from_judge()
+    assert route.call_count == 1

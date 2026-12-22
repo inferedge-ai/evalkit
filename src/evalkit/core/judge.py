@@ -1,5 +1,8 @@
 import json
+import logging
 import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -10,6 +13,8 @@ from pydantic import BaseModel, ValidationError
 
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.endpoints import check_model_name
+
+LOGGER = logging.getLogger(__name__)
 
 KEYLESS = "none"
 
@@ -100,19 +105,66 @@ def explain_failure(api_type: str, exc: openai.APIError) -> str:
     return f"the judge's {api_type} endpoint answered {status}: {message}"
 
 
+FIRST_TRY_SECONDS = 120
+SECOND_TRY_SECONDS = 300
+
+
+async def _answer_or_none(sent: dict[str, Any], seconds: int) -> Any | None:
+    try:
+        return await litellm.acompletion(**sent, timeout=seconds)
+    except openai.APIError as exc:
+        if find_response_status(exc) is not None:
+            raise
+        LOGGER.warning("judge.no_answer error=%s", type(exc).__name__)
+        return None
+
+
 async def complete(api_type: str, request: dict[str, Any]) -> Any:
     client = (
         None if api_type in OPENAI_CLIENT_API_TYPES else AsyncHTTPHandler(follow_redirects=False)
     )
+    sent = request if client is None else {**request, "client": client}
     try:
-        if client is None:
-            return await litellm.acompletion(**request)
-        return await litellm.acompletion(**request, client=client)
+        answer = await _answer_or_none(sent, FIRST_TRY_SECONDS)
+        if answer is not None:
+            return answer
+        return await litellm.acompletion(**sent, timeout=SECOND_TRY_SECONDS)
     except openai.APIError as exc:
         raise JudgeFailed(describe_failure(api_type, exc, request["api_base"])) from exc
     finally:
         if client is not None:
             await client.close()
+
+
+def _request(
+    cfg: JudgeSettings,
+    *,
+    api_key: str | None,
+    model: str | None,
+    messages: list[dict[str, Any]],
+    session_id: str | None,
+    evaluator_name: str,
+    tag: str,
+) -> dict[str, Any]:
+    if cfg.base_url is None:
+        raise ValueError(f"judge provider {cfg.provider} is called by the evalkit server")
+    check_model_name(model or cfg.model)
+    api_type = cfg.api_type or "openai"
+    return {
+        **build_judge_params(cfg),
+        "model": f"{api_type}/{model or cfg.model}",
+        "api_base": cfg.base_url,
+        "api_key": api_key or KEYLESS,
+        "messages": messages,
+        "extra_headers": judge_headers(session_id, evaluator_name, tag),
+        "drop_params": True,
+        "max_retries": 0,
+    }
+
+
+def _count(usage: JudgeUsage, response: Any) -> None:
+    usage.input_tokens += response.usage.prompt_tokens or 0
+    usage.output_tokens += response.usage.completion_tokens or 0
 
 
 async def call_judge[T: BaseModel](
@@ -128,39 +180,29 @@ async def call_judge[T: BaseModel](
     tag: str = "eval-judge",
     usage: JudgeUsage | None = None,
 ) -> tuple[T, JudgeUsage]:
-    if cfg.base_url is None:
-        raise ValueError(f"judge provider {cfg.provider} is called by the evalkit server")
-    check_model_name(model or cfg.model)
     usage = usage if usage is not None else JudgeUsage()
-    messages = [
+    messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]
-    api_type = cfg.api_type or "openai"
+    response_format = {
+        "type": "json_schema",
+        "json_schema": {"name": output_type.__name__, "schema": output_type.model_json_schema()},
+    }
     for attempt in range(2):
-        response = await complete(
-            api_type,
-            {
-                **build_judge_params(cfg),
-                "model": f"{api_type}/{model or cfg.model}",
-                "api_base": cfg.base_url,
-                "api_key": api_key or KEYLESS,
-                "messages": messages,
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": {
-                        "name": output_type.__name__,
-                        "schema": output_type.model_json_schema(),
-                    },
-                },
-                "extra_headers": judge_headers(session_id, evaluator_name, tag),
-                "drop_params": True,
-                "timeout": 300,
-                "max_retries": 0,
-            },
+        request = _request(
+            cfg,
+            api_key=api_key,
+            model=model,
+            messages=messages,
+            session_id=session_id,
+            evaluator_name=evaluator_name,
+            tag=tag,
         )
-        usage.input_tokens += response.usage.prompt_tokens or 0
-        usage.output_tokens += response.usage.completion_tokens or 0
+        response = await complete(
+            cfg.api_type or "openai", {**request, "response_format": response_format}
+        )
+        _count(usage, response)
         content = response.choices[0].message.content or ""
         try:
             return output_type.model_validate_json(content), usage
@@ -177,3 +219,189 @@ async def call_judge[T: BaseModel](
                 },
             ]
     raise AssertionError("unreachable")
+
+
+SUBMIT_TOOL = "submit"
+MAX_TOOL_STEPS = 40
+MAX_LOOP_INPUT_TOKENS = 1_500_000
+MAX_PLAIN_REPLIES = 3
+
+
+@dataclass(frozen=True)
+class JudgeTool:
+    name: str
+    description: str
+    arguments: type[BaseModel]
+    run: Callable[[Any], str]
+
+
+class JudgeStopped(Exception):
+    pass
+
+
+def _tool_spec(name: str, description: str, arguments: type[BaseModel]) -> dict[str, Any]:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": arguments.model_json_schema(),
+        },
+    }
+
+
+def _answer_call(tools: dict[str, JudgeTool], name: str, raw: str) -> str:
+    tool = tools.get(name)
+    if tool is None:
+        return f"there is no tool named {name}: use one of {sorted([*tools, SUBMIT_TOOL])}"
+    try:
+        arguments = tool.arguments.model_validate_json(raw or "{}")
+    except ValidationError as exc:
+        return f"the arguments for {name} are not valid: {exc.errors()[0]['msg']}"
+    return tool.run(arguments)
+
+
+@dataclass(frozen=True)
+class _Call:
+    id: str
+    name: str
+    arguments: str
+
+
+def _calls(message: Any, step: int) -> list[_Call]:
+    calls: list[_Call] = []
+    seen: set[str] = set()
+    for i, call in enumerate(message.tool_calls or []):
+        call_id = call.id if call.id and call.id not in seen else f"call_{step}_{i}"
+        seen.add(call_id)
+        calls.append(_Call(call_id, call.function.name, call.function.arguments or "{}"))
+    return calls
+
+
+def _assistant_message(content: str | None, calls: list[_Call]) -> dict[str, Any]:
+    sent: dict[str, Any] = {"role": "assistant", "content": content}
+    if not calls:
+        return sent
+    tool_calls = [
+        {
+            "id": call.id,
+            "type": "function",
+            "function": {"name": call.name, "arguments": call.arguments},
+        }
+        for call in calls
+    ]
+    return {**sent, "tool_calls": tool_calls}
+
+
+_NUDGE = f"Call a tool, or {SUBMIT_TOOL} your verdicts."
+
+
+def _nudged(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    last = messages[-1]
+    if last["role"] != "user":
+        return [*messages, {"role": "user", "content": _NUDGE}]
+    if last["content"].endswith(_NUDGE):
+        return messages
+    return [*messages[:-1], {**last, "content": f"{last['content']}\n\n{_NUDGE}"}]
+
+
+def _check_names(tools: Sequence[JudgeTool]) -> None:
+    names = [tool.name for tool in tools]
+    if SUBMIT_TOOL in names or len(set(names)) != len(names):
+        raise ValueError(f"judge tool names must be unique and not {SUBMIT_TOOL}: {names}")
+
+
+def _submitted[T: BaseModel](
+    output_type: type[T], raw: str, check: Callable[[T], str | None] | None
+) -> T | str:
+    try:
+        parsed = output_type.model_validate_json(raw)
+    except ValidationError as exc:
+        return f"the verdicts are not valid: {exc.errors()[0]['msg']}"
+    problem = check(parsed) if check is not None else None
+    return parsed if problem is None else f"the verdicts are not valid: {problem}"
+
+
+def _answers[T: BaseModel](
+    calls: list[_Call],
+    tools: dict[str, JudgeTool],
+    output_type: type[T],
+    check: Callable[[T], str | None] | None,
+) -> T | list[dict[str, Any]]:
+    answers: list[dict[str, Any]] = []
+    for call in calls:
+        if call.name == SUBMIT_TOOL:
+            result = _submitted(output_type, call.arguments, check)
+            if not isinstance(result, str):
+                return result
+            answer = result
+        else:
+            answer = _answer_call(tools, call.name, call.arguments)
+        answers = [*answers, {"role": "tool", "tool_call_id": call.id, "content": answer}]
+    return answers
+
+
+async def call_judge_with_tools[T: BaseModel](
+    cfg: JudgeSettings,
+    *,
+    api_key: str | None,
+    system_prompt: str,
+    user_prompt: str,
+    tools: Sequence[JudgeTool],
+    output_type: type[T],
+    session_id: str | None = None,
+    evaluator_name: str,
+    usage: JudgeUsage | None = None,
+    check: Callable[[T], str | None] | None = None,
+    max_steps: int = MAX_TOOL_STEPS,
+    max_input_tokens: int = MAX_LOOP_INPUT_TOKENS,
+) -> tuple[T, JudgeUsage]:
+    _check_names(tools)
+    usage = usage if usage is not None else JudgeUsage()
+    start = usage.input_tokens
+    by_name = {tool.name: tool for tool in tools}
+    specs = [_tool_spec(t.name, t.description, t.arguments) for t in tools]
+    specs.append(_tool_spec(SUBMIT_TOOL, "Return the final verdicts.", output_type))
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    plain = 0
+    for step in range(max_steps):
+        read = usage.input_tokens - start
+        if read > max_input_tokens:
+            raise JudgeStopped(
+                f"the judge read {read} input tokens without submitting its"
+                f" verdicts, over the limit of {max_input_tokens}"
+            )
+        request = _request(
+            cfg,
+            api_key=api_key,
+            model=None,
+            messages=messages,
+            session_id=session_id,
+            evaluator_name=evaluator_name,
+            tag="eval-judge",
+        )
+        response = await complete(
+            cfg.api_type or "openai", {**request, "tools": specs, "tool_choice": "required"}
+        )
+        _count(usage, response)
+        message = response.choices[0].message
+        calls = _calls(message, step)
+        if calls or message.content:
+            messages = [*messages, _assistant_message(message.content, calls)]
+        plain = 0 if calls else plain + 1
+        if plain >= MAX_PLAIN_REPLIES:
+            raise JudgeStopped(
+                f"the judge answered {plain} times in a row without calling a tool: its"
+                " provider or model may not support tool calling"
+            )
+        if not calls:
+            messages = _nudged(messages)
+            continue
+        answered = _answers(calls, by_name, output_type, check)
+        if not isinstance(answered, list):
+            return answered, usage
+        messages = [*messages, *answered]
+    raise JudgeStopped(f"the judge did not submit its verdicts within {max_steps} steps")
