@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import IO
+
+from evalkit.contracts.atif import Trajectory
+from evalkit.contracts.conversation import ConversationSpec
+from evalkit.contracts.enums import RunStatus, TrajectoryStatus
+from evalkit.contracts.harness import Capabilities, FileRef, RunMetadata
+from evalkit.core.conversation.harness_transport import HarnessTransport
+from evalkit.core.conversation.loop import drive_conversation
+from evalkit.core.conversation.players import player_for
+from evalkit.core.conversation.record import ConversationState, conversation_record
+from evalkit.core.harness import HarnessClient
+
+
+@dataclass(frozen=True)
+class HarnessConversation:
+    harness_run_id: str
+    session_id: str | None
+    status: RunStatus
+    answer: str | None
+    output: dict | None
+    error: str | None
+    model: str | None
+    metrics: dict
+    trajectory: Trajectory | None
+    trajectory_status: TrajectoryStatus | None
+    trajectory_note: str | None
+    wall_ms: int
+
+
+async def converse_on_harness(
+    client: HarnessClient,
+    caps: Capabilities,
+    conversation: dict,
+    *,
+    input: dict,
+    files: Sequence[tuple[str, IO[bytes]]] | None,
+    file_refs: list[FileRef] | None,
+    model: str | None,
+    metadata: RunMetadata,
+) -> HarnessConversation:
+    spec = ConversationSpec.model_validate(conversation)
+    transport = HarnessTransport(
+        client,
+        caps,
+        input=input,
+        files=files,
+        file_refs=file_refs,
+        model=model,
+        metadata=metadata,
+        conversation_timeout_s=client.agent.settings.conversation_timeout_seconds,
+    )
+    state = ConversationState()
+    # The transport holds the conversation's time budget, so it can stop the
+    # running turn and still return what the earlier turns produced.
+    result = await drive_conversation(
+        transport, player_for(spec, input), spec, state=state, conversation_timeout_s=None
+    )
+    trajectory, trajectory_status, note = await transport.fetch_trajectory()
+    record = conversation_record(
+        spec,
+        state,
+        ended_by="timeout" if transport.timed_out else result.ended_by,
+        session_id=transport.session_id,
+        notes=transport.notes,
+    )
+    metrics: dict = {"conversation": record.model_dump(mode="json")}
+    last = transport.last_status
+    if last is not None and last.artifacts:
+        metrics["artifacts"] = [a.model_dump(exclude_none=True) for a in last.artifacts]
+    return HarnessConversation(
+        harness_run_id=_last_run_id(transport, state),
+        session_id=transport.session_id,
+        status=result.status,
+        answer=result.answer,
+        output=result.output,
+        error=result.error,
+        model=next(
+            (r.model for r in reversed(state.replies) if r.status is RunStatus.COMPLETED),
+            None,
+        ),
+        metrics=metrics,
+        trajectory=trajectory,
+        trajectory_status=trajectory_status,
+        trajectory_note=note,
+        wall_ms=result.wall_ms,
+    )
+
+
+def _last_run_id(transport: HarnessTransport, state: ConversationState) -> str:
+    if transport.run_ids:
+        return transport.run_ids[-1]
+    started = [run_id for run_id in state.run_ids if run_id is not None]
+    if not started:
+        raise ValueError("the conversation ended before its first turn started a run")
+    return started[0]

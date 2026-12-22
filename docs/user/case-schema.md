@@ -60,7 +60,7 @@ A harness declares its own `input_schema` in `GET /capabilities` ([Harness API](
 
 ## Conversations
 
-A case with a `conversation` block is a conversation: evalkit plays the user and the agent answers each user message in turn, in one session. The whole conversation is one run. SDK runs play conversation cases; agents driven through the Harness API skip them for now.
+A case with a `conversation` block is a conversation: evalkit plays the user and the agent answers each user message in turn, in one session. The whole conversation is one run. SDK runs play every conversation case. A harness agent plays them when its capabilities declare `accepts.conversation` and its trajectories don't come from traces, and it skips `golden` cases; any other agent skips conversation cases.
 
 `input.question` is always the user's first message. `conversation.user.mode` says who plays the user after that:
 

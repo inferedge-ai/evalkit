@@ -7,6 +7,7 @@ from evalkit.contracts.enums import EvaluationSource, EvaluatorKind, RunKind, Ru
 from evalkit.db.experiments import create_experiment
 from evalkit.db.models import AgentRun, Evaluation, Experiment, ExperimentRun
 from evalkit.db.runs import (
+    harness_run_id_used,
     insert_agent_run,
     list_agent_runs,
     pending_runs,
@@ -261,6 +262,20 @@ async def test_eval_run_takes_over_a_session_stored_as_an_app_run(session_factor
         row = await s.get(AgentRun, ref.agent_run_id)
         assert (ref.agent_run_id, row.kind) == (app_id, "eval")
         assert await _evaluations(s, ref.experiment_run_id) == {}
+
+
+async def test_only_eval_runs_hold_a_run_or_session_id(session_factory, exp_id):
+    async with session_factory() as s:
+        agent_id = await _agent_id(s, exp_id)
+        turn = attempt("turn-1", RunStatus.COMPLETED).model_copy(update={"session_id": "chat"})
+        await insert_agent_run(s, agent_id, turn, RunKind.APP)
+        assert await harness_run_id_used(s, exp_id, "turn-1") is None
+        assert await harness_run_id_used(s, exp_id, "chat") is None
+        last = attempt("turn-2", RunStatus.COMPLETED).model_copy(update={"session_id": "chat"})
+        ref = await record_run(s, exp_id, "q-1", 1, last, None)
+        used = await harness_run_id_used(s, exp_id, "chat")
+        assert used is not None and f"agent run {ref.agent_run_id} in experiment" in used
+        assert await harness_run_id_used(s, exp_id, "turn-1") is None
 
 
 async def test_an_app_run_is_stored_once(session_factory, exp_id):

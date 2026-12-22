@@ -100,6 +100,12 @@ IMPORT_SETTLE = typer.Option(
 IMPORT_WAIT = typer.Option(
     None, "--import-wait", help="Seconds to wait for an imported session to complete (120)."
 )
+CONVERSATION_TIMEOUT = typer.Option(
+    None,
+    "--conversation-timeout",
+    help="Seconds a conversation case may take over all its turns, at least 1 (3600). "
+    "Each turn still stops at --run-timeout.",
+)
 APP_RUNS_CRON = typer.Option(
     None,
     "--app-runs-cron",
@@ -510,6 +516,7 @@ def register(
         repo_url: str | None = typer.Option(None, "--repo-url"),
         max_concurrent_runs: int | None = typer.Option(None, "--max-concurrent-runs"),
         run_timeout: int | None = typer.Option(None, "--run-timeout"),
+        conversation_timeout: int | None = CONVERSATION_TIMEOUT,
         poll_interval: int | None = typer.Option(None, "--poll-interval"),
         stop_grace: int | None = typer.Option(None, "--stop-grace"),
         trajectory_wait: int | None = typer.Option(None, "--trajectory-wait"),
@@ -542,6 +549,7 @@ def register(
             {
                 "max_concurrent_runs": max_concurrent_runs,
                 "run_timeout_seconds": run_timeout,
+                "conversation_timeout_seconds": conversation_timeout,
                 "poll_interval_seconds": poll_interval,
                 "stop_grace_seconds": stop_grace,
                 "trajectory_wait_seconds": trajectory_wait,
@@ -587,6 +595,7 @@ def register(
         ),
         max_concurrent_runs: int | None = typer.Option(None, "--max-concurrent-runs"),
         run_timeout: int | None = typer.Option(None, "--run-timeout"),
+        conversation_timeout: int | None = CONVERSATION_TIMEOUT,
         poll_interval: int | None = typer.Option(None, "--poll-interval"),
         stop_grace: int | None = typer.Option(None, "--stop-grace"),
         trajectory_wait: int | None = typer.Option(None, "--trajectory-wait"),
@@ -630,6 +639,7 @@ def register(
             {
                 "max_concurrent_runs": max_concurrent_runs,
                 "run_timeout_seconds": run_timeout,
+                "conversation_timeout_seconds": conversation_timeout,
                 "poll_interval_seconds": poll_interval,
                 "stop_grace_seconds": stop_grace,
                 "trajectory_wait_seconds": trajectory_wait,

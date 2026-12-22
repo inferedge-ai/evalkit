@@ -45,6 +45,7 @@ class FakeHarness:
         model_by_turn: dict[int, str] | None = None,
         omit_session_id: bool = False,
         fail_on_turn: int | None = None,
+        session_id_on_turn: dict[int, str] | None = None,
     ):
         self.conversation = conversation
         self.end_after_turns = end_after_turns
@@ -52,6 +53,7 @@ class FakeHarness:
         self.model_by_turn = model_by_turn or {}
         self.omit_session_id = omit_session_id
         self.fail_on_turn = fail_on_turn
+        self.session_id_on_turn = session_id_on_turn or {}
         self.sessions: dict[str, list[str]] = {}
         self.session_turns: dict[str, list[tuple[str, str]]] = {}
         self.ignore_time_filter = ignore_time_filter
@@ -281,7 +283,7 @@ class FakeHarness:
         }
         if self.omit_session_id:
             return {"run_id": run_id}
-        return {"run_id": run_id, "session_id": session_id}
+        return {"run_id": run_id, "session_id": self.session_id_on_turn.get(turn, session_id)}
 
     def _turn_trajectory(self, run: dict) -> dict:
         turns = self.session_turns[run["session_id"]]

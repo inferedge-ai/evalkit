@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from evalkit.config import RunnerConfig
 from evalkit.contracts.atif import Trajectory, TrajectoryValidationError, validate_trajectory
+from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.custom_evaluator import EvalCase, ScoreItem
 from evalkit.contracts.enums import (
     EvaluationSource,
@@ -58,6 +59,7 @@ from evalkit.core.capabilities import (
     supports_conversation,
     traced_capabilities,
 )
+from evalkit.core.conversation.harness_run import converse_on_harness
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.custom_eval import EvalError, score_with_custom_evaluator
 from evalkit.core.errors import error_text
@@ -330,6 +332,7 @@ class DrivenRun:
     repetition: int
     started: datetime
     harness_run_id: str
+    session_id: str | None = None
     answer: str | None = None
     output: dict | None = None
     error: str | None = None
@@ -351,6 +354,10 @@ async def _drive_one(
     repetition: int,
     model: str | None,
 ) -> DrivenRun:
+    if case.conversation is not None:
+        return await _drive_conversation(
+            deps, exp, client, caps, case, repetition, model, case.conversation
+        )
     started = datetime.now(UTC)
     clock = time.monotonic()
     file_refs: list[FileRef] | None = None
@@ -407,6 +414,57 @@ async def _drive_one(
     return driven
 
 
+async def _drive_conversation(
+    deps: RunnerDeps,
+    exp: Experiment,
+    client: HarnessClient,
+    caps: Capabilities,
+    case: CaseView,
+    repetition: int,
+    model: str | None,
+    conversation: dict,
+) -> DrivenRun:
+    started = datetime.now(UTC)
+    file_refs = (
+        await _fixture_refs(deps, case, with_urls=caps.accepts.file_urls) if case.files else None
+    )
+    with ExitStack() as stack:
+        files = (
+            await _spool_fixtures(deps, case, stack)
+            if case.files and not caps.accepts.file_urls
+            else None
+        )
+        talk = await converse_on_harness(
+            client,
+            caps,
+            conversation,
+            input=case.input,
+            files=files,
+            file_refs=file_refs,
+            model=model,
+            metadata=RunMetadata(
+                experiment_id=str(exp.id), case_id=case.case_id, repetition=repetition
+            ),
+        )
+    return DrivenRun(
+        case=case,
+        repetition=repetition,
+        started=started,
+        harness_run_id=talk.harness_run_id,
+        session_id=talk.session_id,
+        answer=talk.answer,
+        output=talk.output,
+        error=talk.error,
+        run_status=talk.status,
+        metrics=talk.metrics,
+        reported_model=talk.model,
+        trajectory=talk.trajectory,
+        trajectory_status=talk.trajectory_status,
+        trajectory_note=talk.trajectory_note,
+        wall_ms=talk.wall_ms,
+    )
+
+
 def reused_run_id(harness_run_id: str) -> str:
     return f"{harness_run_id}#reused-{uuid.uuid4().hex[:12]}"
 
@@ -418,11 +476,13 @@ async def _record_one(
     caps: Capabilities,
     driven: DrivenRun,
     holder: str | None,
+    sessions: set[str],
 ) -> str | None:
     agent = client.agent
-    used = await deps.store.harness_run_id_used(exp.id, driven.harness_run_id)
+    used = await _used_id(deps, exp, driven, sessions)
     if used is not None:
         driven.harness_run_id = reused_run_id(driven.harness_run_id)
+        driven.session_id = None
         driven.run_status = RunStatus.FAILED
         driven.error = used
         driven.trajectory = None
@@ -465,6 +525,7 @@ async def _record_one(
         wall_ms=driven.wall_ms,
         title=case_title(driven.case.input),
         model=exp.config.model or driven.reported_model,
+        session_id=driven.session_id,
     )
     driven.metrics = record.metrics
     await deps.store.record_run(
@@ -478,10 +539,28 @@ async def _record_one(
     return driven.reported_model
 
 
+async def _used_id(
+    deps: RunnerDeps, exp: Experiment, driven: DrivenRun, sessions: set[str]
+) -> str | None:
+    session_id = driven.session_id
+    if session_id is not None and session_id in sessions:
+        return (
+            f"session id {session_id} was already used in experiment {exp.id}; "
+            "each conversation needs its own session"
+        )
+    if session_id is not None:
+        sessions.add(session_id)
+    used = await deps.store.harness_run_id_used(exp.id, driven.harness_run_id)
+    if used is None and session_id is not None:
+        used = await deps.store.harness_run_id_used(exp.id, session_id)
+    return used
+
+
 @dataclass(frozen=True)
 class DroppedCases:
     files: tuple[str, ...] = ()
     conversations: tuple[str, ...] = ()
+    golden: tuple[str, ...] = ()
 
     def lines(self) -> list[str]:
         lines = []
@@ -493,20 +572,36 @@ class DroppedCases:
         if self.conversations:
             lines.append(
                 f"skipped {len(self.conversations)} conversation case(s); this agent cannot "
-                f"hold a conversation yet: {', '.join(self.conversations)}"
+                "hold a conversation: its harness must declare accepts.conversation and serve "
+                f"its own trajectories: {', '.join(self.conversations)}"
+            )
+        if self.golden:
+            lines.append(
+                f"skipped {len(self.golden)} golden conversation case(s); golden cases run "
+                f"only in SDK runs: {', '.join(self.golden)}"
             )
         return lines
 
 
-def runnable(cases: list[CaseView], caps: Capabilities) -> tuple[list[CaseView], DroppedCases]:
-    files = () if caps.accepts.file_input else tuple(sorted(c.case_id for c in cases if c.files))
-    conversations = (
-        ()
-        if supports_conversation(caps)
-        else tuple(sorted(c.case_id for c in cases if c.conversation is not None))
+def _is_golden(case: CaseView) -> bool:
+    return (
+        case.conversation is not None
+        and ConversationSpec.model_validate(case.conversation).user.mode == "golden"
     )
-    dropped = DroppedCases(files=files, conversations=conversations)
-    skipped = {*files, *conversations}
+
+
+def runnable(
+    cases: list[CaseView], caps: Capabilities, *, traced: bool
+) -> tuple[list[CaseView], DroppedCases]:
+    files = () if caps.accepts.file_input else tuple(sorted(c.case_id for c in cases if c.files))
+    conversations: tuple[str, ...] = ()
+    golden: tuple[str, ...] = ()
+    if not supports_conversation(caps, traced=traced):
+        conversations = tuple(sorted(c.case_id for c in cases if c.conversation is not None))
+    elif caps.contract_version != SDK_CONTRACT_VERSION:
+        golden = tuple(sorted(c.case_id for c in cases if _is_golden(c)))
+    dropped = DroppedCases(files=files, conversations=conversations, golden=golden)
+    skipped = {*files, *conversations, *golden}
     return [case for case in cases if case.case_id not in skipped], dropped
 
 
@@ -553,7 +648,7 @@ async def prepare_experiment(
         model = None
     dataset = await factory.dataset(req.dataset)
     cases = await factory.cases_for(dataset.ref, req.selection, agent=agent.ref)
-    cases, dropped = runnable(cases, caps)
+    cases, dropped = runnable(cases, caps, traced=agent.is_otel)
     if not cases:
         raise NothingRunnable(dataset.ref, dropped)
     check_inputs(req.agent, caps, cases)
@@ -655,11 +750,14 @@ async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str | None = N
             limit = min(limit, caps.limits.max_concurrent_runs)
         semaphore = asyncio.Semaphore(max(limit, 1))
         reported_models: list[str | None] = []
+        sessions: set[str] = set()
 
         async def bounded(case: CaseView, repetition: int) -> None:
             async with semaphore:
                 driven = await _drive_one(deps, exp, client, caps, case, repetition, model)
-            reported_models.append(await _record_one(deps, exp, client, caps, driven, holder))
+            reported_models.append(
+                await _record_one(deps, exp, client, caps, driven, holder, sessions)
+            )
 
         await asyncio.gather(
             *(

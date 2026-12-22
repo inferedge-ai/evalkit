@@ -159,6 +159,7 @@ def test_flow_06_fixture_cases_are_dropped_when_the_harness_takes_no_files(cli):
             assert created.status_code == 200, created.text
             assert created.json()["dropped_cases"] == ["fx6-2"]
             assert created.json()["dropped_conversation_cases"] == []
+            assert created.json()["dropped_golden_conversation_cases"] == []
             exp = wait(alice, created.json()["id"])
             cases = alice.get(f"/api/experiments/{exp['id']}/cases").json()
             only_files = alice.post(
