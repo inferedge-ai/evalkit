@@ -29,15 +29,18 @@ from evalkit.core.judge import JudgeUsage
 from evalkit.core.python_eval import PythonEvaluator
 from evalkit.core.remote_evaluators import RemoteEvaluator
 from evalkit.core.runner import (
+    DroppedCases,
     ExperimentRequest,
     InvalidCaseInputs,
     LeaseLost,
     MissingJudgeKey,
+    NothingRunnable,
     ScoringFailed,
     drive_experiment,
     evaluate_experiment,
     rescore_experiment,
     run_experiment,
+    runnable,
 )
 from evalkit.core.scorecard import assemble_report
 from evalkit.core.traces.sessions import SessionTrajectory
@@ -45,7 +48,7 @@ from evalkit.credentials import CredentialRegistry
 from evalkit.db.models import AgentRun, Evaluation
 from evalkit.db.models import Experiment as ExperimentRow
 from evalkit.db.workspaces import WorkspaceStore
-from evalkit.store.base import AgentRunRecord, IncomingOverlay, Selection
+from evalkit.store.base import AgentRunRecord, CaseFile, CaseView, IncomingOverlay, Selection
 from tests.fake_agents import (
     FAKE_SETTINGS,
     JUDGE_URL,
@@ -429,6 +432,66 @@ async def test_fixture_case_gated_without_accepts_files(tmp_path, stub_judges, s
     exp = await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
     assert {r.case_id for r in await env.details(exp.id)} == {"case-1", "case-2"}
     assert {c.case_id for c in await env.store.pinned_cases(exp.id)} == {"case-1", "case-2"}
+
+
+CHAT_CASE = Case.model_validate(
+    {
+        "id": "case-chat",
+        "tags": ["finance"],
+        "input": {"question": "Hi, my order arrived broken."},
+        "conversation": {"user": {"mode": "scripted", "turns": ["It is 123."]}},
+    }
+)
+
+
+async def test_conversation_case_is_skipped_for_a_harness_agent(
+    tmp_path, stub_judges, session_factory
+):
+    env = await seed_env(session_factory, tmp_path)
+    await sync_cases(env, [CHAT_CASE])
+    await approve(env, case_ids=["case-chat"])
+    exp = await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
+    assert {c.case_id for c in await env.store.pinned_cases(exp.id)} == {"case-1", "case-2"}
+
+
+async def test_only_conversation_cases_is_nothing_runnable(tmp_path, stub_judges, session_factory):
+    env = await seed_env(session_factory, tmp_path)
+    await sync_cases(env, [CHAT_CASE])
+    await approve(env, case_ids=["case-chat"])
+    req = ExperimentRequest(
+        dataset="finance@canonical",
+        agent="fake@canonical",
+        selection=Selection(case_ids=["case-chat"]),
+    )
+    with pytest.raises(NothingRunnable, match="cannot hold a conversation yet: case-chat"):
+        await prepare(env, req)
+
+
+def test_dropped_cases_name_each_reason():
+    dropped = DroppedCases(files=("fx-1",), conversations=("chat-1", "chat-2"))
+    assert dropped.lines() == [
+        "skipped 1 case(s) with fixture files; the agent accepts neither files nor file urls: fx-1",
+        "skipped 2 conversation case(s); this agent cannot hold a conversation yet: chat-1, chat-2",
+    ]
+    assert DroppedCases().lines() == []
+
+
+@pytest.mark.parametrize("file_input", [True, False])
+def test_a_conversation_case_with_files_is_dropped_for_each_reason(file_input):
+    view = CaseView(
+        case_ref=1,
+        case_id="chat-fx",
+        content_hash="h",
+        input={"question": "q"},
+        files=[CaseFile(key="a.csv", sha256="s", context="")],
+        conversation={"user": {"mode": "scripted"}},
+    )
+    caps = Capabilities(agent="a", accepts={"files": file_input})
+    kept, dropped = runnable([view], caps)
+    assert kept == []
+    assert dropped == DroppedCases(
+        files=() if file_input else ("chat-fx",), conversations=("chat-fx",)
+    )
 
 
 async def test_shared_run_includes_every_review_state(tmp_path, stub_judges, session_factory):

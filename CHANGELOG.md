@@ -5,8 +5,9 @@
 ### Before you upgrade
 
 - **Server:** Run `evalkit db upgrade` before the server starts: migration
-  `0029` adds the `tracing_tokens` table and `0030` adds `user_id`, `org_id`
-  and `session_started_at` to `agent_runs`.
+  `0029` adds the `tracing_tokens` table, `0030` adds `user_id`, `org_id`
+  and `session_started_at` to `agent_runs`, and `0031` the nullable
+  `case_versions.conversation` column.
 - **Harness API:** For a harness with several runs per session, `created_at` in
   `GET /runs` must be the run's own creation time. One that sends the
   session's instead has later runs missed. Send the session's as the new
@@ -26,6 +27,9 @@
   `POST /api/tokens` gets 410. Mint tracing tokens with
   `POST /api/workspaces/{ws}/tracing-tokens` (body `name`, optional
   `description`) and list or revoke them under the same path.
+- **SDK:** `messages` is now a task parameter. A task whose only parameter
+  is named `messages` gets the conversation messages instead of the case
+  input; rename the parameter to keep getting the input.
 - **Extending evalkit:** Add `styles.css` to your extensions folder; an empty
   file will do, and `vite build` fails without it. evalkit's stylesheet
   imports it after Tailwind, shadcn's variants and the fonts, so the
@@ -33,6 +37,23 @@
   rules, goes there and joins evalkit's Tailwind build.
 
 ### Features
+
+- **Evaluators:** Cases can describe a conversation: a `conversation` block
+  makes evalkit play the user over several turns in one session.
+  `conversation.user.mode` is `scripted` (`input.question`, then each of
+  `conversation.user.turns`, capped by `max_turns` or the suite's
+  `defaults.max_turns`) or `golden` (a fixed `conversation.history`, then
+  the agent answers `input.question` once). `evalkit lint` checks conversation cases
+  (`E-CONVERSATION-*`, `W-CONVERSATION-*`). SDK runs hold the
+  conversation: the task gets the conversation so far in a new `messages`
+  parameter and `metadata["turn"]`, every call shares one session id, a
+  `RunResult(ended=True)` ends the conversation, and the run stores it under
+  `metrics.conversation`. `run_experiment` raises `TypeError` when a
+  dataset has conversation cases and the task has no `messages` parameter.
+  Agents driven through the Harness API skip conversation cases for now:
+  `evalkit run` prints a "skipped N conversation case(s)" line, and
+  `POST /api/experiments` lists them in `dropped_conversation_cases`. When
+  nothing is left to run, the 400 names each reason with the same lines.
 
 - **Runs:** `--session-since` and `--session-until` on `evalkit runs list` and
   `runs pull` (`session_since`/`session_until` in the API,

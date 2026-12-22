@@ -5,7 +5,7 @@ import socket
 
 from evalkit.client.api import AsyncApi, encode
 from evalkit.contracts.enums import ExperimentStatus
-from evalkit.core.runner import LEASE_SECONDS, ExperimentRequest
+from evalkit.core.runner import LEASE_SECONDS, DroppedCases, ExperimentRequest
 from evalkit.store.base import (
     AgentRunRecord,
     CaseRep,
@@ -47,10 +47,10 @@ class HttpStore:
         ).json()
         return [CaseView.model_validate(r) for r in rows]
 
-    async def start_experiment(self, req: ExperimentRequest) -> tuple[Experiment, list[str]]:
+    async def start_experiment(self, req: ExperimentRequest) -> tuple[Experiment, DroppedCases]:
         body = req.model_dump(mode="json", exclude_none=True)
         created = (await self._api.post("/api/experiments", json=body)).json()
-        return Experiment.model_validate(created), list(created.get("dropped_cases") or [])
+        return Experiment.model_validate(created), dropped_cases(created)
 
     async def get_experiment(self, exp_id: int) -> Experiment:
         return Experiment.model_validate((await self._api.get(f"/api/experiments/{exp_id}")).json())
@@ -137,3 +137,10 @@ class HttpStore:
     async def run_details(self, exp_id: int) -> list[RunDetail]:
         rows = (await self._api.get(f"/api/experiments/{exp_id}/runs")).json()
         return [RunDetail.model_validate(r) for r in rows]
+
+
+def dropped_cases(created: dict) -> DroppedCases:
+    return DroppedCases(
+        files=tuple(created.get("dropped_cases") or ()),
+        conversations=tuple(created.get("dropped_conversation_cases") or ()),
+    )

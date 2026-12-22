@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from evalkit.sdk.binding import Fixture, arguments, call_task, inspect_task
+from evalkit.sdk.binding import Fixture, arguments, call_task, inspect_task, takes_messages
 
 FILES = [Fixture(name="a.csv", path=Path("/tmp/a.csv"), context="ctx")]
 META = {"experiment_id": "e", "case_id": "c", "repetition": 1, "tags": ["t"]}
@@ -45,3 +45,31 @@ async def test_call_task_sync_and_async():
         return input * 2
 
     assert await call_task(atask, [], {"input": 2}) == 4
+
+
+def test_messages_binds_by_name():
+    def task(messages, input):
+        return messages
+
+    spec = inspect_task(task)
+    history = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]
+    _, kwargs = arguments(
+        spec, input={"question": "q"}, files=[], model=None, metadata=META, messages=history
+    )
+    assert kwargs == {"messages": history, "input": {"question": "q"}}
+    assert takes_messages(spec)
+    assert not takes_messages(inspect_task(lambda input: input))
+
+
+def test_single_messages_parameter_is_not_a_shortcut():
+    spec = inspect_task(lambda messages: messages)
+    assert not spec.shortcut
+    args, kwargs = arguments(spec, input={"question": "q"}, files=[], model=None, metadata=META)
+    assert args == []
+    assert kwargs == {"messages": [{"role": "user", "content": "q"}]}
+
+
+def test_single_turn_messages_are_empty_without_a_question():
+    spec = inspect_task(lambda messages: messages)
+    _, kwargs = arguments(spec, input={"text": "q"}, files=[], model=None, metadata=META)
+    assert kwargs == {"messages": []}

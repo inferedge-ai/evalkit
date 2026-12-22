@@ -945,3 +945,129 @@ async def test_evaluate_experiment_without_a_token_or_stored_login_names_evalkit
     monkeypatch.chdir(tmp_path)
     with pytest.raises(LookupError, match="EVALKIT_TOKEN is not set"):
         await aevaluate_experiment(experiment_id=1)
+
+
+def chat_suite(tmp_path, name: str, turns: list[str], question: str = "hi") -> None:
+    suite = tmp_path / "evalkit" / "cases" / name
+    suite.mkdir(parents=True)
+    (suite / "cases.yaml").write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "id": f"{name}-1",
+                        "input": {"question": question},
+                        "conversation": {"user": {"mode": "scripted", "turns": turns}},
+                    }
+                ]
+            }
+        )
+    )
+
+
+def llm_attrs(messages: list[dict], answer: str) -> dict:
+    attrs = {**LLM_ATTRS, "llm.output_messages.0.message.content": answer}
+    for i, message in enumerate(messages):
+        attrs[f"llm.input_messages.{i}.message.role"] = message["role"]
+        attrs[f"llm.input_messages.{i}.message.content"] = message["content"]
+    return attrs
+
+
+async def test_scripted_conversation_is_one_agent_run(env, tmp_path):
+    srv, blob, provider = env
+    chat_suite(tmp_path, "chat-pushed", ["more", "thanks"])
+    seen: list[list[dict]] = []
+
+    def task(messages):
+        seen.append(messages)
+        return RunResult(answer=f"a{len(seen)}", trajectory=DEFAULT_TRAJECTORY)
+
+    result = await arun_experiment(
+        dataset="chat-pushed", agent="pushed", task=task, trajectory_wait_seconds=0
+    )
+    assert [len(m) for m in seen] == [1, 3, 5]
+    [summary] = result.runs
+    assert summary.status == "completed" and summary.trajectory_status == "valid"
+    _, [run] = await srv.experiment(result.experiment_id)
+    record = run.agent_run
+    assert record.answer == "a3"
+    conversation = record.metrics["conversation"]
+    assert conversation["turns"] == 3
+    assert conversation["ended_by"] == "script_end"
+    assert [m["content"] for m in conversation["messages"]] == [
+        "hi",
+        "a1",
+        "more",
+        "a2",
+        "thanks",
+        "a3",
+    ]
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{record.trajectory_key}"])
+    assert [t["turn"] for t in doc["extra"]["conversation_turns"]] == [1, 2, 3]
+
+
+async def test_otel_conversation_reads_one_trajectory_from_the_shared_session(env, tmp_path):
+    srv, blob, provider = env
+    chat_suite(tmp_path, "chat-otel", ["more", "thanks"])
+    tracer = provider.get_tracer("client")
+
+    def task(messages):
+        answer = f"a{(len(messages) + 1) // 2}"
+        with tracer.start_as_current_span("llm", attributes=llm_attrs(messages, answer)):
+            pass
+        return answer
+
+    result = await arun_experiment(
+        dataset="chat-otel", agent="sdk", task=task, tracer_provider=provider, poll_interval=0.2
+    )
+    [summary] = result.runs
+    assert summary.status == "completed" and summary.trajectory_status == "valid"
+    _, [run] = await srv.experiment(result.experiment_id)
+    record = run.agent_run
+    assert record.harness_run_id == summary.session_id
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{record.trajectory_key}"])
+    steps = [(s["source"], s["message"]) for s in doc["steps"]]
+    assert steps == [
+        ("user", "hi"),
+        ("agent", "a1"),
+        ("user", "more"),
+        ("agent", "a2"),
+        ("user", "thanks"),
+        ("agent", "a3"),
+    ]
+    assert record.metrics["input_tokens"] == 9
+
+
+async def test_otel_conversation_keeps_repeated_user_text(env, tmp_path):
+    srv, blob, provider = env
+    chat_suite(tmp_path, "chat-yes", ["yes", "yes"])
+    tracer = provider.get_tracer("client")
+
+    def task(messages):
+        latest = messages[-1:]
+        with tracer.start_as_current_span("llm", attributes=llm_attrs(latest, "ok")):
+            pass
+        return "ok"
+
+    result = await arun_experiment(
+        dataset="chat-yes", agent="sdk", task=task, tracer_provider=provider, poll_interval=0.2
+    )
+    _, [run] = await srv.experiment(result.experiment_id)
+    record = run.agent_run
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{record.trajectory_key}"])
+    users = [s["message"] for s in doc["steps"] if s["source"] == "user"]
+    assert users == ["hi", "yes", "yes"]
+
+
+async def test_a_conversation_task_without_messages_is_refused_before_any_run(env, tmp_path):
+    srv, blob, provider = env
+    chat_suite(tmp_path, "chat-refused", ["more"])
+    before = await srv.count()
+    with pytest.raises(TypeError, match="`messages` parameter"):
+        await arun_experiment(
+            dataset="chat-refused",
+            agent="pushed",
+            task=lambda input: "x",
+            trajectory_wait_seconds=0,
+        )
+    assert await srv.count() == before

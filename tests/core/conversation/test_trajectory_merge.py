@@ -1,0 +1,254 @@
+from datetime import UTC, datetime, timedelta
+
+from evalkit.contracts.atif import Trajectory, validate_trajectory
+from evalkit.contracts.enums import TrajectoryStatus
+from evalkit.core.conversation.trajectory_merge import (
+    TurnMark,
+    TurnTrajectory,
+    align_turns,
+    merge_turns,
+)
+
+
+def traj(steps, *, metrics=None, subagents=None, agent="bot"):
+    return Trajectory.model_validate(
+        {
+            "schema_version": "ATIF-v1.8",
+            "session_id": "per-turn",
+            "agent": {"name": agent},
+            "steps": [
+                {"step_id": i + 1, "source": source, "message": message}
+                for i, (source, message) in enumerate(steps)
+            ],
+            "final_metrics": metrics,
+            "subagent_trajectories": subagents,
+        }
+    )
+
+
+def turn(n, user, steps, **kwargs):
+    return TurnTrajectory(
+        turn=n, run_id=f"r{n}", user=user, answer=None, trajectory=traj(steps, **kwargs)
+    )
+
+
+def test_steps_are_renumbered_and_user_steps_inserted():
+    merged, status, note = merge_turns(
+        [
+            turn(1, "hi", [("agent", "hello")]),
+            turn(2, "more", [("system", "ctx"), ("agent", "sure"), ("agent", "done")]),
+        ],
+        "s1",
+    )
+    assert [(s.step_id, s.source, s.message) for s in merged.steps] == [
+        (1, "user", "hi"),
+        (2, "agent", "hello"),
+        (3, "system", "ctx"),
+        (4, "user", "more"),
+        (5, "agent", "sure"),
+        (6, "agent", "done"),
+    ]
+    assert merged.session_id == "s1"
+    assert merged.agent is not None and merged.agent.name == "bot"
+    assert status is TrajectoryStatus.VALID
+    assert note is None
+    assert merged.extra == {
+        "conversation_turns": [
+            {"turn": 1, "run_id": "r1", "first_step_id": 1},
+            {"turn": 2, "run_id": "r2", "first_step_id": 3},
+        ]
+    }
+
+
+def test_a_turn_that_already_has_its_user_step_gets_no_second_one():
+    merged, _, _ = merge_turns(
+        [turn(1, "hi", [("user", "hi"), ("agent", "hello")])],
+        "s1",
+    )
+    assert [s.source for s in merged.steps] == ["user", "agent"]
+
+
+def test_repeated_user_text_keeps_one_user_step_per_turn():
+    merged, _, _ = merge_turns(
+        [turn(1, "yes", [("agent", "a")]), turn(2, "yes", [("agent", "b")])],
+        "s1",
+    )
+    assert [(s.source, s.message) for s in merged.steps] == [
+        ("user", "yes"),
+        ("agent", "a"),
+        ("user", "yes"),
+        ("agent", "b"),
+    ]
+
+
+def test_metrics_are_summed_when_every_turn_has_them():
+    first = {"total_prompt_tokens": 3, "total_cost_usd": 0.5}
+    second = {"total_prompt_tokens": 4, "total_cost_usd": 0.25}
+    merged, _, _ = merge_turns(
+        [
+            turn(1, "a", [("agent", "x")], metrics=first),
+            turn(2, "b", [("agent", "y")], metrics=second),
+        ],
+        "s1",
+    )
+    assert merged.final_metrics is not None
+    assert merged.final_metrics.total_prompt_tokens == 7
+    assert merged.final_metrics.total_cost_usd == 0.75
+    assert merged.final_metrics.total_completion_tokens is None
+    assert merged.final_metrics.total_steps == 4
+
+
+def test_metrics_are_dropped_when_a_turn_has_none():
+    merged, _, _ = merge_turns(
+        [
+            turn(1, "a", [("agent", "x")], metrics={"total_prompt_tokens": 3}),
+            turn(2, "b", [("agent", "y")]),
+        ],
+        "s1",
+    )
+    assert merged.final_metrics is None
+
+
+def test_subagent_trajectories_are_concatenated():
+    sub = {"schema_version": "ATIF-v1.8", "trajectory_id": "t1", "steps": []}
+    sub2 = {**sub, "trajectory_id": "t2"}
+    merged, _, _ = merge_turns(
+        [
+            turn(1, "a", [("agent", "x")], subagents=[sub]),
+            turn(2, "b", [("agent", "y")], subagents=[sub2]),
+        ],
+        "s1",
+    )
+    assert [t.trajectory_id for t in merged.subagent_trajectories or []] == ["t1", "t2"]
+
+
+def test_a_turn_without_trajectory_makes_it_partial():
+    merged, status, note = merge_turns(
+        [
+            turn(1, "a", [("agent", "x")]),
+            TurnTrajectory(turn=2, run_id="r2", user="b", answer="y", trajectory=None),
+        ],
+        "s1",
+    )
+    assert status is TrajectoryStatus.PARTIAL
+    assert note == "turn 2 has no trajectory"
+    assert [(s.source, s.message) for s in merged.steps][-2:] == [("user", "b"), ("agent", "y")]
+
+
+def test_merged_document_validates():
+    merged, _, _ = merge_turns(
+        [turn(1, "a", [("agent", "x")]), turn(2, "b", [("agent", "y")])], "s1"
+    )
+    assert validate_trajectory(merged.model_dump(mode="json", exclude_none=True)) == merged
+
+
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def at(seconds):
+    return (T0 + timedelta(seconds=seconds)).isoformat()
+
+
+def session(steps, **extra):
+    return Trajectory.model_validate(
+        {
+            "schema_version": "ATIF-v1.8",
+            "session_id": "s",
+            "steps": [
+                {"step_id": i + 1, "source": source, "message": message, "timestamp": ts}
+                for i, (source, message, ts) in enumerate(steps)
+            ],
+            "final_metrics": {"total_prompt_tokens": 9},
+            **extra,
+        }
+    )
+
+
+MARKS = [
+    TurnMark(started=T0, user="hi"),
+    TurnMark(started=T0 + timedelta(seconds=10), user="yes"),
+    TurnMark(started=T0 + timedelta(seconds=20), user="yes"),
+]
+
+
+def test_align_inserts_a_turn_s_missing_user_step():
+    read = session(
+        [
+            ("user", "hi", None),
+            ("agent", "a1", at(1)),
+            ("user", "yes", None),
+            ("agent", "a2", at(11)),
+            ("agent", "a3", at(21)),
+        ]
+    )
+    aligned = align_turns(read, MARKS)
+    assert [(s.step_id, s.source, s.message) for s in aligned.steps] == [
+        (1, "user", "hi"),
+        (2, "agent", "a1"),
+        (3, "user", "yes"),
+        (4, "agent", "a2"),
+        (5, "user", "yes"),
+        (6, "agent", "a3"),
+    ]
+    assert aligned.final_metrics == read.final_metrics
+    assert aligned.extra == {
+        "conversation_turns": [
+            {"turn": 1, "run_id": None, "first_step_id": 1},
+            {"turn": 2, "run_id": None, "first_step_id": 3},
+            {"turn": 3, "run_id": None, "first_step_id": 5},
+        ]
+    }
+
+
+def test_align_leaves_a_replayed_conversation_as_it_was_read():
+    read = session(
+        [
+            ("system", "sys", None),
+            ("user", "hi", None),
+            ("agent", "a1", at(1)),
+            ("user", "yes", None),
+            ("agent", "a2", at(11)),
+            ("agent", "tool loop", at(12)),
+            ("user", "yes", None),
+            ("agent", "a3", at(21)),
+        ]
+    )
+    aligned = align_turns(read, MARKS)
+    assert [(s.source, s.message) for s in aligned.steps] == [
+        (s.source, s.message) for s in read.steps
+    ]
+    assert [t["first_step_id"] for t in aligned.extra["conversation_turns"]] == [1, 4, 7]
+
+
+def test_align_keeps_the_read_extra():
+    read = session([("agent", "a1", at(1))], extra={"trajectory_source": "otel"})
+    aligned = align_turns(read, MARKS[:1])
+    assert aligned.extra is not None
+    assert aligned.extra["trajectory_source"] == "otel"
+    assert [(s.source, s.message) for s in aligned.steps] == [("user", "hi"), ("agent", "a1")]
+
+
+def test_align_leaves_a_trajectory_without_timestamps_alone():
+    read = session([("agent", "a1", None), ("agent", "a2", None)])
+    assert align_turns(read, MARKS) == read
+
+
+def test_align_treats_a_bad_timestamp_as_none():
+    read = session([("agent", "a1", "not a time"), ("agent", "a2", at(11))])
+    aligned = align_turns(read, MARKS[:2])
+    assert [(s.source, s.message) for s in aligned.steps] == [
+        ("user", "hi"),
+        ("user", "yes"),
+        ("agent", "a1"),
+        ("agent", "a2"),
+    ]
+
+
+def test_align_floors_marks_to_the_millisecond():
+    late_mark = [
+        TurnMark(started=T0, user="hi"),
+        TurnMark(started=T0 + timedelta(seconds=10, microseconds=400), user="yes"),
+    ]
+    read = session([("agent", "a1", at(1)), ("agent", "a2", at(10))])
+    aligned = align_turns(read, late_mark)
+    assert [t["first_step_id"] for t in aligned.extra["conversation_turns"]] == [1, 3]

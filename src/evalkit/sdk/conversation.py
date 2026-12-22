@@ -1,0 +1,117 @@
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
+
+from evalkit.contracts.atif import Trajectory, TrajectoryValidationError, validate_trajectory
+from evalkit.contracts.conversation import ConversationSpec
+from evalkit.contracts.enums import RunStatus
+from evalkit.core.conversation.loop import ConversationOutcome, drive_conversation
+from evalkit.core.conversation.players import player_for
+from evalkit.core.conversation.record import ConversationState, conversation_record
+from evalkit.core.conversation.trajectory_merge import TurnMark, TurnTrajectory, merge_turns
+from evalkit.core.conversation.transport import TurnReply, TurnRequest
+from evalkit.sdk.outcome import Outcome
+
+TurnCall = Callable[[list[dict[str, str]], int], Awaitable[Outcome]]
+
+
+class SdkTransport:
+    def __init__(self, call: TurnCall) -> None:
+        self._call = call
+        self.outcomes: list[Outcome] = []
+
+    async def send_turn(self, request: TurnRequest) -> TurnReply:
+        messages = [message.model_dump() for message in request.messages]
+        outcome = await self._call(messages, request.turn)
+        self.outcomes.append(outcome)
+        return TurnReply(
+            answer=outcome.answer,
+            output=outcome.output,
+            error=outcome.error,
+            status=RunStatus(outcome.status),
+            model=outcome.model,
+            ended=outcome.ended,
+            run_id=outcome.span_id,
+            session_id=outcome.session_id,
+            wall_ms=outcome.wall_ms,
+        )
+
+
+async def converse(
+    call: TurnCall,
+    spec: ConversationSpec,
+    case_input: dict,
+    *,
+    session: str,
+    started: datetime,
+) -> Outcome:
+    transport = SdkTransport(call)
+    state = ConversationState()
+    result = await drive_conversation(
+        transport,
+        player_for(spec, case_input),
+        spec,
+        state=state,
+        conversation_timeout_s=None,
+    )
+    turns = transport.outcomes
+    users = [m.content for m in result.messages if m.role == "user"][len(spec.history) // 2 :]
+    outcome = _combined(result, turns, session=session, started=started)
+    outcome.turn_marks = [
+        TurnMark(started=turn.started, user=user) for turn, user in zip(turns, users, strict=False)
+    ]
+    record = conversation_record(
+        spec, state, ended_by=result.ended_by, session_id=outcome.session_id
+    )
+    outcome.conversation = record.model_dump(mode="json")
+    return outcome
+
+
+def _combined(
+    result: ConversationOutcome, turns: Sequence[Outcome], *, session: str, started: datetime
+) -> Outcome:
+    last_error = turns[-1].error if turns else None
+    outcome = Outcome(
+        run_id=session,
+        started=started,
+        answer=result.answer,
+        output=result.output,
+        model=next((t.model for t in reversed(turns) if t.model), None),
+        error=result.error or last_error,
+        status=result.status.value,
+        wall_ms=result.wall_ms,
+    )
+    sessions = sorted({t.session_id or session for t in turns})
+    if len(sessions) > 1:
+        outcome.status = RunStatus.FAILED.value
+        outcome.error = (
+            f"a conversation is one session, but its turns used session ids "
+            f"{', '.join(sessions)}; return the same RunResult.session_id on every turn"
+        )
+        return outcome
+    outcome.session_id = sessions[0] if sessions else session
+    if turns and all(t.trajectory is not None for t in turns):
+        outcome.trajectory = _merged(result, turns, outcome.session_id)
+    return outcome
+
+
+def _merged(result: ConversationOutcome, turns: Sequence[Outcome], session_id: str) -> dict:
+    users = [m.content for m in result.messages if m.role == "user"][-len(turns) :]
+    parsed: list[Trajectory] = []
+    for turn in turns:
+        assert turn.trajectory is not None
+        try:
+            parsed.append(validate_trajectory(turn.trajectory))
+        except TrajectoryValidationError:
+            return turn.trajectory
+    merged, _, _ = merge_turns(
+        [
+            TurnTrajectory(
+                turn=n, run_id=t.span_id, user=user, answer=t.answer, trajectory=trajectory
+            )
+            for n, (t, user, trajectory) in enumerate(zip(turns, users, parsed, strict=True), 1)
+        ],
+        session_id,
+    )
+    return merged.model_dump(mode="json", exclude_none=True)

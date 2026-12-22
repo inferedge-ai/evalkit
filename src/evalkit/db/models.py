@@ -414,6 +414,7 @@ class CaseVersion(AuditMixin, Base):
     expected: Mapped[dict | None] = mapped_column(JSONB, default=None)
     evaluators: Mapped[dict] = mapped_column(JSONB)
     tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    conversation: Mapped[dict | None] = mapped_column(JSONB, default=None)
 
 
 class FixtureBlob(AuditMixin, Base):

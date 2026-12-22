@@ -53,7 +53,11 @@ from evalkit.core.blob import (
     fixture_blob_key,
     workspace_key,
 )
-from evalkit.core.capabilities import SDK_CONTRACT_VERSION, traced_capabilities
+from evalkit.core.capabilities import (
+    SDK_CONTRACT_VERSION,
+    supports_conversation,
+    traced_capabilities,
+)
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.custom_eval import EvalError, score_with_custom_evaluator
 from evalkit.core.errors import error_text
@@ -242,13 +246,8 @@ class NeedsServerJudge(ValueError):
 
 
 class NothingRunnable(ValueError):
-    def __init__(self, dataset: str, dropped: list[str]):
-        reason = (
-            "every selected case needs fixture files and the harness accepts none: "
-            + ", ".join(dropped)
-            if dropped
-            else "no cases match the selection"
-        )
+    def __init__(self, dataset: str, dropped: DroppedCases):
+        reason = "; ".join(dropped.lines()) or "no cases match the selection"
         super().__init__(f"nothing to run in {dataset}: {reason}")
 
 
@@ -479,18 +478,36 @@ async def _record_one(
     return driven.reported_model
 
 
-def dropped_cases_text(dropped: list[str]) -> str:
-    return (
-        f"skipped {len(dropped)} case(s) with fixture files; the agent accepts neither "
-        f"files nor file urls: {', '.join(dropped)}"
+@dataclass(frozen=True)
+class DroppedCases:
+    files: tuple[str, ...] = ()
+    conversations: tuple[str, ...] = ()
+
+    def lines(self) -> list[str]:
+        lines = []
+        if self.files:
+            lines.append(
+                f"skipped {len(self.files)} case(s) with fixture files; the agent accepts "
+                f"neither files nor file urls: {', '.join(self.files)}"
+            )
+        if self.conversations:
+            lines.append(
+                f"skipped {len(self.conversations)} conversation case(s); this agent cannot "
+                f"hold a conversation yet: {', '.join(self.conversations)}"
+            )
+        return lines
+
+
+def runnable(cases: list[CaseView], caps: Capabilities) -> tuple[list[CaseView], DroppedCases]:
+    files = () if caps.accepts.file_input else tuple(sorted(c.case_id for c in cases if c.files))
+    conversations = (
+        ()
+        if supports_conversation(caps)
+        else tuple(sorted(c.case_id for c in cases if c.conversation is not None))
     )
-
-
-def runnable(cases: list[CaseView], caps: Capabilities) -> tuple[list[CaseView], list[str]]:
-    if caps.accepts.file_input:
-        return cases, []
-    gated = sorted(case.case_id for case in cases if case.files)
-    return [case for case in cases if not case.files], gated
+    dropped = DroppedCases(files=files, conversations=conversations)
+    skipped = {*files, *conversations}
+    return [case for case in cases if case.case_id not in skipped], dropped
 
 
 def check_inputs(agent: str, caps: Capabilities, cases: list[CaseView]) -> None:
@@ -526,7 +543,7 @@ async def prepare_experiment(
     holder: str,
     revision: GitRevision | None = None,
     extension_evaluators: Mapping[str, PythonEvaluator] = NO_EXTENSION_EVALUATORS,
-) -> tuple[Experiment, list[str]]:
+) -> tuple[Experiment, DroppedCases]:
     model = req.model
     if model is not None and not caps.accepts.model_override:
         LOGGER.warning(

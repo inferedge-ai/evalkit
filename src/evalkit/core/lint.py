@@ -62,6 +62,13 @@ def _blackbox_texts(case: Case) -> list[tuple[str, str]]:
     if pj is not None:
         for pr in pj.rubrics:
             texts.append(("presentation_judge.rubric", pr.rubric or pr.forbid or ""))
+    if case.conversation is not None:
+        texts.extend(("conversation.user.turns", turn) for turn in case.conversation.user.turns)
+        texts.extend(
+            ("conversation.history", turn.content)
+            for turn in case.conversation.history
+            if turn.role == "user"
+        )
     return texts
 
 
@@ -93,6 +100,75 @@ def _w_jargon(case: Case) -> list[Finding]:
                 )
             )
     return findings
+
+
+def _conversation_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if conversation is None:
+        return []
+    findings = []
+    question = case.input.get("question")
+    if not isinstance(question, str) or not question.strip():
+        findings.append(
+            _finding(
+                "error",
+                "E-CONVERSATION-QUESTION",
+                case,
+                "input.question must be a non-empty string: it is the user's first message",
+            )
+        )
+    if "turns" in case.input:
+        findings.append(
+            _finding(
+                "error",
+                "E-CONVERSATION-INPUT-TURNS",
+                case,
+                "evalkit plays the conversation itself; put later user messages under "
+                "conversation.user.turns, not in input",
+            )
+        )
+    if case.evaluators.output.max_response_time is not None:
+        findings.append(
+            _finding(
+                "error",
+                "E-CONVERSATION-MAX-RESPONSE-TIME",
+                case,
+                "max_response_time caps one run; a conversation is several replies",
+            )
+        )
+    findings.extend(_script_findings(case))
+    return findings
+
+
+def _script_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if conversation is None or conversation.user.mode != "scripted":
+        return []
+    turns = conversation.user.turns
+    if not turns:
+        return [
+            _finding(
+                "warning",
+                "W-CONVERSATION-ONE-TURN",
+                case,
+                "a scripted conversation with no conversation.user.turns has one turn",
+            )
+        ]
+    if conversation.max_turns is not None and conversation.max_turns < 1 + len(turns):
+        return [
+            _finding(
+                "warning",
+                "W-CONVERSATION-TRUNCATED",
+                case,
+                f"max_turns {conversation.max_turns} stops before the last of "
+                f"{1 + len(turns)} scripted user messages",
+            )
+        ]
+    return []
+
+
+def _finding(severity: Literal["error", "warning"], code: str, case: Case, message: str) -> Finding:
+    return Finding(severity=severity, code=code, case_id=case.id, message=message)
 
 
 def _e_reserved_tags(case_id: str, tags: list[str]) -> list[Finding]:
@@ -233,6 +309,7 @@ def lint(
         findings.extend(_w_custom_unknown(case.id, case.evaluators.custom, known_custom_evaluators))
         findings.extend(_w_undated(case))
         findings.extend(_w_thin_rubrics(case))
+        findings.extend(_conversation_findings(case))
 
     if input_schema is not None:
         for case in cases:

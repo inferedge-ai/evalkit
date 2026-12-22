@@ -36,7 +36,7 @@ sequenceDiagram
   S->>H: GET capabilities
   S->>S: check every selected case's input against the agent's input schema<br/>pin each case version and its evaluators (incl. overlays)
   S->>S: create experiment (status running), take the lease, start a background task
-  S-->>C: {id, dropped_cases}
+  S-->>C: {id, dropped_cases, dropped_conversation_cases}
 ```
 
 ### Run, score, watch
@@ -97,7 +97,8 @@ sequenceDiagram
 - **Selection:**
   - `--case-id` (repeatable), a split tag, a case file or picked cases.
   - The UI shows the run count on the Start button: "Start N runs" = cases × repetitions.
-- **Fixture cases** are skipped when the harness accepts neither files nor file URLs. The CLI prints "skipped N case(s) with fixture files; the agent accepts neither files nor file urls: …".
+- **Fixture cases** are skipped when the harness accepts neither files nor file URLs. The CLI prints "skipped N case(s) with fixture files; the agent accepts neither files nor file urls: …". The response lists them in `dropped_cases`.
+- **Conversation cases** are skipped for every agent for now. The CLI prints "skipped N conversation case(s); this agent cannot hold a conversation yet: …". The response lists them in `dropped_conversation_cases`.
 - **`--model`** is passed only if the harness accepts a model override. Otherwise the run uses the harness default and the server logs a warning. The model the harness reports is recorded when none was given.
 - **Judge:** CLI `--judge-provider`, `--judge-model`, `--judge-effort` or the UI's "Judge provider" picker override the default judge. The judge is recorded on the experiment by provider name, and Re-evaluate reuses it.
 - **Where scores ran:** every score of a server run records `scored_on: server`.
@@ -120,7 +121,7 @@ sequenceDiagram
 
 ## Error cases
 
-- **Nothing to run:** 400 "nothing to run in X: no cases match the selection" (or "every selected case needs fixture files and the harness accepts none: …").
+- **Nothing to run:** 400 "nothing to run in X: no cases match the selection" (or the skipped lines above, such as "nothing to run in X: skipped 1 case(s) with fixture files; …").
 - **Case inputs don't match the agent's input schema:** 400, listing each failing case. Nothing runs.
 - **No start rights in the shared workspace:** 403 "experiments of D with A belong to @W; only its writers, reviewers and admins may start them".
 - **Someone else's personal agent:** CLI "A belongs to U's workspace; only its owner can run it"; API 403 "only the owner of @U can run A".

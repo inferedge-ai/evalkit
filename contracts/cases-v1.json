@@ -63,6 +63,17 @@
         },
         "evaluators": {
           "$ref": "#/$defs/CaseEvaluators"
+        },
+        "conversation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConversationSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -91,6 +102,42 @@
         }
       },
       "title": "CaseEvaluators",
+      "type": "object"
+    },
+    "ConversationSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "user": {
+          "$ref": "#/$defs/UserSpec"
+        },
+        "history": {
+          "description": "Golden mode: the fixed conversation before input.question, alternating user and assistant turns and ending with an assistant turn.",
+          "items": {
+            "$ref": "#/$defs/Turn"
+          },
+          "title": "History",
+          "type": "array"
+        },
+        "max_turns": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The most user messages evalkit sends, input.question included.",
+          "title": "Max Turns"
+        }
+      },
+      "required": [
+        "user"
+      ],
+      "title": "ConversationSpec",
       "type": "object"
     },
     "ExpectedToolCall": {
@@ -448,6 +495,20 @@
           "default": null,
           "title": "Max Response Time"
         },
+        "max_turns": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Turns"
+        },
         "agents": {
           "anyOf": [
             {
@@ -586,6 +647,60 @@
         "rubrics"
       ],
       "title": "TrajectoryRubrics",
+      "type": "object"
+    },
+    "Turn": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "content": {
+          "minLength": 1,
+          "title": "Content",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "title": "Turn",
+      "type": "object"
+    },
+    "UserSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "Who plays the user. scripted: evalkit sends input.question, then each of `turns`. golden: the agent answers input.question once, after the fixed `history`. simulated and hybrid are not accepted yet.",
+          "enum": [
+            "scripted",
+            "golden",
+            "simulated",
+            "hybrid"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "turns": {
+          "description": "Scripted mode: the user's messages after input.question, in order.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Turns",
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "UserSpec",
       "type": "object"
     }
   },

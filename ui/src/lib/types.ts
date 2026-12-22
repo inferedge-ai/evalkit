@@ -167,6 +167,7 @@ export interface CaseView {
   review_state: string | null;
   review?: ReviewSummary | null;
   twin?: TwinStatus | null;
+  conversation?: Record<string, unknown> | null;
 }
 
 export interface TwinStatus {

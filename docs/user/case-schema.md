@@ -41,6 +41,7 @@ In the mapping shape, a top-level key starting with `x-` (for example `x-shared`
 | `fixtures` | list of strings | Keys from `fixtures.yaml` to attach as files. |
 | `expected` | mapping | Free-form ground truth, passed to custom evaluators. |
 | `evaluators` | mapping | Which evaluators score this case. See below. |
+| `conversation` | mapping | Makes the case a conversation: evalkit plays the user over several turns. See [Conversations](#conversations). |
 
 
 ## Input schema
@@ -56,6 +57,43 @@ A harness declares its own `input_schema` in `GET /capabilities` ([Harness API](
 ```json
 {"type": "object", "required": ["turns"], "properties": {"turns": {"type": "array", "items": {"type": "string"}}}}
 ```
+
+## Conversations
+
+A case with a `conversation` block is a conversation: evalkit plays the user and the agent answers each user message in turn, in one session. The whole conversation is one run. SDK runs play conversation cases; agents driven through the Harness API skip them for now.
+
+`input.question` is always the user's first message. `conversation.user.mode` says who plays the user after that:
+
+- `scripted`: evalkit sends `input.question`, then each message in `conversation.user.turns`, in order, and records each reply. `max_turns` caps the number of user messages, `input.question` included, and turns past it are not sent; `defaults.max_turns` sets it for every scripted case of a suite that leaves it out.
+- `golden`: a fixed conversation in `conversation.history` comes first, alternating user and assistant turns and ending with an assistant turn. The agent answers `input.question` once, and only that reply is the agent's.
+
+```yaml
+- id: refund-scripted
+  input:
+    question: "Hi, my order arrived broken."
+  conversation:
+    user:
+      mode: scripted
+      turns: ["It is order 123.", "Thanks, that's all."]
+    max_turns: 3
+  evaluators:
+    trajectory:
+      trajectory_rubrics:
+        rubrics: ["Offers a refund or a replacement for order 123."]
+
+- id: refund-golden
+  input:
+    question: "Can I get my money back instead?"
+  conversation:
+    user: {mode: golden}
+    history:
+      - {role: user, content: "Hi, my order 123 arrived broken."}
+      - {role: assistant, content: "Sorry about that. I can send a replacement."}
+```
+
+The evaluators are the same as for any other case. The ones under `evaluators.output` read the agent's last reply; the ones under `evaluators.trajectory` read the trajectory of the whole conversation.
+
+A suite's `defaults.max_response_time` is not applied to conversation cases, and `evalkit lint` refuses `max_response_time` on one: it caps a single run, and a conversation is several replies.
 
 ## Evaluators
 

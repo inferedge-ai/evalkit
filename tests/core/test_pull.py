@@ -158,3 +158,13 @@ async def test_exclude_is_given_the_listed_runs():
     listed = await list_harness_runs(harness, wanted=10, exclude=exclude)
     assert [(item.run_id, item.session_id) for item in seen] == [("t1", "conv-1"), ("b1", None)]
     assert [run.run_id for run in listed.runs] == ["t1", "b1"]
+
+
+def test_case_json_carries_the_conversation():
+    bundle = eval_bundle()
+    assert json.loads(bundle_files(bundle)["runs/r_1/case.json"])["conversation"] is None
+    assert bundle.eval is not None
+    spec = {"user": {"mode": "scripted", "turns": ["x"]}}
+    case = bundle.eval.case.model_copy(update={"conversation": spec})
+    chat = bundle.model_copy(update={"eval": bundle.eval.model_copy(update={"case": case})})
+    assert json.loads(bundle_files(chat)["runs/r_1/case.json"])["conversation"] == spec
