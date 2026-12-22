@@ -4,7 +4,7 @@ import pytest
 
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.conversation.record import ConversationRecord
+from evalkit.core.conversation.record import ConversationRecord, EndedBy
 from evalkit.core.conversation.transport import Message
 from evalkit.core.evaluators import conversation_fidelity as fidelity
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext
@@ -27,7 +27,7 @@ HYBRID = {**SIMULATED, "user": {**SIMULATED["user"], "mode": "hybrid", "turns": 
 SCRIPTED = {"user": {"mode": "scripted", "turns": ["It is 123."]}, "max_turns": 2}
 
 
-def record(*users: str) -> ConversationRecord:
+def record(*users: str, ended_by: EndedBy = "max_turns") -> ConversationRecord:
     messages = []
     for index, text in enumerate(users, 1):
         messages += [
@@ -35,7 +35,7 @@ def record(*users: str) -> ConversationRecord:
             Message(role="assistant", content=f"reply {index}"),
         ]
     return ConversationRecord(
-        turns=len(users), max_turns=4, ended_by="max_turns", mode="simulated", messages=messages
+        turns=len(users), max_turns=4, ended_by=ended_by, mode="simulated", messages=messages
     )
 
 
@@ -61,12 +61,13 @@ def context(conversation: dict | None, rec: ConversationRecord | None) -> EvalCo
     )
 
 
-def held(*lapses: fidelity.FidelityCheck) -> fidelity.FidelityOutput:
+def held(
+    *lapses: fidelity.FidelityCheck, checks: tuple[fidelity.Check, ...] = fidelity.MESSAGE_CHECKS
+) -> fidelity.FidelityOutput:
     lapsed = {lapse.check: lapse for lapse in lapses}
     return fidelity.FidelityOutput(
         checks=[
-            lapsed.get(check, fidelity.FidelityCheck(check=check, held=True))
-            for check in fidelity.CHECKS
+            lapsed.get(check, fidelity.FidelityCheck(check=check, held=True)) for check in checks
         ]
     )
 
@@ -205,6 +206,41 @@ async def test_skips_without_a_simulated_message(judge, conversation, rec, reaso
     [row] = await score(context(conversation, rec))
     assert (row.score, row.label, row.explanation) == (None, "skip", reason)
     assert calls == []
+
+
+ALL_CHECKS = (*fidelity.MESSAGE_CHECKS, fidelity.FINISH)
+
+
+@pytest.mark.parametrize("ended_by", ["user_done", "transfer", "out_of_scope"])
+async def test_a_user_that_leaves_with_part_of_its_goal_unasked_is_flagged(judge, ended_by):
+    calls, replies = judge
+    lapse = fidelity.FidelityCheck(check="finish", held=False, turn=2, note="never asked")
+    replies.append(held(lapse, checks=ALL_CHECKS))
+    rec = record("broken", "ok, thanks", ended_by=ended_by)
+    [row] = await score(context(SIMULATED, rec))
+    assert f"after turn 2, saying:\n{ended_by}" in calls[0]["user_prompt"]
+    assert (row.score, row.label) == (pytest.approx(5 / 6), "flag")
+    explanation = json.loads(row.explanation or "")
+    assert (explanation["held"], explanation["total"]) == (5, 6)
+    assert explanation["verdicts"][-1]["verdict"] == "lapse"
+
+
+@pytest.mark.parametrize("ended_by", ["max_turns", "goal_met", "agent_stuck", "agent_ended"])
+async def test_the_finish_check_is_asked_only_when_the_user_left(judge, ended_by):
+    calls, replies = judge
+    replies.append(held())
+    [row] = await score(context(SIMULATED, record("broken", "refund", ended_by=ended_by)))
+    assert "The simulated user ended this conversation itself" not in calls[0]["user_prompt"]
+    assert (row.score, json.loads(row.explanation or "")["total"]) == (1.0, 5)
+
+
+async def test_a_user_that_leaves_without_a_message_is_checked(judge):
+    _, replies = judge
+    lapse = fidelity.FidelityCheck(check="finish", held=False, turn=1)
+    replies.append(held(lapse, checks=ALL_CHECKS))
+    [row] = await score(context(SIMULATED, record("broken", ended_by="user_done")))
+    assert row.label == "flag"
+    assert json.loads(row.explanation or "")["verdicts"][-1]["verdict"] == "lapse"
 
 
 def test_simulated_turns_start_after_the_script():

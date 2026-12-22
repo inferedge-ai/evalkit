@@ -174,8 +174,9 @@
 - **Evaluators:** `simulator_fidelity` (`evaluators.conversation.simulator_fidelity:
   {}`) checks that the simulated user of a `simulated` or `hybrid` case kept to
   its scenario: persona, no leaked goal, never playing the assistant,
-  constraints held, and only facts from `known`. A lapse the assistant asked
-  for counts as held. The score is in no bucket and never makes a case failing;
+  constraints held, only facts from `known`, and, when it ended the
+  conversation itself, no part of its goal left unasked. A lapse the assistant
+  asked for counts as held. The score is in no bucket and never makes a case failing;
   a run scored below 1.0 is flagged, and the scorecard's `flagged_runs`, the
   run summary and the experiment page count the flagged conversations, whose
   scores are kept. `evalkit lint` warns (`W-SIM-NO-FIDELITY`) on a simulated
