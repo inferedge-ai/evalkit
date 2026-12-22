@@ -99,6 +99,12 @@
 
 ### Fixes
 
+- **Server:** Fixed stored app runs and the runs browser's app list showing
+  other runs of an eval run's session as app runs, for a harness that keeps
+  several runs in one session. Every run of an eval run's session is now left
+  out, and recording an eval run removes the app runs already stored for its
+  session.
+
 - **Server:** Fixed stored app runs losing the `user_id` and `org_id` their
   harness lists. They are stored with the run, shown, and used by the user and
   org filters, also while the harness is unreachable. Runs stored before this

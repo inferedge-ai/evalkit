@@ -28,7 +28,13 @@ from evalkit.core.blob import artifact_key, workspace_key
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.harness import HarnessClient, HarnessFile
 from evalkit.core.paths import is_safe_path, is_safe_run_id
-from evalkit.core.pull import SCAN_NOTE, latest_bound, list_harness_runs
+from evalkit.core.pull import (
+    SCAN_NOTE,
+    latest_bound,
+    list_harness_runs,
+    matching_runs,
+    session_ids,
+)
 from evalkit.core.runner import RunnerDeps, case_title
 from evalkit.core.traces.settle import is_settled_since
 from evalkit.core.trajectory import backfill_step_costs
@@ -39,6 +45,7 @@ from evalkit.db.runs import (
     agent_run,
     agent_run_evaluations,
     app_runs_by_session,
+    eval_sessions_among,
     list_agent_runs,
     runs_by_harness_ids,
 )
@@ -219,7 +226,9 @@ async def resolve_runs(
         excluded: set[str] = set()
         if source == "app":
             known = await runs_by_harness_ids(session, record.id, [item.run_id for item in items])
-            excluded = {id for id, run in known.items() if run.experiment_id is not None}
+            eval_runs = {id for id, run in known.items() if run.experiment_id is not None}
+            eval_sessions = await eval_sessions_among(session, record.id, session_ids(items))
+            excluded = matching_runs(items, eval_runs, eval_sessions)
         stored_chats = await app_runs_by_session(
             session, record.id, {item.session_id for item in items if item.session_id}
         )
