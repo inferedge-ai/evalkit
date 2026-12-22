@@ -172,3 +172,86 @@ async def test_check_reports_an_unsafe_run_id(tmp_path, monkeypatch):
     }
     assert report["trajectory"]["status"] == "fail"
     assert report["stop"]["status"] == "fail"
+
+
+async def test_conversation_skipped_when_not_accepted(tmp_path):
+    report = await run_check(tmp_path, FakeHarness())
+    assert report["conversation"] == {"status": "skipped", "detail": "accepts.conversation=false"}
+
+
+async def test_conversation_check_passes_on_a_stateful_harness(tmp_path):
+    fake = FakeHarness(conversation="stateful")
+    report = await run_check(tmp_path, fake)
+    assert report["conversation"]["status"] == "pass", report["conversation"]
+    [session_id] = fake.sessions
+    first, second = fake.sessions[session_id]
+    assert first != second
+    sent = fake.received_payloads[second]
+    assert [m["role"] for m in sent["conversation"]["messages"]] == ["user", "assistant", "user"]
+    assert sent["conversation"]["session_id"] == session_id
+    assert sent["metadata"]["turn"] == 2
+
+
+async def test_conversation_check_fails_without_session_id(tmp_path):
+    report = await run_check(tmp_path, FakeHarness(conversation="stateful", omit_session_id=True))
+    assert report["conversation"]["status"] == "fail"
+    assert "session_id" in report["conversation"]["detail"]
+
+
+async def test_conversation_check_fails_when_run_id_is_reused(tmp_path):
+    fake = FakeHarness(conversation="stateful", reuse_run_id_on_turn=2)
+    report = await run_check(tmp_path, fake)
+    assert report["conversation"]["status"] == "fail"
+    assert "run id" in report["conversation"]["detail"]
+
+
+async def test_conversation_check_fails_when_a_turn_fails(tmp_path):
+    report = await run_check(tmp_path, FakeHarness(conversation="stateful", fail_on_turn=2))
+    assert report["conversation"]["status"] == "fail"
+    assert "turn 2" in report["conversation"]["detail"]
+
+
+async def test_conversation_check_warns_when_the_model_changes(tmp_path):
+    fake = FakeHarness(conversation="stateful", model_by_turn={2: "other-model"})
+    report = await run_check(tmp_path, fake)
+    assert report["conversation"]["status"] == "warn"
+    assert "other-model" in report["conversation"]["detail"]
+
+
+async def test_conversation_check_warns_when_session_trajectory_misses_turns(tmp_path):
+    fake = FakeHarness(
+        conversation="stateless",
+        capabilities_overrides={"provides": {"session_trajectory": True}},
+    )
+    report = await run_check(tmp_path, fake)
+    assert report["conversation"]["status"] == "warn"
+    assert "session_trajectory" in report["conversation"]["detail"]
+
+
+async def test_conversation_check_fails_when_turn_1_fails(tmp_path):
+    report = await run_check(tmp_path, FakeHarness(conversation="stateful", fail_on_turn=1))
+    assert report["conversation"]["status"] == "fail"
+    assert "turn 1" in report["conversation"]["detail"]
+
+
+async def test_conversation_check_warns_on_session_trajectory_without_trajectory(tmp_path):
+    fake = FakeHarness(
+        conversation="stateful",
+        capabilities_overrides={"provides": {"trajectory": False}},
+    )
+    report = await run_check(tmp_path, fake)
+    assert report["conversation"]["status"] == "warn"
+    assert "provides.trajectory=false" in report["conversation"]["detail"]
+
+
+async def test_run_row_fails_on_a_create_response_without_run_id(tmp_path):
+    async def no_run_id(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/capabilities"):
+            return httpx2.Response(200, json={"agent": "bare"})
+        return httpx2.Response(201, json={"id": "r1"})
+
+    report = await check_harness(
+        fake_agent(), "client-key", DictBlobStore(), transport=httpx2.MockTransport(no_run_id)
+    )
+    assert report["run"]["status"] == "fail"
+    assert "protocol violation" in report["run"]["detail"]

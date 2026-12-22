@@ -51,6 +51,11 @@ class Provides(HarnessModel):
         default=False,
         description="GET /runs (list) is implemented. Powers the sessions browser.",
     )
+    session_trajectory: bool = Field(
+        default=False,
+        description="The trajectory of a run in a conversation holds the whole session up "
+        "to that turn, not only the turn's own steps.",
+    )
 
 
 class Accepts(HarnessModel):
@@ -64,6 +69,11 @@ class Accepts(HarnessModel):
     )
     model_override: bool = Field(default=False, description="POST /runs honours the 'model' field.")
     stop: bool = Field(default=False, description="POST /runs/{id}/stop is implemented.")
+    conversation: bool = Field(
+        default=False,
+        description="POST /runs honours `conversation`: each user turn of a conversation "
+        "is its own run in one harness session, and RunCreated carries that session's id.",
+    )
 
     @property
     def file_input(self) -> bool:
@@ -133,6 +143,9 @@ class RunMetadata(HarnessModel):
     )
     case_id: str | None = Field(default=None, description="Case id for the harness's records.")
     repetition: int | None = Field(default=None, description="Repetition number, 1-based.")
+    turn: int | None = Field(
+        default=None, description="User turn number in a conversation, 1-based."
+    )
 
 
 class FileRef(HarnessModel):
@@ -151,11 +164,41 @@ class FileRef(HarnessModel):
     )
 
 
+class ConversationMessage(HarnessModel):
+    role: Literal["user", "assistant"] = Field(description="Who wrote the message.")
+    content: str = Field(description="The message text.")
+
+
+class RunConversation(HarnessModel):
+    session_id: str | None = Field(
+        default=None,
+        description="The harness session to continue, as RunCreated returned it on the "
+        "first turn. Absent on the first turn: the harness starts a new session.",
+    )
+    messages: list[ConversationMessage] = Field(
+        min_length=1,
+        description="The whole conversation so far, oldest first. The last message is the "
+        "user turn this run answers.",
+    )
+
+    @model_validator(mode="after")
+    def _ends_with_a_user_message(self) -> "RunConversation":
+        if self.messages[-1].role != "user":
+            raise ValueError("the last message of a conversation must be a user message")
+        return self
+
+
 class RunRequest(HarnessModel):
     input: dict = Field(
         description="The case input, verbatim; evalkit never rewrites it. Free-form "
         "object (see capabilities.input_schema); the harness maps it "
-        "onto its own invocation."
+        "onto its own invocation. In a conversation every turn sends the same input, the "
+        "case's fixed context; the dialogue is in `conversation.messages`."
+    )
+    conversation: RunConversation | None = Field(
+        default=None,
+        description="Optional. Only sent if accepts.conversation: the conversation this run "
+        "continues, ending with the user turn to answer.",
     )
     model: str | None = Field(
         default=None, description="Optional. Only sent if accepts.model_override."
@@ -173,9 +216,17 @@ class RunRequest(HarnessModel):
 
 
 class RunCreated(HarnessModel):
+    model_config = ConfigDict(extra="allow", coerce_numbers_to_str=True)
+
     run_id: str = Field(
         description="The harness's own identifier — typically its session id. "
         "Key for every other endpoint."
+    )
+    session_id: str | None = Field(
+        default=None,
+        description="The harness session this run belongs to. A harness that accepts "
+        "conversations returns it for every request that carries one; evalkit sends it "
+        "back on the next turn and ends the conversation when it is missing.",
     )
 
 
@@ -212,6 +263,11 @@ class RunStatus(HarnessModel):
         default=None,
         description="Message when status=failed. A completed run may also carry a "
         "non-fatal error (e.g. partial answer).",
+    )
+    conversation_ended: bool = Field(
+        default=False,
+        description="Optional. In a conversation, true when the agent closed the "
+        "conversation with this turn; evalkit sends no further user turn.",
     )
 
     @model_validator(mode="after")

@@ -60,6 +60,19 @@
   `POST /api/experiments` lists them in `dropped_conversation_cases`. When
   nothing is left to run, the 400 names each reason with the same lines.
 
+- **Server:** The Harness API takes conversations. A harness that declares
+  `accepts.conversation` gets each user turn as its own `POST /runs` with
+  `conversation: {session_id, messages}` (the dialogue so far, ending with the
+  user turn) and `metadata.turn`, and answers with `{run_id, session_id}`.
+  `GET /runs/{id}` may set `conversation_ended`, and
+  `provides.session_trajectory` says a turn's trajectory holds the whole
+  session. Harnesses that declare neither are sent nothing new.
+- **CLI:** `evalkit harness check` sends two user turns in one session to a
+  harness that declares `accepts.conversation`, and reports a `conversation`
+  row: it fails when the session id is missing or changes, a run id is reused
+  or a turn does not complete, and warns when the model changes between turns
+  or a declared session trajectory misses a turn.
+
 - **Runs:** `--session-since` and `--session-until` on `evalkit runs list` and
   `runs pull` (`session_since`/`session_until` in the API,
   `session_start_date`/`session_end_date` in the MCP tools `find_runs` and
@@ -134,6 +147,9 @@
   `--since`/`--until` or no longer on the harness. `GET /api/agents/{agent}/runs`
   takes repeated `session_id` parameters and answers `eval_sessions`, the ones
   that belong to eval runs.
+- **Server:** Fixed `POST /api/agents/{agent}/check` answering 500 when the
+  check of a slow harness took longer than 120 seconds; it now answers 504 and
+  names `evalkit harness check`, which has no limit.
 
 - **Server:** Fixed stored app runs losing the `user_id` and `org_id` their
   harness lists. They are stored with the run, shown, and used by the user and

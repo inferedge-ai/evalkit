@@ -5,7 +5,11 @@ from evalkit.contracts.harness import (
     DEFAULT_INPUT_SCHEMA,
     Accepts,
     Capabilities,
+    ConversationMessage,
     FileRef,
+    RunConversation,
+    RunCreated,
+    RunMetadata,
     RunRequest,
     RunStatus,
     answer_text,
@@ -84,3 +88,50 @@ def test_check_input_must_pass_default_schema():
     with pytest.raises(ValidationError, match="check_input fails input_schema"):
         Capabilities(agent="a", check_input={"text": "doc"})
     assert Capabilities(agent="a", check_input={"question": "q"}).check_input == {"question": "q"}
+
+
+def test_run_conversation_requires_a_last_user_message():
+    turn = RunConversation(
+        session_id="s1",
+        messages=[
+            ConversationMessage(role="user", content="hi"),
+            ConversationMessage(role="assistant", content="hello"),
+            ConversationMessage(role="user", content="more"),
+        ],
+    )
+    assert RunRequest(input={"question": "hi"}, conversation=turn).conversation == turn
+    with pytest.raises(ValidationError, match="last message"):
+        RunConversation(messages=[ConversationMessage(role="assistant", content="hello")])
+    with pytest.raises(ValidationError):
+        RunConversation(messages=[])
+    assert (
+        RunConversation(messages=[ConversationMessage(role="user", content="hi")]).session_id
+        is None
+    )
+
+
+def test_run_created_session_id_is_optional():
+    assert RunCreated(run_id="r1").session_id is None
+    assert RunCreated(run_id="r1", session_id="s1").session_id == "s1"
+
+
+def test_run_status_conversation_ended_defaults_false():
+    assert RunStatus(status="completed", answer="a", model="m").conversation_ended is False
+    ended = RunStatus(status="completed", answer="a", model="m", conversation_ended=True)
+    assert ended.conversation_ended is True
+
+
+def test_old_capabilities_parse_without_conversation():
+    caps = Capabilities.model_validate({"agent": "old", "provides": {}, "accepts": {}})
+    assert caps.accepts.conversation is False
+    assert caps.provides.session_trajectory is False
+
+
+def test_run_metadata_carries_the_turn():
+    assert RunMetadata(turn=2).turn == 2
+    assert RunMetadata().turn is None
+
+
+def test_conversation_messages_are_user_or_assistant():
+    with pytest.raises(ValidationError):
+        ConversationMessage(role="system", content="be brief")

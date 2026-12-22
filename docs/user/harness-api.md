@@ -45,6 +45,33 @@ Every case input must pass the agent's input schema; `evalkit run` and `evalkit 
 
 Without `input_schema`, the default applies: an object with a required string `question`. Declare `check_input` too when the default probe `{"question": "Hi. Reply with one word."}` does not pass your schema, so `evalkit harness check` can run. See [Input schema](case-schema.md#input-schema).
 
+## Conversations
+
+A harness that can hold a conversation over several user turns declares `accepts.conversation: true`. evalkit then sends each user turn as its own `POST /runs`, with the same case `input` every turn and a `conversation` that holds the dialogue so far:
+
+```json
+{
+  "input": {"question": "Book a table for two."},
+  "metadata": {"case_id": "booking", "turn": 2},
+  "conversation": {
+    "session_id": "s-81f2",
+    "messages": [
+      {"role": "user", "content": "Book a table for two."},
+      {"role": "assistant", "content": "Which evening?"},
+      {"role": "user", "content": "Friday at eight."}
+    ]
+  }
+}
+```
+
+- The first turn has no `session_id`. The harness starts a session and answers `{"run_id": "...", "session_id": "..."}`; evalkit sends that `session_id` on every later turn of the conversation.
+- Every turn gets a new `run_id`, which works with the other `/runs/{id}` endpoints as any run's does. A turn that reuses an earlier run id fails the check.
+- `messages` is the whole dialogue, oldest first, and always ends with the user turn to answer. A harness that keeps its own session history reads only the last message and answers from its own history; one that keeps none replays them all.
+- A harness that keeps its own history also ignores `input` and `files` on a turn with a `session_id`: the session already has them, so it does not ingest the files again.
+- Keep what the harness sends its model for earlier turns unchanged from turn to turn, and add only the new messages at the end. The model provider's prompt cache then covers the earlier turns, and later turns cost less and answer sooner.
+- `GET /runs/{id}` may set `conversation_ended: true` when the agent closed the conversation with that turn; evalkit then sends no further user turn.
+- A harness whose trajectory for a turn holds the whole session up to that turn, not only the turn's own steps, also declares `provides.session_trajectory: true`.
+
 ## Already have a harness? Keep it
 
 A harness that already emits OpenTelemetry traces can skip the trajectory endpoint: create the agent with `--trajectory-source otel --mapping FILE` and export spans to the collector with the run id it returned from `POST /runs` in the attribute the mapping's `session_id` rule names (`session.id` for OpenInference, `gen_ai.conversation.id` for GenAI). Everything else stays: server runs, `evalkit run`, the Workspace tab. The harness declares `provides.trajectory: false`. See [Tracing](tracing.md). If the harness's spans go to its own trace store instead, name it on the agent (`--trace-source`, `--project`): evalkit imports each run's session from there, and the run id must be the session id in that store.
@@ -77,4 +104,4 @@ The server stores the [app runs](concepts.md#app-run) of a shared agent whose ha
 evalkit harness check ouragent@dev
 ```
 
-runs a trivial call, exercises every declared capability and prints a pass/fail table. For a harness agent whose trajectory source is `otel` the trajectory row reads "from traces" and a session row reports the collected spans.
+runs a trivial call, exercises every declared capability and prints a pass/fail table. With `accepts.conversation` it also sends two user turns in one session: the row fails when the first turn returns no `session_id`, the second reuses the run id or returns another session, or a turn does not complete, and warns when the model changes between turns or the second turn's trajectory holds fewer than two user steps although `provides.session_trajectory` is declared. For a harness agent whose trajectory source is `otel` the trajectory row reads "from traces" and a session row reports the collected spans.
