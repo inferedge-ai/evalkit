@@ -114,7 +114,8 @@
 
 - **Evaluators:** A judge call that gets no answer (a timeout or a refused
   connection) is tried once more. The first try gives up after 120 seconds,
-  the second after 300. An answered error is not tried again.
+  the second after 300. A judge that answers it is busy (429 or 529) is asked
+  again after 20 seconds. Any other answered error is not tried again.
 
 - **Evaluators:** In a conversation case, `answer_rubrics` and
   `presentation_judge` read everything the agent showed the user (without

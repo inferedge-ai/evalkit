@@ -392,6 +392,16 @@ async def test_a_second_timeout_fails_the_call(llm):
     assert route.call_count == 2
 
 
+@pytest.mark.parametrize("status", [429, 529])
+async def test_a_busy_judge_is_tried_again_after_a_wait(llm, monkeypatch, status):
+    monkeypatch.setattr("evalkit.core.judge.BUSY_WAIT_SECONDS", 0)
+    busy = httpx.Response(status, json={"error": {"message": "high demand"}})
+    answer = httpx.Response(200, json=completion('{"score": 1, "reason": "ok"}'))
+    route = llm.post(URL).mock(side_effect=[busy, answer])
+    assert (await verdict_from_judge()).score == 1
+    assert route.call_count == 2
+
+
 async def test_an_answered_error_is_not_tried_again(llm):
     route = llm.post(URL).mock(return_value=httpx.Response(400, json={"error": {"message": "no"}}))
     with pytest.raises(JudgeFailed):

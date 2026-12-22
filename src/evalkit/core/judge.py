@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import re
@@ -107,16 +108,21 @@ def explain_failure(api_type: str, exc: openai.APIError) -> str:
 
 FIRST_TRY_SECONDS = 120
 SECOND_TRY_SECONDS = 300
+BUSY_STATUSES = frozenset({429, 529})
+BUSY_WAIT_SECONDS = 20
 
 
 async def _answer_or_none(sent: dict[str, Any], seconds: int) -> Any | None:
     try:
         return await litellm.acompletion(**sent, timeout=seconds)
     except openai.APIError as exc:
-        if find_response_status(exc) is not None:
+        status = find_response_status(exc)
+        if status is not None and status not in BUSY_STATUSES:
             raise
-        LOGGER.warning("judge.no_answer error=%s", type(exc).__name__)
-        return None
+        LOGGER.warning("judge.no_answer status=%s error=%s", status, type(exc).__name__)
+    if status is not None:
+        await asyncio.sleep(BUSY_WAIT_SECONDS)
+    return None
 
 
 async def complete(api_type: str, request: dict[str, Any]) -> Any:
