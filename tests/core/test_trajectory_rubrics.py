@@ -5,6 +5,7 @@ import pytest
 from evalkit.contracts.atif import validate_trajectory
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.evaluators import trajectory_rubrics as tr
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext, execute
 from evalkit.core.judge import JudgeUsage
@@ -133,6 +134,28 @@ async def test_one_call_over_the_full_trajectory(monkeypatch):
         "note": "",
     }
     assert detail["verdicts"][0]["evidence"] == "main:1"
+
+
+@pytest.mark.parametrize(("met", "score"), [(5, 1.0), (4, 0.0), (0, 0.0)])
+async def test_a_conversation_fails_on_any_unmet_rubric(monkeypatch, met, score):
+    async def judge(cfg, **kwargs):
+        return output(*[i < met for i in range(5)]), JudgeUsage()
+
+    monkeypatch.setattr(tr, "call_judge", judge)
+    context = ctx(["x"])
+    context.conversation = ConversationRecord(
+        turns=2, max_turns=4, ended_by="script_end", mode="scripted", messages=[]
+    )
+    caps = Capabilities.model_validate(
+        {"agent": "x", "provides": {"trajectory": True, "tool_calls": True}}
+    )
+    [row] = await execute(
+        BUILTIN_EVALUATORS["trajectory_rubrics"], context, {"rubrics": ["r"] * 5}, caps
+    )
+    assert row.score == score
+    assert row.label == ("pass" if score else "fail")
+    detail = json.loads(row.explanation)
+    assert (detail["satisfied"], detail["total"]) == (met, 5)
 
 
 async def test_gap_retries_once_then_raises(monkeypatch):

@@ -122,7 +122,9 @@ When evalkit's own judge fails while it plays the user ("simulated user failed: 
     success_condition: "The agent confirms a refund for order 123."
 ```
 
-The evaluators are the same as for any other case. The ones under `evaluators.output` read the agent's last reply; the ones under `evaluators.trajectory` read the trajectory of the whole conversation.
+The evaluators are the same as for any other case. `answer_rubrics` reads the user's and the agent's messages, without `history`; `presentation_judge` reads the agent's last reply; the ones under `evaluators.trajectory` read the trajectory of the whole conversation. Every message before the last reply is read up to 20,000 characters.
+
+`trajectory_rubrics` scores a conversation 1 when every rubric is satisfied and 0 otherwise, so one broken rubric fails the run. A rubric about something that never came up in the conversation counts as not satisfied.
 
 A suite's `defaults.max_response_time` is not applied to conversation cases, and `evalkit lint` refuses `max_response_time` on one: it caps a single run, and a conversation is several replies.
 
@@ -184,7 +186,7 @@ evaluators:
 
 ### trajectory_rubrics
 
-Checkpoints the trajectory must show, one sentence each. Order is not graded.
+Checkpoints the trajectory must show, one sentence each. Order is not graded. The score is the share satisfied; in a [conversation](#conversations) it is 1 when all are satisfied and 0 otherwise.
 
 ```yaml
 evaluators:

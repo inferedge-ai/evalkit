@@ -278,7 +278,8 @@ question, the rubrics, the full ATIF trajectory — tool calls, tool results,
 subagents, and the agent's reasoning where the harness records it — and the
 final answer, and marks each rubric satisfied or unsatisfied on positive
 evidence, citing steps as `main:<step_id>` or `<trajectory_id>:<step_id>`. The
-score is satisfied ÷ total. Order is not graded. The whole trajectory goes to
+score is satisfied ÷ total; for a `conversation` case it is 1 when every rubric
+is satisfied and 0 otherwise. Order is not graded. The whole trajectory goes to
 the judge in one call, nothing truncated.
 
 ```yaml

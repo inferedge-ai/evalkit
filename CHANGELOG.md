@@ -113,6 +113,11 @@
   bring, and a dry run skips them. `gauge_conversation_judge_cost_usd` adds
   the stop judge's cost to the simulated user's.
 
+- **Evaluators:** In a conversation case, `answer_rubrics` reads the whole
+  conversation (without `conversation.history`) instead of the last reply, and
+  `trajectory_rubric_score` is 1 when every rubric is satisfied and 0
+  otherwise. Both score other cases as before.
+
 - **Evaluators:** A run has a new status, `invalid`: evalkit's own judge
   failed while playing the user or checking a turn, so the failure says
   nothing about the agent. An invalid run is not scored and not counted as
