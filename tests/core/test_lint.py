@@ -213,11 +213,17 @@ def test_overlay_with_only_tool_trajectory_evaluators_lints_clean():
 
 
 def chat_case(conversation: dict | None = None, **overrides) -> Case:
+    conversation = conversation or {
+        "user": {"mode": "scripted", "turns": ["It is 123."]},
+        "max_turns": 2,
+    }
+    simulated = conversation["user"]["mode"] in ("simulated", "hybrid")
+    scored: dict = {"simulator_fidelity": {}} if simulated else {}
     data = {
         "id": "chat-1",
         "input": {"question": "Hi, my order arrived broken."},
-        "conversation": conversation
-        or {"user": {"mode": "scripted", "turns": ["It is 123."]}, "max_turns": 2},
+        "conversation": conversation,
+        "evaluators": {"conversation": scored},
     }
     data.update(overrides)
     return Case.model_validate(data)
@@ -246,6 +252,11 @@ def test_conversation_refuses_turns_in_the_input_but_not_other_keys():
     findings = run_lint([chat_case(input={"question": "Hi", "turns": ["a"]})])
     assert "E-CONVERSATION-INPUT-TURNS" in codes(findings)
     assert run_lint([chat_case(input={"question": "Hi", "messages": []})]) == []
+
+
+def test_conversation_evaluators_need_a_conversation():
+    case = make_case(evaluators={"conversation": {"simulator_fidelity": {}}})
+    assert codes(run_lint([case])) == ["E-CONVERSATION-EVALUATORS"]
 
 
 def test_conversation_refuses_max_response_time():
@@ -316,6 +327,16 @@ def test_jargon_in_simulated_scenario_is_flagged():
 )
 def test_simulated_without_success_condition_warns(user):
     assert codes(run_lint([chat_case({"user": user, "max_turns": 4})])) == ["W-SIM-NO-STOP"]
+
+
+def test_simulated_without_simulator_fidelity_warns():
+    spec = {
+        "user": {"mode": "simulated", "goal": "refund"},
+        "max_turns": 4,
+        "success_condition": "a refund is offered",
+    }
+    case = chat_case(spec, evaluators={})
+    assert codes(run_lint([case])) == ["W-SIM-NO-FIDELITY"]
 
 
 def test_simulated_with_success_condition_does_not_warn():

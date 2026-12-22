@@ -162,6 +162,7 @@ EXPECTED = {
             "run_errors": [],
             "errored_runs": 0,
             "invalid_runs": 0,
+            "flagged_runs": 0,
             "repetitions": 2,
             "overall": pytest.approx(1.6 / 3),
             "baseline_overall": 0.2,
@@ -175,6 +176,7 @@ EXPECTED = {
             "run_errors": ["harness crashed"],
             "errored_runs": 1,
             "invalid_runs": 0,
+            "flagged_runs": 0,
             "repetitions": 2,
             "overall": 1.0,
             "baseline_overall": 1.0,
@@ -320,6 +322,39 @@ async def test_a_case_whose_other_runs_errored_is_errored(session_factory, exper
     q3 = next(row for row in report.cases if row.case_id == "q-3")
     assert (q3.errored_runs, q3.invalid_runs, q3.run_errors) == (1, 1, ["boom"])
     assert (counted.errored, counted.partly_errored, counted.invalid_runs) == (1, 1, 1)
+
+
+async def test_flagged_runs_count(session_factory, experiments):
+    current, _ = experiments
+    runs = {
+        ("q-3", 1): (
+            None,
+            [
+                [
+                    ev("answer_rubric_score", 1.0, producer="answer_rubric"),
+                    ev("simulator_fidelity", 0.6),
+                ]
+            ],
+        ),
+        ("q-3", 2): (
+            None,
+            [
+                [
+                    ev("answer_rubric_score", 1.0, producer="answer_rubric"),
+                    ev("simulator_fidelity", 1.0),
+                ]
+            ],
+        ),
+    }
+    async with session_factory() as s:
+        await _store(s, current, runs)
+        report = assemble_report(await aggregate(s, current))
+    q3 = next(row for row in report.cases if row.case_id == "q-3")
+    assert (report.flagged_runs, q3.flagged_runs) == (1, 1)
+    assert q3.scores["simulator_fidelity"] == pytest.approx(0.8)
+    assert q3.overall == 1.0
+    [stat] = [e for e in report.evaluators if e.name == "simulator_fidelity"]
+    assert stat.bucket is None
 
 
 DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE, INVALID = (

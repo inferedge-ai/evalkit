@@ -141,6 +141,16 @@
   field holds it, `evalkit run`'s summary prints a `reliability:` line, and the
   experiment page shows it under the bucket cards.
 
+- **Evaluators:** `simulator_fidelity` (`evaluators.conversation.simulator_fidelity:
+  {}`) checks that the simulated user of a `simulated` or `hybrid` case kept to
+  its scenario: persona, no leaked goal, never playing the assistant,
+  constraints held, and only facts from `known`. A lapse the assistant asked
+  for counts as held. The score is in no bucket and never makes a case failing;
+  a run scored below 1.0 is flagged, and the scorecard's `flagged_runs`, the
+  run summary and the experiment page count the flagged conversations, whose
+  scores are kept. `evalkit lint` warns (`W-SIM-NO-FIDELITY`) on a simulated
+  case without it.
+
 - **Server:** The Harness API takes conversations. A harness that declares
   `accepts.conversation` gets each user turn as its own `POST /runs` with
   `conversation: {session_id, messages}` (the dialogue so far, ending with the

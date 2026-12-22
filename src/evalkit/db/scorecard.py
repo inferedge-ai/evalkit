@@ -9,6 +9,8 @@ from evalkit.core.scorecard import (
     BUCKET_EVALUATOR,
     COST_GAUGE,
     EXCLUDED_FROM_BUCKETS,
+    FIDELITY_FLAG_BELOW,
+    SIMULATOR_FIDELITY,
     Errored,
     classify_errored,
 )
@@ -121,6 +123,20 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
             .order_by(Case.case_id, ExperimentRun.repetition)
         )
     ).all()
+    flagged = await session.execute(
+        select(Case.case_id, func.count())
+        .select_from(Evaluation)
+        .join(ExperimentRun, ExperimentRun.agent_run_id == Evaluation.agent_run_id)
+        .join(Case, Case.id == ExperimentRun.case_ref)
+        .where(
+            ExperimentRun.experiment_id == exp_id,
+            Evaluation.name == SIMULATOR_FIDELITY,
+            Evaluation.kind == EvaluatorKind.SCORE.value,
+            Evaluation.error.is_(None),
+            Evaluation.value < FIDELITY_FLAG_BELOW,
+        )
+        .group_by(Case.case_id)
+    )
     sources = await session.execute(
         select(Evaluation.name, Evaluation.source, Evaluation.producer)
         .join(ExperimentRun, ExperimentRun.agent_run_id == Evaluation.agent_run_id)
@@ -151,6 +167,7 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
         repetitions_seen=repetitions,
         errored_runs=errored,
         invalid_runs=invalid,
+        flagged_runs={case_id: count for case_id, count in flagged.all()},
         selected_cases=selected,
         sources={name: _source(source, producer) for name, source, producer in sources.all()},
         run_outcomes=[

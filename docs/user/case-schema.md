@@ -120,6 +120,9 @@ When evalkit's own judge fails while it plays the user ("simulated user failed: 
       difficulty: hard
     max_turns: 6
     success_condition: "The agent confirms a refund for order 123."
+  evaluators:
+    conversation:
+      simulator_fidelity: {}
 ```
 
 The evaluators are the same as for any other case. `answer_rubrics` reads the user's and the agent's messages, without `history`; `presentation_judge` reads the agent's last reply; the ones under `evaluators.trajectory` read the trajectory of the whole conversation. Every message before the last reply is read up to 20,000 characters.
@@ -130,7 +133,7 @@ A suite's `defaults.max_response_time` is not applied to conversation cases, and
 
 ## Evaluators
 
-Evaluators sit under `evaluators.output`, `evaluators.trajectory` or `evaluators.custom`. The scorecard groups their scores into buckets, but the bucket names are not YAML keys:
+Evaluators sit under `evaluators.output`, `evaluators.trajectory`, `evaluators.conversation` or `evaluators.custom`. The scorecard groups their scores into buckets, but the bucket names are not YAML keys:
 
 | Scorecard bucket | YAML key |
 | -- | -- |
@@ -139,6 +142,7 @@ Evaluators sit under `evaluators.output`, `evaluators.trajectory` or `evaluators
 | efficiency | `evaluators.output.max_response_time` |
 | trajectory | `evaluators.trajectory.trajectory_rubrics`, `evaluators.trajectory.tool_trajectory_match`, `evaluators.trajectory.required_tools_called` |
 | custom | `evaluators.custom.<name>` |
+| none | `evaluators.conversation.simulator_fidelity` |
 
 ### answer_rubrics
 
@@ -224,6 +228,20 @@ evaluators:
     required_tools_called:
       tools: [get_financials, search_filings]
 ```
+
+### simulator_fidelity
+
+For `simulated` and `hybrid` cases: checks that evalkit's simulated user kept to its scenario, so that a low score means the agent failed and not the test. It takes no settings.
+
+```yaml
+evaluators:
+  conversation:
+    simulator_fidelity: {}
+```
+
+The judge reads the scenario and the conversation and gives a verdict on five checks of the simulated user's messages: `persona` (it stays the person described), `goal_leak` (it never pastes its goal or `success_condition` and never mentions being a test), `role` (it never acts as the assistant), `constraints` (it holds every constraint) and `disclosure` (it states only facts from `known`, one new fact at a time, and never invents any). The scripted messages of a `hybrid` case are shown to the judge but never judged. A lapse the assistant asked for, for example by asking the user to play the assistant, counts as held. The score is the number of checks held divided by five; the explanation gives each check a verdict, `held`, `lapse` or `induced` (a lapse the assistant asked for), with the turn and words of any lapse.
+
+The score is in no bucket: it never moves a case's overall score and never makes a case failing. A run scored below 1.0 is flagged: its evaluation is labelled `flag`, the scorecard counts it in `flagged_runs`, and `evalkit run`'s summary and the experiment page say how many conversations were flagged. Their scores are kept; read the flagged conversations before trusting them. A case that is not simulated, or a run that recorded no conversation, gets a `simulator_fidelity` evaluation labelled `skip`. `evalkit lint` warns (`W-SIM-NO-FIDELITY`) on a simulated case without it.
 
 ### custom
 

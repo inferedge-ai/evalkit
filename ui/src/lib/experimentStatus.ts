@@ -94,6 +94,10 @@ export function erroredNote(report: Report): string | null {
     notes.push(
       `${report.invalid_runs} of ${report.total_runs} runs invalid: evalkit's judge failed playing the user or checking a turn, so they are not scored or counted against the agent. Resume the experiment to run them again.`,
     );
+  if (report.flagged_runs)
+    notes.push(
+      `${report.flagged_runs} ${report.flagged_runs === 1 ? "conversation" : "conversations"} flagged: the simulated user broke its scenario; their scores are kept.`,
+    );
   return notes.length ? notes.join(" ") : null;
 }
 

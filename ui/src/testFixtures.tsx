@@ -81,6 +81,7 @@ export const scorecard: Report = {
   partly_errored_cases: 0,
   invalid_runs: 0,
   total_runs: 0,
+  flagged_runs: 0,
   gauges: [],
   evaluator_columns: [],
   baseline_id: null,

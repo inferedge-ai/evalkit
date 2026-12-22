@@ -59,7 +59,7 @@ def resolve_location(evaluator: BuiltinEval, judge: JudgeSettings | None) -> Loc
 
 def configured_builtins(evaluators: dict) -> dict[str, dict]:
     configured: dict[str, dict] = {}
-    for family in ("output", "trajectory"):
+    for family in ("output", "trajectory", "conversation"):
         for name, config in (evaluators.get(family) or {}).items():
             if name in BUILTIN_EVALUATORS:
                 configured[name] = config

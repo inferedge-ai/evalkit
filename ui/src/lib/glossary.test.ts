@@ -14,6 +14,7 @@ const SCORE_NAMES = [
   "tool_trajectory_match",
   "required_tools_called",
   "presentation_judge",
+  "simulator_fidelity",
   "max_response_time",
 ];
 

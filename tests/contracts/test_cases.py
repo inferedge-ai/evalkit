@@ -376,7 +376,7 @@ def test_schema_error_names_valid_keys_and_where_an_evaluator_belongs(tmp_path):
     assert exc.value.problems[0].case_id == "a"
     assert exc.value.problems[0].lines == [
         "evaluators.presentation_judge: Extra inputs are not permitted;"
-        " valid keys here: output, trajectory, custom;"
+        " valid keys here: output, trajectory, conversation, custom;"
         " `presentation_judge` goes under `evaluators.output`"
     ]
 
@@ -390,7 +390,10 @@ def test_schema_error_explains_a_bucket_name_and_a_bare_number(tmp_path):
     with pytest.raises(CaseSchemaError) as exc:
         load_cases_from_yaml(p)
     text = " ".join(exc.value.problems[0].lines)
-    assert "built-in evaluators sit under `evaluators.output` or `evaluators.trajectory`" in text
+    assert (
+        "built-in evaluators sit under `evaluators.conversation` or `evaluators.output`"
+        " or `evaluators.trajectory`"
+    ) in text
     assert "expects a mapping with keys: max_seconds" in text
 
 
