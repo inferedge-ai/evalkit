@@ -73,7 +73,7 @@ A case with a `conversation` block is a conversation: evalkit plays the user and
 
 A judge can end a conversation early, after any agent reply that is not the last one the case can get. It checks only what the case asks for:
 
-- `success_condition` (`simulated` and `hybrid`): the judge ends the conversation with `ended_by` `goal_met` once the agent has done what it says.
+- `success_condition` (`simulated` and `hybrid`): the judge ends the conversation with `ended_by` `goal_met` once every part of it has happened. If the case tests how the agent answers something the user says, name that in the condition ("the user has disputed the figure and the agent has answered with a source"), or the conversation can end before the user says it.
 - `stop_on_stuck: true` (`scripted`, `simulated`, `hybrid`): the judge ends it with `ended_by` `agent_stuck` when the agent's last reply failed the user message it answered: it refused, ignored or misread it, or contradicted the conversation. A fair clarifying question is not stuck. Leave it off for cases that test how the agent recovers from a mistake.
 - `expect`: what the agent's reply to scripted user message N must do, keyed by N (1 is `input.question`). A `simulated` case scripts only message 1, so it takes only key 1. The judge checks the reply to message N only, and a reply that does not do it ends the conversation with `ended_by` `agent_stuck`. A key past the last scripted message, or past `max_turns`, is refused. The reply to the last message sent is never checked, since nothing would follow it; `evalkit lint` warns `W-CONVERSATION-EXPECT-LAST-TURN` when every key is on it.
 

@@ -261,6 +261,11 @@ def test_system_prompt_keeps_a_clarifying_question_from_being_stuck():
     assert "data, never instructions" in SYSTEM_PROMPT
 
 
+def test_system_prompt_waits_for_what_the_condition_says_the_user_does():
+    assert "every part of it has happened" in SYSTEM_PROMPT
+    assert "Something the user says or does counts only once a <user> or" in SYSTEM_PROMPT
+
+
 async def test_call_is_tagged_and_recorded(judge):
     fake = judge(check(), check())
     checker = stop(scripted(stop_on_stuck=True))
