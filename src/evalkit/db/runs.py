@@ -70,6 +70,16 @@ async def _leased_experiment(
     return exp
 
 
+def _holds_id(harness_run_id: str) -> ColumnElement[bool]:
+    return and_(
+        models.AgentRun.kind == RunKind.EVAL.value,
+        or_(
+            models.AgentRun.harness_run_id == harness_run_id,
+            models.AgentRun.session_id == harness_run_id,
+        ),
+    )
+
+
 async def _used_harness_run_id(session: AsyncSession, agent_id: int, harness_run_id: str) -> str:
     row = (
         await session.execute(
@@ -77,10 +87,9 @@ async def _used_harness_run_id(session: AsyncSession, agent_id: int, harness_run
             .outerjoin(
                 models.ExperimentRun, models.ExperimentRun.agent_run_id == models.AgentRun.id
             )
-            .where(
-                models.AgentRun.agent_id == agent_id,
-                models.AgentRun.harness_run_id == harness_run_id,
-            )
+            .where(models.AgentRun.agent_id == agent_id, _holds_id(harness_run_id))
+            .order_by((models.AgentRun.harness_run_id == harness_run_id).desc())
+            .limit(1)
         )
     ).one()
     where = f" in experiment {row[1]}" if row[1] is not None else ""
@@ -95,10 +104,9 @@ async def harness_run_id_used(
 ) -> str | None:
     exp = await _experiment(session, exp_id)
     taken = await session.scalar(
-        select(models.AgentRun.id).where(
-            models.AgentRun.agent_id == exp.agent_id,
-            models.AgentRun.harness_run_id == harness_run_id,
-        )
+        select(models.AgentRun.id)
+        .where(models.AgentRun.agent_id == exp.agent_id, _holds_id(harness_run_id))
+        .limit(1)
     )
     if taken is None:
         return None

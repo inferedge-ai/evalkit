@@ -130,6 +130,7 @@ class AgentSettings(BaseModel):
     max_concurrent_runs: int = Field(default=4, ge=1)
     trajectory_wait_seconds: int = Field(default=60, ge=0)
     run_timeout_seconds: int = Field(default=840, ge=0)
+    conversation_timeout_seconds: int = Field(default=3600, ge=1)
     poll_interval_seconds: int = Field(default=5, ge=0)
     stop_grace_seconds: int = Field(default=120, ge=0)
     provides: dict[str, bool] | None = None

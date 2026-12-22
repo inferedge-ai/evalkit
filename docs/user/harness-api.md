@@ -71,6 +71,11 @@ A harness that can hold a conversation over several user turns declares `accepts
 - Keep what the harness sends its model for earlier turns unchanged from turn to turn, and add only the new messages at the end. The model provider's prompt cache then covers the earlier turns, and later turns cost less and answer sooner.
 - `GET /runs/{id}` may set `conversation_ended: true` when the agent closed the conversation with that turn; evalkit then sends no further user turn.
 - A harness whose trajectory for a turn holds the whole session up to that turn, not only the turn's own steps, also declares `provides.session_trajectory: true`.
+- Each turn is polled like any run and stopped after the agent's `run_timeout_seconds`. The whole conversation has its own limit, `conversation_timeout_seconds` (default 3600, set with `evalkit agents edit --conversation-timeout`): evalkit stops the turn that is running when it runs out and starts no further turn.
+- A conversation case is one eval run. It is stored under the last turn's run id and the conversation's `session_id`; its workspace and artifacts are the last turn's, and `metrics.conversation` holds the messages, the turns, why the conversation ended (`ended_by`) and each turn's run id. A `session_id` that another eval run of the agent already used fails the run.
+- The run's trajectory is the last turn's when the harness declares `provides.session_trajectory`; otherwise evalkit joins every turn's trajectory into one.
+- A turn that runs on another model than the first completed turn does not fail the run: `metrics.conversation.notes` says which turns differ.
+- Conversation cases are skipped for an agent whose trajectories come from traces, and golden conversation cases (`conversation.user.mode: golden`) run only in SDK runs.
 
 ## Already have a harness? Keep it
 

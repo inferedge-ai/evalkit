@@ -8,6 +8,7 @@ from evalkit.core.conversation.trajectory_merge import (
     TurnMark,
     TurnTrajectory,
     align_turns,
+    check_session_trajectory,
     merge_turns,
 )
 
@@ -456,3 +457,94 @@ def test_align_ignores_a_bad_end_time():
     first = read.steps[0].model_copy(update={"extra": {"ended_at": "not a time"}})
     read = read.model_copy(update={"steps": [first, *read.steps[1:]]})
     assert turns_of(align_turns(read, RECEIVED)) == [["hi", "r1"], ["more", "r2"], ["bye", "r3"]]
+
+
+def sub(trajectory_id, message):
+    return {
+        "schema_version": "ATIF-v1.8",
+        "trajectory_id": trajectory_id,
+        "steps": [{"step_id": 1, "source": "agent", "message": message}],
+    }
+
+
+def delegating(trajectory_id):
+    return {
+        "step_id": 1,
+        "source": "agent",
+        "message": "delegating",
+        "observation": {
+            "results": [{"subagent_trajectory_ref": [{"trajectory_id": trajectory_id}]}]
+        },
+    }
+
+
+def turn_with_subagent(n, user, trajectory_id, message):
+    trajectory = Trajectory.model_validate(
+        {
+            "schema_version": "ATIF-v1.8",
+            "steps": [delegating(trajectory_id)],
+            "subagent_trajectories": [sub(trajectory_id, message)],
+        }
+    )
+    return TurnTrajectory(turn=n, run_id=f"r{n}", user=user, answer=None, trajectory=trajectory)
+
+
+def test_subagent_trajectories_concatenate_and_clashing_ids_are_suffixed():
+    merged, _, _ = merge_turns(
+        [
+            turn_with_subagent(1, "a", "sub-1", "first"),
+            turn_with_subagent(2, "b", "sub-1", "second"),
+            turn_with_subagent(3, "c", "sub-2", "third"),
+        ],
+        "s",
+    )
+    subagents = merged.subagent_trajectories or []
+    assert [(s.trajectory_id, s.steps[0].message) for s in subagents] == [
+        ("sub-1", "first"),
+        ("sub-1-turn2", "second"),
+        ("sub-2", "third"),
+    ]
+    refs = [
+        ref.trajectory_id
+        for step in merged.steps
+        if step.observation is not None
+        for result in step.observation.results
+        for ref in result.subagent_trajectory_ref or []
+    ]
+    assert refs == ["sub-1", "sub-1-turn2", "sub-2"]
+
+
+def test_a_missing_turn_is_filled_and_marked_partial():
+    missing = TurnTrajectory(turn=2, run_id="r2", user="more", answer="ok", trajectory=None)
+    merged, status, note = merge_turns([turn(1, "hi", [("agent", "hello")]), missing], "s")
+    assert [(s.source, s.message) for s in merged.steps][-2:] == [("user", "more"), ("agent", "ok")]
+    assert status == TrajectoryStatus.PARTIAL
+    assert note == "turn 2 has no trajectory"
+
+
+def test_session_trajectory_with_fewer_user_steps_than_turns_gets_a_note():
+    whole = traj([("user", "a"), ("agent", "x"), ("user", "b"), ("agent", "y")])
+    assert check_session_trajectory(whole, 2) is None
+    assert check_session_trajectory(whole, 3) == (
+        "the session trajectory holds 2 user messages for 3 turns"
+    )
+
+
+def test_a_renamed_subagent_id_never_takes_a_real_one():
+    two = Trajectory.model_validate(
+        {
+            "schema_version": "ATIF-v1.8",
+            "steps": [delegating("sub-1"), {**delegating("sub-1-turn2"), "step_id": 2}],
+            "subagent_trajectories": [sub("sub-1", "again"), sub("sub-1-turn2", "real")],
+        }
+    )
+    later = TurnTrajectory(turn=2, run_id="r2", user="b", answer=None, trajectory=two)
+    first = turn_with_subagent(1, "a", "sub-1", "first")
+    merged, _, _ = merge_turns([first, later], "s")
+    ids = [s.trajectory_id for s in merged.subagent_trajectories or []]
+    assert ids == ["sub-1", "sub-1-turn2-2", "sub-1-turn2"]
+    assert later.trajectory is not None
+    assert [s.trajectory_id for s in later.trajectory.subagent_trajectories or []] == [
+        "sub-1",
+        "sub-1-turn2",
+    ]

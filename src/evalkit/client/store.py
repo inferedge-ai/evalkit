@@ -143,4 +143,5 @@ def dropped_cases(created: dict) -> DroppedCases:
     return DroppedCases(
         files=tuple(created.get("dropped_cases") or ()),
         conversations=tuple(created.get("dropped_conversation_cases") or ()),
+        golden=tuple(created.get("dropped_golden_conversation_cases") or ()),
     )

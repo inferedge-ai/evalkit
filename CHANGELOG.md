@@ -55,10 +55,15 @@
   received. An agent step read from spans holds when its model call ended, in
   `extra.ended_at`. `run_experiment` raises `TypeError` when a
   dataset has conversation cases and the task has no `messages` parameter.
-  Agents driven through the Harness API skip conversation cases for now:
-  `evalkit run` prints a "skipped N conversation case(s)" line, and
-  `POST /api/experiments` lists them in `dropped_conversation_cases`. When
-  nothing is left to run, the 400 names each reason with the same lines.
+  Harness runs hold the conversation when the harness declares
+  `accepts.conversation` (see the Harness API entry below). Other harness
+  agents, and harness agents whose trajectories come from traces, skip
+  conversation cases: `evalkit run` prints a "skipped N conversation
+  case(s)" line, and `POST /api/experiments` lists them in
+  `dropped_conversation_cases`. Golden conversation cases run only in SDK
+  runs; harness runs skip them and list them in
+  `dropped_golden_conversation_cases`. When nothing is left to run, the 400
+  names each reason with the same lines.
 
 - **Server:** The Harness API takes conversations. A harness that declares
   `accepts.conversation` gets each user turn as its own `POST /runs` with
@@ -66,7 +71,17 @@
   user turn) and `metadata.turn`, and answers with `{run_id, session_id}`.
   `GET /runs/{id}` may set `conversation_ended`, and
   `provides.session_trajectory` says a turn's trajectory holds the whole
-  session. Harnesses that declare neither are sent nothing new.
+  session. Harnesses that declare neither are sent nothing new. Server runs
+  and `evalkit run` drive such a harness through each conversation case and
+  store it as one eval run: under the last turn's run id and the session id,
+  with the last turn's workspace and artifacts, the turns' trajectories
+  joined into one (or the last turn's, with `session_trajectory`), and the
+  conversation in `metrics.conversation`. A session id that another eval run
+  already used fails the run, and a turn on another model than the first is
+  noted in `metrics.conversation.notes` without failing it. Each turn stops at
+  `run_timeout_seconds` and the whole conversation at the agent's new
+  `conversation_timeout_seconds` setting (default 3600, at least 1), set
+  with `evalkit agents create|edit --conversation-timeout`.
 - **CLI:** `evalkit harness check` sends two user turns in one session to a
   harness that declares `accepts.conversation`, and reports a `conversation`
   row: it fails when the session id is missing or changes, a run id is reused

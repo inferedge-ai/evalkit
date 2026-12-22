@@ -36,7 +36,7 @@ sequenceDiagram
   S->>H: GET capabilities
   S->>S: check every selected case's input against the agent's input schema<br/>pin each case version and its evaluators (incl. overlays)
   S->>S: create experiment (status running), take the lease, start a background task
-  S-->>C: {id, dropped_cases, dropped_conversation_cases}
+  S-->>C: {id, dropped_cases, dropped_conversation_cases, dropped_golden_conversation_cases}
 ```
 
 ### Run, score, watch
@@ -98,7 +98,7 @@ sequenceDiagram
   - `--case-id` (repeatable), a split tag, a case file or picked cases.
   - The UI shows the run count on the Start button: "Start N runs" = cases × repetitions.
 - **Fixture cases** are skipped when the harness accepts neither files nor file URLs. The CLI prints "skipped N case(s) with fixture files; the agent accepts neither files nor file urls: …". The response lists them in `dropped_cases`.
-- **Conversation cases** are skipped for every agent for now. The CLI prints "skipped N conversation case(s); this agent cannot hold a conversation yet: …". The response lists them in `dropped_conversation_cases`.
+- **Conversation cases** run only when the harness declares `accepts.conversation` and serves its own trajectories (no `trace_source`, no OTel export). Otherwise the CLI prints "skipped N conversation case(s); this agent cannot hold a conversation: …" and the response lists them in `dropped_conversation_cases`. Golden conversation cases run only in SDK runs: the CLI prints "skipped N golden conversation case(s); golden cases run only in SDK runs: …" and the response lists them in `dropped_golden_conversation_cases`.
 - **`--model`** is passed only if the harness accepts a model override. Otherwise the run uses the harness default and the server logs a warning. The model the harness reports is recorded when none was given.
 - **Judge:** CLI `--judge-provider`, `--judge-model`, `--judge-effort` or the UI's "Judge provider" picker override the default judge. The judge is recorded on the experiment by provider name, and Re-evaluate reuses it.
 - **Where scores ran:** every score of a server run records `scored_on: server`.

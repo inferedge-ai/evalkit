@@ -160,6 +160,7 @@ async def test_metrics_conversation_shape():
         "simulator",
         "stop_judge",
         "truncated",
+        "notes",
     }
     assert record["turns"] == 2
     assert record["mode"] == "scripted"
@@ -207,11 +208,14 @@ def test_task_without_messages_is_refused_before_running():
     check_conversation_task(inspect_task(lambda input: input), [single])
 
 
-def test_only_sdk_agents_hold_conversations_for_now():
+def test_sdk_agents_and_harnesses_that_accept_conversations_hold_them():
     sdk = Capabilities(contract_version=SDK_CONTRACT_VERSION, agent="a")
     harness = Capabilities(contract_version="1", agent="a", accepts=Accepts(files=True))
-    assert supports_conversation(sdk)
-    assert not supports_conversation(harness)
+    chatty = Capabilities(contract_version="1", agent="a", accepts=Accepts(conversation=True))
+    assert supports_conversation(sdk, traced=False)
+    assert not supports_conversation(harness, traced=False)
+    assert supports_conversation(chatty, traced=False)
+    assert not supports_conversation(chatty, traced=True)
 
 
 async def test_a_task_session_on_some_turns_only_fails_the_run():

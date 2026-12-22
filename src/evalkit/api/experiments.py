@@ -366,6 +366,7 @@ async def create_experiment(
         **exp.model_dump(mode="json"),
         "dropped_cases": list(dropped.files),
         "dropped_conversation_cases": list(dropped.conversations),
+        "dropped_golden_conversation_cases": list(dropped.golden),
         "warnings": warnings,
     }
 

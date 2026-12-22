@@ -21,6 +21,7 @@ from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings, RemoteEvaluatorSettings
 from evalkit.core import runner as runner_module
 from evalkit.core.blob import tenant_prefix
+from evalkit.core.capabilities import SDK_CONTRACT_VERSION
 from evalkit.core.evaluators import presentation, rubrics, trajectory_rubrics
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
 from evalkit.core.evaluators.rubrics import ANSWER_RUBRIC_EMITS
@@ -444,7 +445,7 @@ CHAT_CASE = Case.model_validate(
 )
 
 
-async def test_conversation_case_is_skipped_for_a_harness_agent(
+async def test_conversation_case_is_skipped_when_the_harness_does_not_accept_conversations(
     tmp_path, stub_judges, session_factory
 ):
     env = await seed_env(session_factory, tmp_path)
@@ -463,17 +464,65 @@ async def test_only_conversation_cases_is_nothing_runnable(tmp_path, stub_judges
         agent="fake@canonical",
         selection=Selection(case_ids=["case-chat"]),
     )
-    with pytest.raises(NothingRunnable, match="cannot hold a conversation yet: case-chat"):
+    with pytest.raises(NothingRunnable, match="serve its own trajectories: case-chat"):
         await prepare(env, req)
 
 
 def test_dropped_cases_name_each_reason():
-    dropped = DroppedCases(files=("fx-1",), conversations=("chat-1", "chat-2"))
+    dropped = DroppedCases(files=("fx-1",), conversations=("chat-1", "chat-2"), golden=("gold-1",))
     assert dropped.lines() == [
         "skipped 1 case(s) with fixture files; the agent accepts neither files nor file urls: fx-1",
-        "skipped 2 conversation case(s); this agent cannot hold a conversation yet: chat-1, chat-2",
+        "skipped 2 conversation case(s); this agent cannot hold a conversation: its harness "
+        "must declare accepts.conversation and serve its own trajectories: chat-1, chat-2",
+        "skipped 1 golden conversation case(s); golden cases run only in SDK runs: gold-1",
     ]
     assert DroppedCases().lines() == []
+
+
+def conversation_view(case_id: str, conversation: dict) -> CaseView:
+    return CaseView(
+        case_ref=1,
+        case_id=case_id,
+        content_hash="h",
+        input={"question": "q"},
+        conversation=conversation,
+    )
+
+
+SCRIPTED = {"user": {"mode": "scripted", "turns": ["more"]}}
+GOLDEN = {
+    "user": {"mode": "golden"},
+    "history": [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}],
+}
+
+
+def test_conversation_cases_run_when_the_harness_accepts_them():
+    caps = Capabilities(agent="a", accepts={"conversation": True})
+    kept, dropped = runnable([conversation_view("chat", SCRIPTED)], caps, traced=False)
+    assert [c.case_id for c in kept] == ["chat"]
+    assert dropped == DroppedCases()
+
+
+def test_conversation_cases_are_dropped_for_a_traced_harness_agent():
+    caps = Capabilities(agent="a", accepts={"conversation": True})
+    kept, dropped = runnable([conversation_view("chat", SCRIPTED)], caps, traced=True)
+    assert kept == []
+    assert dropped == DroppedCases(conversations=("chat",))
+
+
+def test_golden_cases_are_dropped_for_harness_agents():
+    caps = Capabilities(agent="a", accepts={"conversation": True})
+    cases = [conversation_view("gold", GOLDEN), conversation_view("chat", SCRIPTED)]
+    kept, dropped = runnable(cases, caps, traced=False)
+    assert [c.case_id for c in kept] == ["chat"]
+    assert dropped == DroppedCases(golden=("gold",))
+
+
+def test_golden_cases_run_in_sdk_runs():
+    caps = Capabilities(contract_version=SDK_CONTRACT_VERSION, agent="a")
+    kept, dropped = runnable([conversation_view("gold", GOLDEN)], caps, traced=False)
+    assert [c.case_id for c in kept] == ["gold"]
+    assert dropped == DroppedCases()
 
 
 @pytest.mark.parametrize("file_input", [True, False])
@@ -487,7 +536,7 @@ def test_a_conversation_case_with_files_is_dropped_for_each_reason(file_input):
         conversation={"user": {"mode": "scripted"}},
     )
     caps = Capabilities(agent="a", accepts={"files": file_input})
-    kept, dropped = runnable([view], caps)
+    kept, dropped = runnable([view], caps, traced=False)
     assert kept == []
     assert dropped == DroppedCases(
         files=() if file_input else ("chat-fx",), conversations=("chat-fx",)

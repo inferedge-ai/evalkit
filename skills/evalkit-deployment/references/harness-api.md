@@ -58,6 +58,16 @@ over several user turns. evalkit then sends each user turn as its own
   the conversation with that turn; evalkit sends no further user turn.
 - Declare `provides.session_trajectory: true` when a turn's trajectory holds
   the whole session up to that turn, not only the turn's own steps.
+- Each turn stops at the agent's `run_timeout_seconds`; the whole
+  conversation stops at `conversation_timeout_seconds` (default 3600,
+  `evalkit agents edit --conversation-timeout`).
+- A conversation case is one eval run, stored under the last turn's run id
+  and the session id, with the last turn's workspace and artifacts. Its
+  trajectory is the last turn's with `provides.session_trajectory`,
+  otherwise every turn's joined into one. A session id another eval run
+  already used fails the run.
+- Agents whose trajectories come from traces skip conversation cases, and
+  golden conversation cases run only in SDK runs.
 
 ## Typed agents: `output`, `input_schema`, `check_input`
 

@@ -78,6 +78,7 @@ if __name__ == "__main__":
         answer="The FY2025 net debt is 42 million; free cash flow rose 10%.",
         workspace_files={"outputs/report.md": b"# e2e report\n"},
         api_key="client-key",
+        conversation="stateful",
     )
     idp = FakeIdp(
         issuer="http://127.0.0.1:19100",

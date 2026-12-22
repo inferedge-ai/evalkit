@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -36,6 +37,7 @@ class ConversationRecord(BaseModel):
     simulator: dict | None = None
     stop_judge: dict | None = None
     truncated: bool = False
+    notes: list[str] = []
 
 
 def _capped(message: Message) -> Message:
@@ -67,6 +69,7 @@ def conversation_record(
     ended_by: EndedBy,
     session_id: str | None,
     reason: str | None = None,
+    notes: Sequence[str] = (),
 ) -> ConversationRecord:
     history_len = len(spec.history)
     sent = state.messages[history_len:]
@@ -82,4 +85,5 @@ def conversation_record(
         session_id=session_id,
         messages=capped,
         truncated=any(a is not b for a, b in zip(capped, state.messages, strict=True)),
+        notes=list(notes),
     )

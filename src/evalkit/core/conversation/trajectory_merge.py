@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict
 
-from evalkit.contracts.atif import FinalMetrics, Step, Trajectory
+from evalkit.contracts.atif import FinalMetrics, ObservationResult, Step, Trajectory
 from evalkit.contracts.enums import TrajectoryStatus
 
 SCHEMA_VERSION = "ATIF-v1.8"
@@ -42,7 +42,8 @@ def merge_turns(
 ) -> tuple[Trajectory, TrajectoryStatus, str | None]:
     steps: list[Step] = []
     boundaries: list[dict] = []
-    for turn in turns:
+    unclashed = _unclashed(turns)
+    for turn in unclashed:
         boundaries.append(
             {"turn": turn.turn, "run_id": turn.run_id, "first_step_id": len(steps) + 1}
         )
@@ -51,7 +52,7 @@ def merge_turns(
     present = [turn.trajectory for turn in turns if turn.trajectory is not None]
     missing = [turn for turn in turns if turn.trajectory is None]
     first = present[0] if present else None
-    subagents = [sub for t in present for sub in t.subagent_trajectories or []]
+    subagents = [sub for turn in unclashed for sub in _subagents(turn)]
     merged = Trajectory(
         schema_version=first.schema_version if first else SCHEMA_VERSION,
         session_id=session_id,
@@ -62,6 +63,79 @@ def merge_turns(
         extra={**((first.extra or {}) if first else {}), "conversation_turns": boundaries},
     )
     return merged, *_status(turns, missing)
+
+
+def check_session_trajectory(trajectory: Trajectory, turns: int) -> str | None:
+    users = sum(1 for step in trajectory.steps if step.source == "user")
+    if users >= turns:
+        return None
+    return f"the session trajectory holds {users} user messages for {turns} turns"
+
+
+def _subagents(turn: TurnTrajectory) -> list[Trajectory]:
+    if turn.trajectory is None:
+        return []
+    return list(turn.trajectory.subagent_trajectories or [])
+
+
+def _unclashed(turns: Sequence[TurnTrajectory]) -> list[TurnTrajectory]:
+    seen: set[str] = set()
+    result: list[TurnTrajectory] = []
+    for turn in turns:
+        if turn.trajectory is None:
+            result.append(turn)
+            continue
+        ids = {sub.trajectory_id for sub in _subagents(turn) if sub.trajectory_id}
+        taken = seen | ids
+        renames: dict[str, str] = {}
+        for old in sorted(ids & seen):
+            renames[old] = _free_id(f"{old}-turn{turn.turn}", taken)
+            taken.add(renames[old])
+        seen |= taken
+        if renames:
+            trajectory = _renamed(turn.trajectory, renames)
+            turn = turn.model_copy(update={"trajectory": trajectory})
+        result.append(turn)
+    return result
+
+
+def _free_id(wanted: str, taken: set[str]) -> str:
+    candidate, n = wanted, 1
+    while candidate in taken:
+        n += 1
+        candidate = f"{wanted}-{n}"
+    return candidate
+
+
+def _rename(value: str | None, renames: dict[str, str]) -> str | None:
+    return renames.get(value, value) if value else value
+
+
+def _renamed(trajectory: Trajectory, renames: dict[str, str]) -> Trajectory:
+    subagents = [
+        sub.model_copy(update={"trajectory_id": _rename(sub.trajectory_id, renames)})
+        for sub in trajectory.subagent_trajectories or []
+    ]
+    steps = [_renamed_refs(step, renames) for step in trajectory.steps]
+    return trajectory.model_copy(update={"steps": steps, "subagent_trajectories": subagents})
+
+
+def _renamed_refs(step: Step, renames: dict[str, str]) -> Step:
+    if step.observation is None:
+        return step
+    results = [_renamed_result(result, renames) for result in step.observation.results]
+    observation = step.observation.model_copy(update={"results": results})
+    return step.model_copy(update={"observation": observation})
+
+
+def _renamed_result(result: ObservationResult, renames: dict[str, str]) -> ObservationResult:
+    if not result.subagent_trajectory_ref:
+        return result
+    refs = [
+        ref.model_copy(update={"trajectory_id": _rename(ref.trajectory_id, renames)})
+        for ref in result.subagent_trajectory_ref
+    ]
+    return result.model_copy(update={"subagent_trajectory_ref": refs})
 
 
 def align_turns(trajectory: Trajectory, marks: Sequence[TurnMark]) -> Trajectory:

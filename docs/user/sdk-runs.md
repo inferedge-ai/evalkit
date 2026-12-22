@@ -79,7 +79,7 @@ The conversation ends after the last scripted turn, after `max_turns` user messa
 
 A task that returns its own `RunResult(session_id=...)` must return the same one on every call; otherwise the run fails. A trajectory pushed on every call must hold only that call's steps: evalkit joins them into one; otherwise the SDK reads the trajectory from the session's spans. The run stores the conversation under `metrics.conversation`: the messages, the number of turns, why it ended (`ended_by`) and each call's `evalkit.run` span id.
 
-A dataset with conversation cases needs a task with a `messages` parameter: without one, `run_experiment` raises `TypeError` before it creates the experiment. Agents driven through the Harness API skip conversation cases for now.
+A dataset with conversation cases needs a task with a `messages` parameter: without one, `run_experiment` raises `TypeError` before it creates the experiment.
 
 ## An agent in another process
 
