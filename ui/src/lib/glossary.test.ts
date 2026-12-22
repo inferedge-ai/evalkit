@@ -55,6 +55,11 @@ describe("glossary", () => {
       expect(describeTerm(`bucket:${name}`), name).toBeTruthy();
   });
 
+  it("covers the reliability terms", () => {
+    for (const name of ["pass_1", "pass_k", "spread"])
+      expect(describeTerm(`reliability:${name}`), name).toBeTruthy();
+  });
+
   it("covers the answer_rubric group title and config key", () => {
     expect(describeTerm("answer_rubric")).toBeTruthy();
     expect(describeTerm("answer_rubrics")).toBe(describeTerm("answer_rubric"));

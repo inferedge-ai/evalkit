@@ -372,3 +372,45 @@ async def test_case_history_newest_first(session_factory, experiments):
     assert newest.cost_usd == pytest.approx(0.03)
     assert oldest.scores["content"] == pytest.approx(0.2) and oldest.cost_usd is None
     assert sorted(everything) == ["q-1", "q-2"]
+
+
+async def test_run_outcomes_per_repetition(session_factory, experiments):
+    current, _ = experiments
+    invalid = run_record(RunStatus.INVALID, error="simulated user failed")
+    async with session_factory() as s:
+        await record_run(s, current, "q-3", 1, invalid, None)
+        await record_run(s, current, "q-2", 2, run_record(RunStatus.RUNNING), None)
+        await _store(
+            s,
+            current,
+            {
+                ("q-3", 2): (
+                    None,
+                    [
+                        [
+                            ev("answer_rubric_score", 0.9, producer="answer_rubric"),
+                            ev("answer_rubric_accuracy", error="judge timed out"),
+                        ]
+                    ],
+                )
+            },
+        )
+        outcomes = (await aggregate(s, current)).run_outcomes
+    got = {
+        (o.case_id, o.repetition): (
+            o.finished,
+            o.errored,
+            o.invalid,
+            o.evaluator_errors,
+            sorted(o.bucketed_scores),
+        )
+        for o in outcomes
+    }
+    assert got == {
+        ("q-1", 1): (True, False, False, 0, [0.5, 0.8, 1.0]),
+        ("q-1", 2): (True, False, False, 0, [0.0, 0.4]),
+        ("q-2", 1): (True, False, False, 1, [1.0]),
+        ("q-2", 2): (False, False, False, 0, []),
+        ("q-3", 1): (True, False, True, 0, []),
+        ("q-3", 2): (True, False, False, 0, [0.9]),
+    }

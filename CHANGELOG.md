@@ -126,6 +126,16 @@
   experiment page notes them and gives the run status `invalid` its own badge.
   A case is errored when every run that is not invalid errored.
 
+- **Evaluators:** An experiment run with two or more repetitions reports
+  reliability: `pass^1`, the share of runs that passed (every bucketed score at
+  least 0.80), with a 95% Wilson interval; `pass^k`, the chance that k fresh
+  runs of a case all pass, for k the most counted runs any case has; and
+  P90–P10, how far one case's score moves between the runs that did not
+  error. Errored runs count as failures; invalid runs, unfinished runs and
+  runs a judge failed to score are left out. The report's `reliability`
+  field holds it, `evalkit run`'s summary prints a `reliability:` line, and the
+  experiment page shows it under the bucket cards.
+
 - **Server:** The Harness API takes conversations. A harness that declares
   `accepts.conversation` gets each user turn as its own `POST /runs` with
   `conversation: {session_id, messages}` (the dialogue so far, ending with the

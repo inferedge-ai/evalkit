@@ -15,7 +15,7 @@ from evalkit.core.scorecard import (
 from evalkit.db import models
 from evalkit.db.experiments import get_experiment, list_experiments
 from evalkit.db.runs import FINISHED, is_errored_run, is_invalid_run, is_scorable_run
-from evalkit.store.base import AggregateRows, HistoryPoint, Progress, RunState
+from evalkit.store.base import AggregateRows, HistoryPoint, Progress, RunOutcome, RunState
 
 Case, Evaluation, ExperimentRun, AgentRun = (
     models.Case,
@@ -48,6 +48,39 @@ def _scores(exp_ids: list[int]) -> Select:
             Evaluation.value.is_not(None),
         )
         .group_by(ExperimentRun.experiment_id, Case.case_id, Evaluation.name)
+    )
+
+
+def _run_outcomes(exp_id: int) -> Select:
+    bucketed = (
+        Evaluation.bucket.is_not(None)
+        & Evaluation.name.not_in(EXCLUDED_FROM_BUCKETS)
+        & (Evaluation.kind == EvaluatorKind.SCORE.value)
+        & Evaluation.error.is_(None)
+        & Evaluation.value.is_not(None)
+    )
+    failed = (
+        (Evaluation.kind == EvaluatorKind.SCORE.value)
+        & Evaluation.error.is_not(None)
+        & Evaluation.name.not_in(EXCLUDED_FROM_BUCKETS)
+    )
+    return (
+        select(
+            Case.case_id.label("case_id"),
+            ExperimentRun.repetition.label("repetition"),
+            AgentRun.status.in_([s.value for s in FINISHED]).label("finished"),
+            is_errored_run().label("errored"),
+            is_invalid_run().label("invalid"),
+            func.count(Evaluation.id).filter(failed).label("evaluator_errors"),
+            array_agg(Evaluation.value).filter(bucketed).label("bucketed_scores"),
+        )
+        .select_from(ExperimentRun)
+        .join(Case, Case.id == ExperimentRun.case_ref)
+        .join(AgentRun, AgentRun.id == ExperimentRun.agent_run_id)
+        .outerjoin(Evaluation, Evaluation.agent_run_id == ExperimentRun.agent_run_id)
+        .where(ExperimentRun.experiment_id == exp_id)
+        .group_by(ExperimentRun.id, Case.id, AgentRun.id)
+        .order_by(Case.case_id, ExperimentRun.repetition)
     )
 
 
@@ -99,6 +132,7 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
             select(func.count()).where(models.ExperimentCase.experiment_id == exp_id)
         )
     ).scalar_one()
+    outcomes = (await session.execute(_run_outcomes(exp_id))).all()
     repetitions: dict[str, int] = {}
     errored: dict[str, int] = {}
     invalid: dict[str, int] = {}
@@ -119,6 +153,18 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
         invalid_runs=invalid,
         selected_cases=selected,
         sources={name: _source(source, producer) for name, source, producer in sources.all()},
+        run_outcomes=[
+            RunOutcome(
+                case_id=row.case_id,
+                repetition=row.repetition,
+                finished=row.finished,
+                errored=row.errored,
+                invalid=row.invalid,
+                evaluator_errors=row.evaluator_errors,
+                bucketed_scores=[float(v) for v in row.bucketed_scores or []],
+            )
+            for row in outcomes
+        ],
     )
 
 

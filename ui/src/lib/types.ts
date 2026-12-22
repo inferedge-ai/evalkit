@@ -326,6 +326,32 @@ export interface GaugeStat {
   count: number;
 }
 
+export interface Interval {
+  low: number;
+  high: number;
+}
+
+export interface PassK {
+  k: number;
+  value: number;
+  cases: number;
+}
+
+export interface Reliability {
+  runs: number;
+  cases: number;
+  skipped_cases: number;
+  min_runs: number;
+  max_runs: number;
+  pass_k: PassK[];
+  pass_1: number;
+  pass_1_ci: Interval;
+  pass_all: number;
+  pass_all_ci: Interval;
+  confidence: number;
+  mean_spread: number | null;
+}
+
 export interface Report {
   experiment_id: string;
   name: string;
@@ -343,6 +369,7 @@ export interface Report {
   gauges: GaugeStat[];
   evaluator_columns: string[];
   baseline_id: string | null;
+  reliability?: Reliability | null;
 }
 
 // ── Evaluation rows on a run (mirrors store/base.py EvaluationRow) ──────

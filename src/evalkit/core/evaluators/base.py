@@ -6,10 +6,11 @@ from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.judge import JudgeUsage
+from evalkit.core.reliability import PASS_THRESHOLD
 from evalkit.core.trajectory import RunMetrics, TrajectoryView
 from evalkit.store.base import CaseView, ScoreRow
 
-PASS_THRESHOLD = 0.8
+__all__ = ["PASS_THRESHOLD"]
 WARN_THRESHOLD = 0.5
 
 
