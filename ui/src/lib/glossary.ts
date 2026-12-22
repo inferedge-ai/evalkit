@@ -36,6 +36,8 @@ export const GLOSSARY: Record<string, string> = {
     "Judge score on how the reply presents itself — structure and formatting — against the case's presentation config.",
   simulator_fidelity:
     "Held ÷ asked checks on evalkit's simulated user, not on the agent: persona, goal leak, role, constraints and disclosure, and, when the user ended the conversation, whether it left too early. Below 1 the conversation is flagged; it never makes a case failing.",
+  claim_grounding:
+    "Grounded ÷ checked: of the figures and links the agent gave in a conversation, how many come from its tool results or the user. Outside every bucket; a contradicted or invented one flags the run and never makes a case failing.",
   max_response_time:
     "Pass/fail: did the run finish within the case's time limit.",
 

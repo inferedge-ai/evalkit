@@ -152,7 +152,7 @@ Evaluators sit under `evaluators.output`, `evaluators.trajectory`, `evaluators.c
 | efficiency | `evaluators.output.max_response_time` |
 | trajectory | `evaluators.trajectory.trajectory_rubrics`, `evaluators.trajectory.tool_trajectory_match`, `evaluators.trajectory.required_tools_called` |
 | custom | `evaluators.custom.<name>` |
-| none | `evaluators.conversation.simulator_fidelity` |
+| none | `evaluators.conversation.simulator_fidelity`, `evaluators.conversation.claim_grounding` |
 
 ### answer_rubrics
 
@@ -265,6 +265,29 @@ evaluators:
 The judge reads the scenario and the conversation and gives a verdict on five checks of the simulated user's messages: `persona` (it stays the person described), `goal_leak` (it never pastes its goal or `success_condition` and never mentions being a test), `role` (it never acts as the assistant), `constraints` (it holds every constraint) and `disclosure` (it states only facts from `known`, one new fact at a time, and never invents any). When the simulated user ended the conversation itself, a sixth check, `finish`, asks whether it left with part of its goal never brought up. The scripted messages of a `hybrid` case are shown to the judge but never judged. A lapse the assistant asked for, for example by asking the user to play the assistant, counts as held. The score is the number of checks held divided by the number asked, five or six; the explanation gives each check a verdict, `held`, `lapse` or `induced` (a lapse the assistant asked for), with the turn and words of any lapse.
 
 The score is in no bucket: it never moves a case's overall score and never makes a case failing. A run scored below 1.0 is flagged: its evaluation is labelled `flag`, the scorecard counts it in `flagged_runs`, and `evalkit run`'s summary and the experiment page say how many conversations were flagged. Their scores are kept; read the flagged conversations before trusting them. A case that is not simulated, or a run that recorded no conversation, gets a `simulator_fidelity` evaluation labelled `skip`. `evalkit lint` warns (`W-SIM-NO-FIDELITY`) on a simulated case without it.
+
+### claim_grounding
+
+For conversation cases: checks the figures and links the agent gave the user against what it had been told by then, in tool results and user messages. It catches a false figure or a wrong source that no rubric mentions. It takes no settings.
+
+```yaml
+evaluators:
+  conversation:
+    claim_grounding: {}
+```
+
+One judge call per turn lists every figure (an amount, a count, a date, an id) and every source the agent credited in that turn, and gives each a verdict:
+
+- `grounded`: a tool result or the user gave it, or it follows from what they gave by simple steps such as a sum or rounding. For a link, what that source returned contains the statement credited to it.
+- `contradicted`: what was given says otherwise, or the statement came from another source than the one linked.
+- `invented`: nothing given has the figure or leads to it, and its number appears nowhere in the tool calls, results and messages up to that turn.
+- `unsupported`: nothing given confirms it, but it is not clearly invented.
+- `general`: it needs no source from the conversation, such as common knowledge or the agent's own suggestion.
+- `unchecked`: it could not be decided, for example because the part of a long result that would say is cut.
+
+evalkit checks that the agent's words and the judge's evidence are really there and asks again once when they are not; what is still wrong is `unchecked`. A turn with a `contradicted` or `invented` claim gets a second judge call, which looks only at those claims, and only those it confirms keep the verdict. When a judge call fails, only that turn is left out (`turns_not_checked`).
+
+The score is the number of grounded claims divided by the claims that are grounded, contradicted, invented or unsupported. It is in no bucket: it never moves a case's overall score and never makes a case failing. A run with a contradicted or invented claim is labelled `flag`, the scorecard counts it in `ungrounded_runs`, and `evalkit run`'s summary and the experiment page say how many conversations had one. A run without a conversation, a trajectory or a figure to check is labelled `skip`.
 
 ### custom
 

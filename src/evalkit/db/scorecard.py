@@ -1,15 +1,18 @@
 from typing import NamedTuple
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, array_agg
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from evalkit.contracts.enums import EvaluationSource, EvaluatorKind, RunStatus
 from evalkit.core.scorecard import (
     BUCKET_EVALUATOR,
+    CLAIM_GROUNDING,
     COST_GAUGE,
     EXCLUDED_FROM_BUCKETS,
     FIDELITY_FLAG_BELOW,
+    FLAG_LABEL,
+    NOT_AGENT_SCORES,
     NOT_TESTED,
     SIMULATOR_FIDELITY,
     Errored,
@@ -54,6 +57,23 @@ def _scores(exp_ids: list[int]) -> Select:
     )
 
 
+def _flagged(exp_id: int, *conditions: ColumnElement[bool]) -> Select:
+    return (
+        select(Case.case_id, func.count())
+        .select_from(Evaluation)
+        .join(ExperimentRun, ExperimentRun.agent_run_id == Evaluation.agent_run_id)
+        .join(Case, Case.id == ExperimentRun.case_ref)
+        .where(
+            ExperimentRun.experiment_id == exp_id,
+            Evaluation.source == EvaluationSource.BUILTIN.value,
+            Evaluation.kind == EvaluatorKind.SCORE.value,
+            Evaluation.error.is_(None),
+            *conditions,
+        )
+        .group_by(Case.case_id)
+    )
+
+
 def _run_outcomes(exp_id: int) -> Select:
     bucketed = (
         Evaluation.bucket.is_not(None)
@@ -65,7 +85,7 @@ def _run_outcomes(exp_id: int) -> Select:
     failed = (
         (Evaluation.kind == EvaluatorKind.SCORE.value)
         & Evaluation.error.is_not(None)
-        & Evaluation.name.not_in(EXCLUDED_FROM_BUCKETS)
+        & Evaluation.name.not_in(EXCLUDED_FROM_BUCKETS | NOT_AGENT_SCORES)
     )
     scored = (Evaluation.kind == EvaluatorKind.SCORE.value) & Evaluation.error.is_(None)
     flagged = (
@@ -136,18 +156,12 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
         )
     ).all()
     flagged = await session.execute(
-        select(Case.case_id, func.count())
-        .select_from(Evaluation)
-        .join(ExperimentRun, ExperimentRun.agent_run_id == Evaluation.agent_run_id)
-        .join(Case, Case.id == ExperimentRun.case_ref)
-        .where(
-            ExperimentRun.experiment_id == exp_id,
-            Evaluation.name == SIMULATOR_FIDELITY,
-            Evaluation.kind == EvaluatorKind.SCORE.value,
-            Evaluation.error.is_(None),
-            Evaluation.value < FIDELITY_FLAG_BELOW,
+        _flagged(
+            exp_id, Evaluation.name == SIMULATOR_FIDELITY, Evaluation.value < FIDELITY_FLAG_BELOW
         )
-        .group_by(Case.case_id)
+    )
+    ungrounded = await session.execute(
+        _flagged(exp_id, Evaluation.name == CLAIM_GROUNDING, Evaluation.label == FLAG_LABEL)
     )
     sources = await session.execute(
         select(Evaluation.name, Evaluation.source, Evaluation.producer)
@@ -180,6 +194,7 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
         errored_runs=errored,
         invalid_runs=invalid,
         flagged_runs={case_id: count for case_id, count in flagged.all()},
+        ungrounded_runs={case_id: count for case_id, count in ungrounded.all()},
         selected_cases=selected,
         sources={name: _source(source, producer) for name, source, producer in sources.all()},
         run_outcomes=[

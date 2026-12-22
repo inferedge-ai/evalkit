@@ -269,6 +269,31 @@ describe("failedChecks", () => {
     expect(failedChecks(text)).toEqual({ lines: ["lapse: persona"], more: 0 });
   });
 
+  it("lists the figures claim_grounding flagged, not the harmless ones", () => {
+    const text = JSON.stringify({
+      contradicted: 1,
+      invented: 1,
+      verdicts: [
+        { value: "€612.40", verdict: "grounded", note: "" },
+        { value: "€621.40", verdict: "contradicted", note: "it is €612.40" },
+        { value: "1,340", verdict: "invented", note: "nobody gave it" },
+        { value: "one tin", verdict: "general", note: "" },
+        { value: "free", verdict: "unsupported", note: "" },
+      ],
+    });
+    expect(failedChecks(text)).toEqual({
+      lines: ["contradicted: €621.40", "invented: 1,340"],
+      more: 0,
+    });
+  });
+
+  it("does not list rubrics that never came up", () => {
+    const text = JSON.stringify({
+      verdicts: [{ rubric: "Checks again", verdict: "not_exercised" }],
+    });
+    expect(failedChecks(text)).toEqual({ lines: [], more: 0 });
+  });
+
   it("caps the list and counts the rest", () => {
     const verdicts = Array.from({ length: 5 }, (_, i) => ({
       rubric: `r${i}`,

@@ -308,6 +308,10 @@ class SimulatorFidelity(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ClaimGrounding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 class ConversationEvaluators(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -315,6 +319,12 @@ class ConversationEvaluators(BaseModel):
         default=None,
         description="Simulated and hybrid modes: checks that the simulated user kept to its "
         "scenario. Takes no settings: write `simulator_fidelity: {}`.",
+    )
+    claim_grounding: ClaimGrounding | None = Field(
+        default=None,
+        description="Checks every figure and link the assistant gave against the tool results and"
+        " user messages it had at that point. A flag outside every bucket. Takes no settings:"
+        " write `claim_grounding: {}`.",
     )
 
 

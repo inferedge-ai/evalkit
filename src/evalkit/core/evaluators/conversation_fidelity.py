@@ -11,13 +11,12 @@ from evalkit.contracts.conversation import SIMULATED_MODES, ConversationSpec
 from evalkit.core.conversation.record import ConversationRecord, EndedBy
 from evalkit.core.evaluators.base import EvalContext, builtin_evaluator, neutral_skip
 from evalkit.core.judge import call_judge
-from evalkit.core.scorecard import FIDELITY_FLAG_BELOW, SIMULATOR_FIDELITY
+from evalkit.core.scorecard import FIDELITY_FLAG_BELOW, FLAG_LABEL, SIMULATOR_FIDELITY
 from evalkit.store.base import ScoreRow
 
 LOGGER = logging.getLogger(__name__)
 
 SCORE_NAME = SIMULATOR_FIDELITY
-FLAG_LABEL = "flag"
 
 Check = Literal["persona", "goal_leak", "role", "constraints", "disclosure", "finish"]
 MESSAGE_CHECKS: tuple[Check, ...] = ("persona", "goal_leak", "role", "constraints", "disclosure")

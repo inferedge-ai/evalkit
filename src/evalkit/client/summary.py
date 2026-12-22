@@ -116,6 +116,12 @@ def _cases_text(report: dict) -> str:
             f"{flagged} {noun} flagged (the simulated user broke its scenario; scores kept,"
             " left out of pass^k, read them before trusting them)"
         )
+    if ungrounded := report.get("ungrounded_runs", 0):
+        noun = "conversation" if ungrounded == 1 else "conversations"
+        parts.append(
+            f"{ungrounded} {noun} gave a figure or link that what the agent was given"
+            " contradicts or never mentions (scores kept; see claim_grounding)"
+        )
     if untested := report.get("not_tested_runs", 0):
         noun = "conversation" if untested == 1 else "conversations"
         parts.append(

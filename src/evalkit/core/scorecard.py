@@ -39,7 +39,9 @@ EXCLUDED_FROM_BUCKETS = ANSWER_RUBRIC_DIAGNOSTICS
 
 SIMULATOR_FIDELITY = "simulator_fidelity"
 FIDELITY_FLAG_BELOW = 1.0
-NOT_AGENT_SCORES = frozenset({SIMULATOR_FIDELITY})
+CLAIM_GROUNDING = "claim_grounding"
+FLAG_LABEL = "flag"
+NOT_AGENT_SCORES = frozenset({SIMULATOR_FIDELITY, CLAIM_GROUNDING})
 NOT_TESTED = "not_tested"
 
 BUCKET_ORDER: tuple[str, ...] = (
@@ -113,6 +115,7 @@ class CaseRow(BaseModel):
     errored_runs: int = 0
     invalid_runs: int = 0
     flagged_runs: int = 0
+    ungrounded_runs: int = 0
     not_tested_runs: int = 0
     repetitions: int = 1
     overall: float | None = None
@@ -151,6 +154,7 @@ class Report(BaseModel):
     invalid_runs: int = 0
     total_runs: int = 0
     flagged_runs: int = 0
+    ungrounded_runs: int = 0
     not_tested_runs: int = 0
     gauges: list[GaugeStat]
     evaluator_columns: list[str]
@@ -185,6 +189,8 @@ def _aggregate_rows(agg: AggregateRows) -> dict[str, CaseRow]:
         rows[case_id].invalid_runs = count
     for case_id, count in agg.flagged_runs.items():
         rows[case_id].flagged_runs = count
+    for case_id, count in agg.ungrounded_runs.items():
+        rows[case_id].ungrounded_runs = count
     for outcome in agg.run_outcomes:
         if _untested(outcome):
             rows[outcome.case_id].not_tested_runs += 1
@@ -348,6 +354,7 @@ def _report(
             "invalid_runs": sum(row.invalid_runs for row in rows.values()),
             "total_runs": sum(row.repetitions for row in rows.values()),
             "flagged_runs": sum(row.flagged_runs for row in rows.values()),
+            "ungrounded_runs": sum(row.ungrounded_runs for row in rows.values()),
             "not_tested_runs": sum(row.not_tested_runs for row in rows.values()),
             "gauges": gauges,
             "evaluator_columns": order_evaluator_columns(evaluator_names),

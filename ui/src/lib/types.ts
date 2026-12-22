@@ -305,6 +305,7 @@ export interface CaseRow {
   errored_runs: number;
   invalid_runs?: number;
   flagged_runs?: number;
+  ungrounded_runs?: number;
   not_tested_runs?: number;
   repetitions: number;
   overall: number | null;
@@ -369,7 +370,8 @@ export interface Report {
   invalid_runs: number;
   total_runs: number;
   flagged_runs: number;
-  not_tested_runs: number;
+  ungrounded_runs?: number;
+  not_tested_runs?: number;
   gauges: GaugeStat[];
   evaluator_columns: string[];
   baseline_id: string | null;
