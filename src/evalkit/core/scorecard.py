@@ -40,6 +40,7 @@ EXCLUDED_FROM_BUCKETS = ANSWER_RUBRIC_DIAGNOSTICS
 SIMULATOR_FIDELITY = "simulator_fidelity"
 FIDELITY_FLAG_BELOW = 1.0
 NOT_AGENT_SCORES = frozenset({SIMULATOR_FIDELITY})
+NOT_TESTED = "not_tested"
 
 BUCKET_ORDER: tuple[str, ...] = (
     "content",
@@ -112,6 +113,7 @@ class CaseRow(BaseModel):
     errored_runs: int = 0
     invalid_runs: int = 0
     flagged_runs: int = 0
+    not_tested_runs: int = 0
     repetitions: int = 1
     overall: float | None = None
     baseline_overall: float | None = None
@@ -149,6 +151,7 @@ class Report(BaseModel):
     invalid_runs: int = 0
     total_runs: int = 0
     flagged_runs: int = 0
+    not_tested_runs: int = 0
     gauges: list[GaugeStat]
     evaluator_columns: list[str]
     baseline_id: str | None = None
@@ -182,22 +185,33 @@ def _aggregate_rows(agg: AggregateRows) -> dict[str, CaseRow]:
         rows[case_id].invalid_runs = count
     for case_id, count in agg.flagged_runs.items():
         rows[case_id].flagged_runs = count
+    for outcome in agg.run_outcomes:
+        if _untested(outcome):
+            rows[outcome.case_id].not_tested_runs += 1
     for case_id, row in rows.items():
         row.overall = _mean(bucketed.get(case_id, []))
     return rows
 
 
+def _all_passed(outcome: RunOutcome) -> bool:
+    return all(v >= PASS_THRESHOLD for v in outcome.bucketed_scores)
+
+
+def _untested(outcome: RunOutcome) -> bool:
+    return outcome.not_tested and not outcome.errored and _all_passed(outcome)
+
+
 def _counted(outcome: RunOutcome) -> bool:
     if outcome.invalid or not outcome.finished:
+        return False
+    if _untested(outcome) or (outcome.flagged and not outcome.errored):
         return False
     return outcome.errored or (outcome.evaluator_errors == 0 and bool(outcome.bucketed_scores))
 
 
 def _case_runs(outcomes: list[RunOutcome]) -> CaseRuns:
     return CaseRuns(
-        passed=tuple(
-            not o.errored and all(v >= PASS_THRESHOLD for v in o.bucketed_scores) for o in outcomes
-        ),
+        passed=tuple(not o.errored and _all_passed(o) for o in outcomes),
         scores=tuple(
             sum(o.bucketed_scores) / len(o.bucketed_scores) for o in outcomes if not o.errored
         ),
@@ -334,6 +348,7 @@ def _report(
             "invalid_runs": sum(row.invalid_runs for row in rows.values()),
             "total_runs": sum(row.repetitions for row in rows.values()),
             "flagged_runs": sum(row.flagged_runs for row in rows.values()),
+            "not_tested_runs": sum(row.not_tested_runs for row in rows.values()),
             "gauges": gauges,
             "evaluator_columns": order_evaluator_columns(evaluator_names),
             "baseline_id": baseline_id,

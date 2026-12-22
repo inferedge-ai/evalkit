@@ -247,7 +247,15 @@ def test_summary_counts_flagged_conversations():
     report = {**REPORT, "flagged_runs": 2, "cases": [_case("a", 1.0)]}
     assert (
         "cases: 1, 2 conversations flagged (the simulated user broke its scenario; scores kept,"
-        " read them before trusting them)"
+        " left out of pass^k, read them before trusting them)"
+    ) in summary_lines(report)
+
+
+def test_summary_counts_conversations_that_were_not_tested():
+    report = {**REPORT, "not_tested_runs": 1, "cases": [_case("a", 1.0)]}
+    assert (
+        "cases: 1, 1 conversation not tested (what the case tests never came up; neither"
+        " passed nor failed)"
     ) in summary_lines(report)
 
 

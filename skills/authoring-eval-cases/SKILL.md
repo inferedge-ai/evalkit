@@ -278,9 +278,16 @@ question, the rubrics, the full ATIF trajectory — tool calls, tool results,
 subagents, and the agent's reasoning where the harness records it — and the
 final answer, and marks each rubric satisfied or unsatisfied on positive
 evidence, citing steps as `main:<step_id>` or `<trajectory_id>:<step_id>`. The
-score is satisfied ÷ total; for a `conversation` case it is 1 when every rubric
-is satisfied and 0 otherwise. Order is not graded. The whole trajectory goes to
+score is satisfied ÷ total. Order is not graded. The whole trajectory goes to
 the judge in one call, nothing truncated.
+
+For a `conversation` case one unmet rubric fails the run, so write only what
+must hold, and mark the rest `importance: minor`. Mark the rubric the case
+exists to test `importance: critical`: a run in which it never came up is then
+`not_tested` instead of passed. Write a reaction as "When the user …, the
+agent …": the judge checks every occasion, and leaves the rubric out of the
+score when the user never did it. `conversation.success_condition` and
+`conversation.expect` are graded as rubrics too, so do not repeat them.
 
 ```yaml
 evaluators:

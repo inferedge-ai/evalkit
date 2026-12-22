@@ -114,7 +114,13 @@ def _cases_text(report: dict) -> str:
         noun = "conversation" if flagged == 1 else "conversations"
         parts.append(
             f"{flagged} {noun} flagged (the simulated user broke its scenario; scores kept,"
-            " read them before trusting them)"
+            " left out of pass^k, read them before trusting them)"
+        )
+    if untested := report.get("not_tested_runs", 0):
+        noun = "conversation" if untested == 1 else "conversations"
+        parts.append(
+            f"{untested} {noun} not tested (what the case tests never came up; neither"
+            " passed nor failed)"
         )
     return ", ".join(parts)
 

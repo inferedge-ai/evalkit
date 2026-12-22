@@ -10,6 +10,7 @@ from evalkit.core.scorecard import (
     COST_GAUGE,
     EXCLUDED_FROM_BUCKETS,
     FIDELITY_FLAG_BELOW,
+    NOT_TESTED,
     SIMULATOR_FIDELITY,
     Errored,
     classify_errored,
@@ -66,6 +67,15 @@ def _run_outcomes(exp_id: int) -> Select:
         & Evaluation.error.is_not(None)
         & Evaluation.name.not_in(EXCLUDED_FROM_BUCKETS)
     )
+    scored = (Evaluation.kind == EvaluatorKind.SCORE.value) & Evaluation.error.is_(None)
+    flagged = (
+        scored & (Evaluation.name == SIMULATOR_FIDELITY) & (Evaluation.value < FIDELITY_FLAG_BELOW)
+    )
+    not_tested = (
+        scored
+        & (Evaluation.source == EvaluationSource.BUILTIN.value)
+        & (Evaluation.label == NOT_TESTED)
+    )
     return (
         select(
             Case.case_id.label("case_id"),
@@ -73,6 +83,8 @@ def _run_outcomes(exp_id: int) -> Select:
             AgentRun.status.in_([s.value for s in FINISHED]).label("finished"),
             is_errored_run().label("errored"),
             is_invalid_run().label("invalid"),
+            (func.count(Evaluation.id).filter(flagged) > 0).label("flagged"),
+            (func.count(Evaluation.id).filter(not_tested) > 0).label("not_tested"),
             func.count(Evaluation.id).filter(failed).label("evaluator_errors"),
             array_agg(Evaluation.value).filter(bucketed).label("bucketed_scores"),
         )
@@ -177,6 +189,8 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
                 finished=row.finished,
                 errored=row.errored,
                 invalid=row.invalid,
+                flagged=row.flagged,
+                not_tested=row.not_tested,
                 evaluator_errors=row.evaluator_errors,
                 bucketed_scores=[float(v) for v in row.bucketed_scores or []],
             )

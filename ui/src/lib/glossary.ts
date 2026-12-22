@@ -7,7 +7,7 @@ const ANSWER_RUBRIC_FAMILY =
   "Judge-graded checklist over the final answer, or over the whole conversation in a conversation case: each rubric is marked satisfied, incorrect or absent, and these rates summarise the verdicts.";
 
 const TRAJECTORY_RUBRIC_FAMILY =
-  "Satisfied ÷ total over the case's trajectory rubrics — checkpoints the recorded steps or final answer must show. In a conversation case, 1 when every rubric is satisfied, else 0. Each is judged satisfied or unsatisfied; a long trajectory is judged in parts and a rubric counts when any part shows it.";
+  "Satisfied ÷ total over the case's trajectory rubrics — checkpoints the recorded steps or final answer must show. In a conversation case, 1 when every rubric is met, else the share met, capped at 0.79 so one unmet rubric fails the run; rubrics that never came up are left out.";
 
 export const GLOSSARY: Record<string, string> = {
   answer_rubric: ANSWER_RUBRIC_FAMILY,

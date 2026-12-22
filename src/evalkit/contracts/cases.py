@@ -185,6 +185,22 @@ class PresentationJudge(BaseModel):
         return self
 
 
+Importance = Literal["critical", "normal", "minor"]
+
+
+class TrajectoryRubric(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rubric: str = Field(min_length=1, description="The checkpoint, as a single sentence.")
+    importance: Importance = Field(
+        default="normal",
+        description="In a conversation case. normal: the conversation fails when it is not"
+        " met. critical: the same, and a conversation in which it never came up is not tested"
+        " instead of passed. minor: reported, and never fails the conversation. No effect in"
+        " other cases, where every rubric counts the same.",
+    )
+
+
 class TrajectoryRubrics(BaseModel):
     """Checkpoints the recorded trajectory must show, one sentence each: an
     intermediate value the derivation needs ("Retrieves FY2024 Platform revenue
@@ -194,7 +210,10 @@ class TrajectoryRubrics(BaseModel):
     across harnesses."""
 
     model_config = ConfigDict(extra="forbid")
-    rubrics: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    rubrics: list[Annotated[str, Field(min_length=1)] | TrajectoryRubric] = Field(min_length=1)
+
+    def texts(self) -> list[str]:
+        return [r if isinstance(r, str) else r.rubric for r in self.rubrics]
 
 
 class ExpectedToolCall(BaseModel):

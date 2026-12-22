@@ -2,7 +2,13 @@ import hashlib
 
 import pytest
 
-from evalkit.contracts.cases import Case, FixtureEntry, Overlay, load_cases_from_yaml
+from evalkit.contracts.cases import (
+    Case,
+    FixtureEntry,
+    Overlay,
+    TrajectoryRubrics,
+    load_cases_from_yaml,
+)
 from evalkit.contracts.harness import DEFAULT_INPUT_SCHEMA
 from evalkit.core.lint import fixture_findings, has_errors, lint
 
@@ -218,12 +224,14 @@ def chat_case(conversation: dict | None = None, **overrides) -> Case:
         "max_turns": 2,
     }
     simulated = conversation["user"]["mode"] in ("simulated", "hybrid")
-    scored: dict = {"simulator_fidelity": {}} if simulated else {}
+    scored: dict = {"conversation": {"simulator_fidelity": {}}} if simulated else {}
+    if conversation.get("success_condition") or conversation.get("expect"):
+        scored["trajectory"] = {"trajectory_rubrics": {"rubrics": ["Greets the user."]}}
     data = {
         "id": "chat-1",
         "input": {"question": "Hi, my order arrived broken."},
         "conversation": conversation,
-        "evaluators": {"conversation": scored},
+        "evaluators": scored,
     }
     data.update(overrides)
     return Case.model_validate(data)
@@ -335,8 +343,26 @@ def test_simulated_without_simulator_fidelity_warns():
         "max_turns": 4,
         "success_condition": "a refund is offered",
     }
-    case = chat_case(spec, evaluators={})
+    rubrics = {"trajectory_rubrics": {"rubrics": ["Offers a refund."]}}
+    case = chat_case(spec, evaluators={"trajectory": rubrics})
     assert codes(run_lint([case])) == ["W-SIM-NO-FIDELITY"]
+
+
+def test_a_goal_no_evaluator_scores_warns():
+    spec = {
+        "user": {"mode": "scripted", "turns": ["It is 123."]},
+        "expect": {1: "asks for the order number"},
+    }
+    [finding] = run_lint([chat_case(spec, evaluators={})])
+    assert finding.code == "W-CONVERSATION-GOAL-UNSCORED"
+    assert "conversation.expect only ends" in finding.message
+
+
+def test_importance_without_a_conversation_warns():
+    rubrics = [{"rubric": "Finds the price.", "importance": "critical"}]
+    case = make_case()
+    case.evaluators.trajectory.trajectory_rubrics = TrajectoryRubrics(rubrics=rubrics)
+    assert "W-IMPORTANCE-ONE-TURN" in codes(run_lint([case]))
 
 
 def test_simulated_with_success_condition_does_not_warn():

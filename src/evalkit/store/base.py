@@ -312,6 +312,8 @@ class RunOutcome(BaseModel):
     finished: bool
     errored: bool
     invalid: bool
+    flagged: bool = False
+    not_tested: bool = False
     evaluator_errors: int
     bucketed_scores: list[float]
 

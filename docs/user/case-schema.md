@@ -127,7 +127,15 @@ When evalkit's own judge fails while it plays the user ("simulated user failed: 
 
 The evaluators are the same as for any other case. `answer_rubrics` reads the user's and the agent's messages, without `history`; `presentation_judge` reads the agent's last reply; the ones under `evaluators.trajectory` read the trajectory of the whole conversation. Every message before the last reply is read up to 20,000 characters.
 
-`trajectory_rubrics` scores a conversation 1 when every rubric is satisfied and 0 otherwise, so one broken rubric fails the run. A rubric about something that never came up in the conversation counts as not satisfied.
+`trajectory_rubrics` grades a conversation turn by turn:
+
+- One unmet rubric fails the run. The score is 1 when every rubric is met; otherwise it is the share met, capped at 0.79, so a failed run still shows how close it was.
+- A rubric about how to react to something is checked on every occasion it came up, and one bad reaction breaks it.
+- A rubric about something that never came up (`not_exercised`) is left out of the score. When no rubric came up at all, or one marked `importance: critical` did not, the run is `not_tested`: it gets no score, and it counts as neither passed nor failed.
+- `success_condition` and each `expect` entry are graded as rubrics too. `evalkit lint` warns (`W-CONVERSATION-GOAL-UNSCORED`) when a case has one and no `trajectory_rubrics`.
+- Every verdict says where: a turn, a step, or both.
+- When the agent shares no trajectory, the judge reads the messages alone, and a rubric about work they don't show (`not_shown`) is left out of the score.
+- A conversation over 400,000 characters is read with tools, one turn at a time, which needs a judge that supports tool calling.
 
 A suite's `defaults.max_response_time` is not applied to conversation cases, and `evalkit lint` refuses `max_response_time` on one: it caps a single run, and a conversation is several replies.
 
@@ -190,7 +198,7 @@ evaluators:
 
 ### trajectory_rubrics
 
-Checkpoints the trajectory must show, one sentence each. Order is not graded. The score is the share satisfied; in a [conversation](#conversations) it is 1 when all are satisfied and 0 otherwise.
+Checkpoints the trajectory must show, one sentence each. Order is not graded. The score is the share satisfied; a [conversation](#conversations) is graded more strictly.
 
 ```yaml
 evaluators:
@@ -200,6 +208,19 @@ evaluators:
         - Retrieves FY2024 Platform revenue as $3,522,776,000.
         - Rounds the final figure to the nearest basis point.
 ```
+
+In a conversation case, a rubric can say how much it matters. An entry is then a mapping:
+
+```yaml
+      rubrics:
+        - rubric: When the user disputes a figure, checks it again before answering.
+          importance: critical   # the case exists to test this
+        - Gives the refund amount in the user's currency.
+        - rubric: Explains financial terms in plain words.
+          importance: minor      # reported, never fails the run
+```
+
+`normal` is the default: the run fails when the rubric is not met. `critical` does the same, and a run in which it never came up is `not_tested`. `minor` never fails the run.
 
 ### tool_trajectory_match
 

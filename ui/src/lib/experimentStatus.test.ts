@@ -127,10 +127,13 @@ describe("progress", () => {
       "2 of 12 runs invalid: evalkit's judge failed playing the user or checking a turn, so they are not scored or counted against the agent. Resume the experiment to run them again.",
     );
     expect(erroredNote({ ...base, flagged_runs: 1 })).toBe(
-      "1 conversation flagged: the simulated user broke its scenario; their scores are kept.",
+      "1 conversation flagged: the simulated user broke its scenario; their scores are kept, and pass^k leaves them out.",
+    );
+    expect(erroredNote({ ...base, not_tested_runs: 1 })).toBe(
+      "1 conversation not tested: what the case tests never came up, so they neither passed nor failed.",
     );
     expect(erroredNote({ ...base, flagged_runs: 3 })).toBe(
-      "3 conversations flagged: the simulated user broke its scenario; their scores are kept.",
+      "3 conversations flagged: the simulated user broke its scenario; their scores are kept, and pass^k leaves them out.",
     );
   });
 });
