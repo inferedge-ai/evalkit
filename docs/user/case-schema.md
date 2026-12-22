@@ -125,7 +125,9 @@ When evalkit's own judge fails while it plays the user ("simulated user failed: 
       simulator_fidelity: {}
 ```
 
-The evaluators are the same as for any other case. `answer_rubrics` reads the user's and the agent's messages, without `history`; `presentation_judge` reads the agent's last reply; the ones under `evaluators.trajectory` read the trajectory of the whole conversation. Every message before the last reply is read up to 20,000 characters.
+The evaluators are the same as for any other case. `answer_rubrics` and `presentation_judge` read everything the agent showed the user in every turn, without `history`; the ones under `evaluators.trajectory` read the trajectory of the whole conversation. When the agent shares no trajectory, a message before the last reply is read up to 20,000 characters.
+
+`answer_rubrics` grades a conversation on all of it, not on its best message. A fact is `incorrect` when the agent gives the right value once and a different one elsewhere, or corrects a wrong value only after the user questioned it. A value only the user stated does not count. A rubric about something the user never asked is `not_exercised` and left out of the score, and one rubric that is not met fails the run: `answer_rubric_score` is then capped at 0.79. In `presentation_judge`, a property must hold in every reply it applies to.
 
 `trajectory_rubrics` grades a conversation turn by turn:
 

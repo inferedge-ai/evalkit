@@ -131,46 +131,6 @@ async def test_rubrics_grade_the_answer_on_a_single_turn(monkeypatch):
     assert await graded_answer(monkeypatch, ctx()) == "the answer"
 
 
-async def test_rubrics_grade_every_message_of_a_conversation(monkeypatch):
-    context = ctx()
-    context.conversation = conversation(
-        ("user", "Revenue?"), ("assistant", "$1.2B."), ("user", "Thanks"), ("assistant", "Welcome")
-    )
-    context.answer = "Welcome"
-    assert await graded_answer(monkeypatch, context) == (
-        "User: Revenue?\n\nAssistant: $1.2B.\n\nUser: Thanks\n\nAssistant: Welcome"
-    )
-
-
-async def test_rubrics_leave_out_history_the_agent_did_not_write(monkeypatch):
-    context = ctx()
-    context.conversation = conversation(
-        ("user", "Revenue?"),
-        ("assistant", "$1.2B."),
-        ("user", "And margin?"),
-        ("assistant", "the answer"),
-        history_len=2,
-    )
-    assert await graded_answer(monkeypatch, context) == (
-        "User: And margin?\n\nAssistant: the answer"
-    )
-
-
-async def test_rubrics_read_the_last_reply_uncut(monkeypatch):
-    context = ctx()
-    context.conversation = conversation(("user", "Revenue?"), ("assistant", "the ans"))
-    assert (await graded_answer(monkeypatch, context)).endswith("Assistant: the answer")
-
-
-async def test_rubrics_read_a_conversation_that_ends_on_the_user(monkeypatch):
-    context = ctx()
-    context.answer = ""
-    context.conversation = conversation(
-        ("user", "Revenue?"), ("assistant", "$1.2B."), ("user", "Sure?")
-    )
-    assert (await graded_answer(monkeypatch, context)).endswith("User: Sure?")
-
-
 async def test_presentation_points_weighting(monkeypatch):
     verdicts = presentation.PresentationJudgeOutput(
         verdicts=[

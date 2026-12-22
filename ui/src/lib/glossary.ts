@@ -4,7 +4,7 @@
 // render no tooltip.
 
 const ANSWER_RUBRIC_FAMILY =
-  "Judge-graded checklist over the final answer, or over the whole conversation in a conversation case: each rubric is marked satisfied, incorrect or absent, and these rates summarise the verdicts.";
+  "Judge-graded checklist over the final answer, or over the whole conversation in a conversation case: each rubric is marked satisfied, incorrect or absent (or not_exercised in a conversation where it never came up), and these rates summarise the verdicts.";
 
 const TRAJECTORY_RUBRIC_FAMILY =
   "Satisfied ÷ total over the case's trajectory rubrics — checkpoints the recorded steps or final answer must show. In a conversation case, 1 when every rubric is met, else the share met, capped at 0.79 so one unmet rubric fails the run; rubrics that never came up are left out.";
@@ -13,7 +13,7 @@ export const GLOSSARY: Record<string, string> = {
   answer_rubric: ANSWER_RUBRIC_FAMILY,
   answer_rubrics: ANSWER_RUBRIC_FAMILY,
   answer_rubric_score:
-    "Final content score: satisfied rubrics ÷ all rubrics. Equals coverage × accuracy.",
+    "Final content score: satisfied rubrics ÷ all rubrics. Equals coverage × accuracy. In a conversation case, rubrics that never came up are left out, and one unmet rubric caps it at 0.79, a fail.",
   answer_rubric_coverage:
     "Attempted ÷ total: how many rubrics the answer addressed at all, right or wrong.",
   answer_rubric_accuracy:

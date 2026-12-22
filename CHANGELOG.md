@@ -116,8 +116,14 @@
   connection) is tried once more. The first try gives up after 120 seconds,
   the second after 300. An answered error is not tried again.
 
-- **Evaluators:** In a conversation case, `answer_rubrics` reads the whole
-  conversation (without `conversation.history`) instead of the last reply.
+- **Evaluators:** In a conversation case, `answer_rubrics` and
+  `presentation_judge` read everything the agent showed the user (without
+  `conversation.history`) instead of the last reply. A fact is `incorrect`
+  when the agent also gives a different value for it, or corrects a wrong one
+  only after the user questioned it; a value only the user stated does not
+  count. A rubric about something the user never asked is `not_exercised` and
+  left out of the score. One rubric that is not met fails the run:
+  `answer_rubric_score` is then capped at 0.79.
 
 - **Evaluators:** `trajectory_rubrics` grades a conversation turn by turn.
   One unmet rubric fails the run: `trajectory_rubric_score` is 1 when every
