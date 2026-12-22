@@ -102,6 +102,7 @@ from evalkit.core.traces.sessions import SessionReader
 from evalkit.core.trajectory import (
     TrajectoryView,
 )
+from evalkit.core.turn_view import UserFacingTools
 from evalkit.core.workspace import parse_slug
 from evalkit.credentials import KeySource
 from evalkit.store.base import (
@@ -1111,7 +1112,14 @@ async def _evaluate_run(
     force: bool = False,
 ) -> None:
     ctx, view = await build_context(
-        deps.blob_store, agent, cost_map, run.agent_run, run.case, judge, judge_api_key
+        deps.blob_store,
+        agent,
+        cost_map,
+        run.agent_run,
+        run.case,
+        judge,
+        judge_api_key,
+        user_facing=UserFacingTools.declared(caps.provides),
     )
     answer = ctx.answer
     structured = ctx.output

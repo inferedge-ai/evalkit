@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 
+from evalkit.contracts.harness import Provides
 from evalkit.contracts.notes import API_TYPES
 
 NonEmptyText = Annotated[str, StringConstraints(min_length=1)]
@@ -155,7 +156,7 @@ class AgentSettings(BaseModel):
     conversation_timeout_seconds: int = Field(default=3600, ge=1)
     poll_interval_seconds: int = Field(default=5, ge=0)
     stop_grace_seconds: int = Field(default=120, ge=0)
-    provides: dict[str, bool] | None = None
+    provides: dict[str, bool | list[str]] | None = None
     input_schema: dict | None = None
     trace_source: str | None = None
     project: str | None = None
@@ -172,6 +173,15 @@ class AgentSettings(BaseModel):
         if self.trace_filter is not None and self.trace_source is None:
             raise ValueError("trace_filter needs trace_source")
         return self
+
+    @field_validator("provides")
+    @classmethod
+    def _check_provides(
+        cls, provides: dict[str, bool | list[str]] | None
+    ) -> dict[str, bool | list[str]] | None:
+        if provides is not None:
+            Provides.model_validate(provides)
+        return provides
 
     @field_validator("input_schema")
     @classmethod

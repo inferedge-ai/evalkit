@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict
 
@@ -49,7 +50,7 @@ async def drive_conversation(
     """Every message, reply and run id lands in `state` as it happens, so a caller whose task
     is cancelled still has the partial conversation. CancelledError is never caught here.
     """
-    if state.messages or state.replies or state.run_ids:
+    if state.messages or state.replies or state.run_ids or state.started_at:
         raise ValueError("drive_conversation needs an empty ConversationState")
     started = time.monotonic()
     state.messages.extend(Message(role=t.role, content=t.content) for t in spec.history)
@@ -107,6 +108,7 @@ async def _turns(
             return _End(ended_by=user.stop)
         turn += 1
         state.messages.append(Message(role="user", content=user.content))
+        state.started_at.append(datetime.now(UTC))
         reply = await transport.send_turn(TurnRequest(turn=turn, messages=tuple(state.messages)))
         state.replies.append(reply)
         state.run_ids.append(reply.run_id)

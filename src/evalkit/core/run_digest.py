@@ -8,7 +8,12 @@ from typing import Any, Literal, get_args
 from pydantic import BaseModel
 
 from evalkit.contracts.atif import ContentPart, ObservationResult, Step, Trajectory
-from evalkit.core.trajectory import TrajectoryView, derive_metrics, trajectory_model
+from evalkit.core.trajectory import (
+    TrajectoryView,
+    derive_metrics,
+    trajectory_model,
+    turn_groups,
+)
 
 CostSource = Literal["reported", "estimated", "mixed"]
 TurnStatus = Literal["ok", "failed", "no_answer"]
@@ -114,16 +119,6 @@ class RunDigest(BaseModel):
     final_answer: str | None
 
 
-def _turn_groups(steps: list[Step]) -> list[list[Step]]:
-    groups: list[list[Step]] = []
-    for step in steps:
-        if step.source == "user" or not groups:
-            groups.append([step])
-        else:
-            groups[-1].append(step)
-    return groups
-
-
 def _turn(index: int, steps: list[Step]) -> Turn:
     question = next((content_text(s.message) for s in steps if s.source == "user"), None)
     answers = [
@@ -159,7 +154,7 @@ def _turn(index: int, steps: list[Step]) -> Turn:
 
 
 def turns(trajectory: Trajectory) -> list[Turn]:
-    return [_turn(i, group) for i, group in enumerate(_turn_groups(trajectory.steps), 1)]
+    return [_turn(i, group) for i, group in enumerate(turn_groups(trajectory.steps), 1)]
 
 
 def _all_steps(trajectory: Trajectory) -> Iterable[Step]:

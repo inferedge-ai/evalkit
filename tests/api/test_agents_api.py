@@ -196,6 +196,17 @@ async def test_invalid_settings_are_refused(api):
     assert resp.status_code == 400 and "provides" in resp.json()["detail"]
 
 
+async def test_code_driven_agents_keep_user_facing_tools(api):
+    tools = {"user_input_tools": ["ask_person"], "shown_content_tools": ["show_card"]}
+    body = {"workspace": "dev", "name": "asker", "settings": {"provides": tools}}
+    created = await api.post("/api/agents", json=body)
+    assert created.status_code == 200, created.text
+    assert (await api.get("/api/agents/asker@dev")).json()["settings"]["provides"] == tools
+    both = {"provides": {"user_input_tools": ["a"], "shown_content_tools": ["a"]}}
+    refused = await api.patch("/api/agents/asker@dev", json={"settings": both})
+    assert refused.status_code == 422 and "in both" in refused.text
+
+
 async def test_writers_set_shared_agent_urls_and_keys(api):
     await api.post("/api/workspaces/dev/members", json={"username": "bob", "role": "writer"})
     bob = await login_as(api, "bob", "password")

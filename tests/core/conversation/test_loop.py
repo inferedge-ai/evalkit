@@ -5,7 +5,11 @@ import pytest
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import RunStatus
 from evalkit.core.conversation.loop import drive_conversation
-from evalkit.core.conversation.record import ConversationState, conversation_record
+from evalkit.core.conversation.record import (
+    ConversationRecord,
+    ConversationState,
+    conversation_record,
+)
 from evalkit.core.conversation.transport import Message, TurnReply, TurnRequest
 from evalkit.core.conversation.users import player_for
 
@@ -188,6 +192,42 @@ async def test_cancel_mid_conversation_leaves_partial_state():
     assert record.turns == 2
     assert record.ended_by == "cancelled"
     assert record.turn_run_ids == ["r1"]
+    assert record.turn_started_at is not None and len(record.turn_started_at) == 2
+    assert record.turn_wall_ms is None
+
+
+async def test_record_keeps_when_each_turn_started_and_how_long_it_took():
+    replies = [
+        TurnReply(answer="a1", status=RunStatus.COMPLETED, wall_ms=900),
+        TurnReply(answer="a2", status=RunStatus.COMPLETED, wall_ms=1200),
+    ]
+    spec = scripted(["t2"])
+    _, state = await drive(spec, FakeTransport(replies))
+    record = conversation_record(spec, state, ended_by="script_end", session_id="s")
+    assert record.turn_wall_ms == [900, 1200]
+    started = record.turn_started_at
+    assert started is not None and len(started) == 2
+    assert started[0] <= started[1]
+    assert all(moment.tzinfo is not None for moment in started)
+
+
+async def test_turn_times_survive_the_stored_json():
+    spec = scripted(["t2"])
+    _, state = await drive(spec, FakeTransport())
+    record = conversation_record(spec, state, ended_by="script_end", session_id="s")
+    stored = record.model_dump(mode="json")
+    assert ConversationRecord.model_validate(stored) == record
+
+
+async def test_a_record_stored_without_turn_times_still_reads():
+    spec = scripted(["t2"])
+    _, state = await drive(spec, FakeTransport())
+    stored = conversation_record(spec, state, ended_by="script_end", session_id="s").model_dump(
+        mode="json", exclude={"turn_started_at", "turn_wall_ms"}
+    )
+    read = ConversationRecord.model_validate(stored)
+    assert read.turn_started_at is None
+    assert read.turn_wall_ms is None
 
 
 async def test_record_counts_user_turns_after_golden_history():

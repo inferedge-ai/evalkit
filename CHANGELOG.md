@@ -113,6 +113,22 @@
   bring, and a dry run skips them. `gauge_conversation_judge_cost_usd` adds
   the stop judge's cost to the simulated user's.
 
+- **Server:** An agent can declare the tools through which it talks to the
+  user: `provides.user_input_tools` (tools that ask the user and return the
+  answer) and `provides.shown_content_tools` (tools that show the user
+  content outside the reply, such as a card). A harness declares them in
+  `GET /capabilities`; a code-driven or `otel` agent in its settings
+  (`evalkit agents create|edit --provides user_input_tools=a,b`, or
+  `provides` in `PATCH /api/agents/{ref}`). Conversation scoring then counts
+  each call's arguments as text shown to the user in that turn, and the
+  answer to a user-input tool as the user's next message, which opens a new
+  turn. A tool name that is empty, padded with spaces, listed twice, or in
+  both lists is refused.
+
+- **Evaluators:** `metrics.conversation` also holds `turn_started_at` and
+  `turn_wall_ms` for each turn, and a joined trajectory's `extra` records
+  where each turn starts, so scores can say in which turn something happened.
+
 - **Evaluators:** A judge call that gets no answer (a timeout or a refused
   connection) is tried once more. The first try gives up after 120 seconds,
   the second after 300. An answered error is not tried again.

@@ -361,7 +361,7 @@ An agent whose trajectories come from spans is created with
 say where the answer comes from and which spans to leave out. The agent's
 `--trajectory-wait` (default 60 seconds) is how long a run waits for its
 session to settle, and `--provides key=true` sets capability flags evalkit
-cannot infer from spans.
+cannot infer from spans (`--provides user_input_tools=a,b` names tools).
 
 `settle_seconds` and `trajectory_wait_seconds` answer two different
 questions. `settle_seconds` is the server's rule for "this session is

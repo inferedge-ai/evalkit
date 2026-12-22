@@ -7,6 +7,7 @@ from evalkit.contracts.harness import (
     Capabilities,
     ConversationMessage,
     FileRef,
+    Provides,
     RunConversation,
     RunCreated,
     RunMetadata,
@@ -125,6 +126,39 @@ def test_old_capabilities_parse_without_conversation():
     caps = Capabilities.model_validate({"agent": "old", "provides": {}, "accepts": {}})
     assert caps.accepts.conversation is False
     assert caps.provides.session_trajectory is False
+
+
+def test_user_facing_tools_default_to_empty():
+    provides = Capabilities.model_validate({"agent": "old"}).provides
+    assert provides.user_input_tools == [] and provides.shown_content_tools == []
+
+
+def test_user_facing_tools_are_declared_by_name():
+    provides = Provides(user_input_tools=["ask_person"], shown_content_tools=["show_card"])
+    assert provides.user_input_tools == ["ask_person"]
+    assert provides.shown_content_tools == ["show_card"]
+
+
+def test_a_tool_in_both_user_facing_lists_is_refused():
+    with pytest.raises(ValidationError, match=r"\['ask_person'\] are in both"):
+        Provides(user_input_tools=["ask_person"], shown_content_tools=["ask_person", "x"])
+
+
+@pytest.mark.parametrize("field", ["user_input_tools", "shown_content_tools"])
+def test_an_empty_user_facing_tool_name_is_refused(field):
+    with pytest.raises(ValidationError, match="must not be empty or padded"):
+        Provides(**{field: [" "]})
+
+
+@pytest.mark.parametrize("name", [" ask_person", "ask_person "])
+def test_a_padded_user_facing_tool_name_is_refused(name):
+    with pytest.raises(ValidationError, match="padded"):
+        Provides(user_input_tools=[name])
+
+
+def test_a_user_facing_tool_named_twice_is_refused():
+    with pytest.raises(ValidationError, match="more than once"):
+        Provides(shown_content_tools=["show_card", "show_card"])
 
 
 def test_run_metadata_carries_the_turn():
