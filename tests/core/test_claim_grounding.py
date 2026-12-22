@@ -158,6 +158,36 @@ async def test_only_a_number_found_nowhere_counts_as_invented(judge, reply, valu
     assert row.score == 0.0
 
 
+LINKS = [
+    ("https://a.example/one/two", "invented"),
+    ("https://a.example/one", "unsupported"),
+    ("the user guide", "unsupported"),
+]
+
+
+@pytest.mark.parametrize(("link", "outcome"), LINKS)
+async def test_a_link_given_nowhere_counts_as_invented(judge, link, outcome):
+    result = '{"url": "https:\\/\\/a.example\\/one"}'
+    judge.firsts[1] = [[claim(link, "unsupported", kind="link")]]
+    judge.looks.append([stands(1)])
+    row, detail = await grade(chat([("q", {}, result, f"See {link}.")]))
+    assert detail["verdicts"][0]["verdict"] == outcome
+    assert (row.label == "flag") is (outcome == "invented")
+
+
+async def test_a_turn_whose_steps_were_not_recorded_is_left_out(judge):
+    context = chat()
+    document = context.trajectory_view.trajectory
+    extra = {"conversation_missing_turns": [1]}
+    partial = replace(
+        context, trajectory_view=TrajectoryView(document.model_copy(update={"extra": extra}))
+    )
+    judge.firsts[2] = [[claim("On 9 March", "unsupported"), DATE]]
+    row, detail = await grade(partial)
+    assert (row.label, detail["turns_not_checked"], detail["invented"]) == ("incomplete", [1], 0)
+    assert "were not recorded" in judge.prompts[0]
+
+
 async def test_a_number_the_second_look_explains_is_left_out_of_the_score(judge):
     judge.firsts[1] = [[TOTAL, claim("Q2 FY2027", "unsupported", quote="It is")]]
     judge.looks.append([stands(1, False)])
@@ -170,7 +200,8 @@ async def test_an_objection_nobody_confirmed_is_unchecked(judge, look):
     judge.firsts[1] = [[claim("€612.40", "contradicted", (1, "612.4"))]]
     judge.looks.append(look)
     row, detail = await grade(chat())
-    assert (row.label, detail["unchecked"], detail["contradicted"]) == ("pass", 1, 0)
+    assert (row.label, detail["unchecked"], detail["contradicted"]) == ("incomplete", 1, 0)
+    assert detail["verdicts"][0]["unconfirmed"] == "contradicted"
 
 
 @pytest.mark.parametrize(
@@ -186,9 +217,20 @@ async def test_words_that_are_not_there_are_asked_again_then_left_unchecked(judg
     judge.firsts[1] = [[bad], [TOTAL]]
     row, detail = await grade(chat())
     assert (row.score, detail["grounded"], len(judge.prompts)) == (1.0, 2, 3)
-    judge.firsts[1] = [[bad, TOTAL]]
-    row, detail = await grade(chat())
-    assert (row.score, detail["grounded"], detail["unchecked"]) == (1.0, 2, 1)
+    lost = bad.model_copy(update={"value": "It is"})
+    for second in ([TOTAL], [lost, TOTAL]):
+        judge.firsts[1] = [[lost], second]
+        row, detail = await grade(chat())
+        assert (row.score, detail["grounded"], detail["unchecked"]) == (1.0, 2, 1)
+
+
+async def test_a_second_answer_does_not_wipe_out_what_the_first_found(judge):
+    wrong = [("q", {}, '{"total_eur": 612.4}', "It is €621.40, sent today."), TURNS[1]]
+    found = claim("€621.40", "contradicted", (1, "612.4"))
+    judge.firsts[1] = [[found, claim("today", "grounded")], [claim("today", "general")]]
+    judge.looks.append([stands(1)])
+    row, detail = await grade(chat(wrong))
+    assert (row.label, detail["contradicted"], detail["general"]) == ("flag", 1, 1)
 
 
 async def test_evidence_given_the_wrong_turn_is_placed_where_it_is(judge):
@@ -225,7 +267,7 @@ async def test_an_earlier_user_message_is_evidence_as_turn_0(judge):
 async def test_one_failed_turn_leaves_the_others_scored(judge):
     judge.firsts[1] = [JudgeFailed("down")]
     row, detail = await grade(chat())
-    assert (row.score, detail["turns_not_checked"]) == (1.0, [1])
+    assert (row.score, row.label, detail["turns_not_checked"]) == (1.0, "incomplete", [1])
     judge.firsts[2] = [JudgeFailed("down")]
     with pytest.raises(JudgeFailed, match="down"):
         await grade(chat())

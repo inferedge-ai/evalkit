@@ -280,14 +280,14 @@ One judge call per turn lists every figure (an amount, a count, a date, an id) a
 
 - `grounded`: a tool result or the user gave it, or it follows from what they gave by simple steps such as a sum or rounding. For a link, what that source returned contains the statement credited to it.
 - `contradicted`: what was given says otherwise, or the statement came from another source than the one linked.
-- `invented`: nothing given has the figure or leads to it, and its number appears nowhere in the tool calls, results and messages up to that turn.
+- `invented`: nothing given has it or leads to it, and its number or link address appears nowhere in the tool calls, results and messages up to that turn.
 - `unsupported`: nothing given confirms it, but it is not clearly invented.
 - `general`: it needs no source from the conversation, such as common knowledge or the agent's own suggestion.
 - `unchecked`: it could not be decided, for example because the part of a long result that would say is cut.
 
-evalkit checks that the agent's words and the judge's evidence are really there and asks again once when they are not; what is still wrong is `unchecked`. A turn with a `contradicted` or `invented` claim gets a second judge call, which looks only at those claims, and only those it confirms keep the verdict. When a judge call fails, only that turn is left out (`turns_not_checked`).
+evalkit checks that the agent's words and the judge's evidence are really there and asks again once when they are not; what is still wrong is `unchecked`. A turn with a `contradicted` or `invented` claim gets a second judge call, which looks only at those claims, and only those it confirms keep the verdict. A turn whose judge call failed, that is too long, or whose steps were not recorded is left out (`turns_not_checked`).
 
-The score is the number of grounded claims divided by the claims that are grounded, contradicted, invented or unsupported. It is in no bucket: it never moves a case's overall score and never makes a case failing. A run with a contradicted or invented claim is labelled `flag`, the scorecard counts it in `ungrounded_runs`, and `evalkit run`'s summary and the experiment page say how many conversations had one. A run without a conversation, a trajectory or a figure to check is labelled `skip`.
+The score is the number of grounded claims divided by the claims that are grounded, contradicted, invented or unsupported. It is in no bucket: it never moves a case's overall score and never makes a case failing. A run with a contradicted or invented claim is labelled `flag`, the scorecard counts it in `ungrounded_runs`, and `evalkit run`'s summary and the experiment page say how many conversations had one. A run with no such claim but with a turn left out, or with one whose second call failed, is labelled `incomplete`, never `pass`. A run without a conversation, a trajectory or a figure to check is labelled `skip`.
 
 ### custom
 
