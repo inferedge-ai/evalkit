@@ -2,10 +2,12 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from evalkit.contracts.enums import EvaluationSource, EvaluatorKind, RunStatus
+from evalkit.contracts.harness import RunList, RunListItem, RunListParams
 from evalkit.core.pull import (
     RunBundle,
     bundle_files,
     index_row,
+    list_harness_runs,
     merge_index,
     run_body,
     safe_dir,
@@ -117,3 +119,42 @@ def test_run_body_prefers_the_record_start_time():
 
 def test_run_body_without_record_or_listing_time_has_null_started_at():
     assert run_body("app-1", "app", None, None, created_at=None)["started_at"] is None
+
+
+class ListingHarness:
+    def __init__(self, runs: list[RunListItem]) -> None:
+        self.runs = runs
+
+    async def list_runs(self, params: RunListParams) -> RunList:
+        return RunList(runs=self.runs, total=len(self.runs))
+
+
+async def test_an_excluded_run_hides_the_older_runs_of_its_session():
+    harness = ListingHarness(
+        [
+            RunListItem(run_id="t2", session_id="conv-1"),
+            RunListItem(run_id="a1", session_id="chat-2"),
+            RunListItem(run_id="t1", session_id="conv-1"),
+        ]
+    )
+
+    async def exclude(items: list[RunListItem]) -> set[str]:
+        return {"t2"}
+
+    listed = await list_harness_runs(harness, wanted=10, exclude=exclude)
+    assert [run.run_id for run in listed.runs] == ["a1"]
+
+
+async def test_exclude_is_given_the_listed_runs():
+    harness = ListingHarness(
+        [RunListItem(run_id="t1", session_id="conv-1"), RunListItem(run_id="b1")]
+    )
+    seen: list[RunListItem] = []
+
+    async def exclude(items: list[RunListItem]) -> set[str]:
+        seen.extend(items)
+        return set()
+
+    listed = await list_harness_runs(harness, wanted=10, exclude=exclude)
+    assert [(item.run_id, item.session_id) for item in seen] == [("t1", "conv-1"), ("b1", None)]
+    assert [run.run_id for run in listed.runs] == ["t1", "b1"]

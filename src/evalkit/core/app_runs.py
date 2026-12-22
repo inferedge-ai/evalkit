@@ -19,7 +19,7 @@ from evalkit.core.blob import BlobStore
 from evalkit.core.capabilities import sdk_capabilities
 from evalkit.core.errors import error_text
 from evalkit.core.harness import HarnessClient
-from evalkit.core.pull import MAX_HARNESS_SCAN, list_harness_runs
+from evalkit.core.pull import MAX_HARNESS_SCAN, list_harness_runs, matching_runs, session_ids
 from evalkit.core.retry import Retry
 from evalkit.core.run_digest import Turn, turns
 from evalkit.core.scoring import build_context, run_gauges
@@ -93,6 +93,8 @@ class AppRunStore(Protocol):
     ) -> dict[str, datetime]: ...
 
     async def eval_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]: ...
+
+    async def eval_session_ids(self, agent_id: int, session_ids: list[str]) -> set[str]: ...
 
     async def save(
         self, agent_id: int, run: AgentRunRecord, rows: list[EvaluationRow]
@@ -423,8 +425,10 @@ def is_older_than_stored(item: RunListItem, session_times: dict[str, datetime]) 
 async def list_harness_window(
     deps: AppRunDeps, agent: AgentDefinition, client: HarnessClient, since: datetime, now: datetime
 ) -> tuple[list[RunListItem], datetime] | str:
-    async def eval_runs(run_ids: list[str]) -> set[str]:
-        return await deps.store.eval_run_ids(agent.id, run_ids)
+    async def eval_runs(items: list[RunListItem]) -> set[str]:
+        run_ids = await deps.store.eval_run_ids(agent.id, [item.run_id for item in items])
+        sessions = await deps.store.eval_session_ids(agent.id, session_ids(items))
+        return matching_runs(items, run_ids, sessions)
 
     # The harness lists newest first and a listing stops at MAX_HARNESS_SCAN
     # runs, so a window that reaches it is halved: its oldest runs were not

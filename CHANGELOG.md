@@ -82,6 +82,12 @@
 
 ### Fixes
 
+- **Server:** Fixed stored app runs and the runs browser's app list showing
+  other runs of an eval run's session as app runs, for a harness that keeps
+  several runs in one session. Every run of an eval run's session is now left
+  out, and recording an eval run removes the app runs already stored for its
+  session.
+
 - **Server:** Fixed `evalkit serve` dropping evalkit's INFO logs, such as the
   app-run pass of its embedded worker: every CLI command set the root logger
   to WARNING and `serve` never raised it. The `evalkit` loggers now log at

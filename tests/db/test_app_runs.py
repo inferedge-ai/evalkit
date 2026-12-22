@@ -287,6 +287,7 @@ async def test_a_pass_handles_more_sessions_than_one_statement_takes_parameters(
     stored = await world.deps.store.stored_run_ids(world.agent.id, many)
     assert stored == {f"chat-{index}" for index in range(1, 6)}
     assert await world.deps.store.eval_run_ids(world.agent.id, many) == set()
+    assert await world.deps.store.eval_session_ids(world.agent.id, many) == set()
 
 
 async def stored_steps(world, run) -> int:

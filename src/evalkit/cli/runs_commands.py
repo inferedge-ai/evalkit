@@ -197,8 +197,8 @@ async def _harness_rows(
     until: datetime | None,
     wanted: int,
 ) -> tuple[list[RunListItem], int, str | None]:
-    async def exclude(run_ids: list[str]) -> set[str]:
-        return known(run_ids)
+    async def exclude(items: list[RunListItem]) -> set[str]:
+        return known([item.run_id for item in items])
 
     try:
         listed = await list_harness_runs(

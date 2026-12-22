@@ -18,7 +18,15 @@ MAX_PULL = 100
 HARNESS_PAGE = 200
 MAX_HARNESS_SCAN = 10000
 
-Exclude = Callable[[list[str]], Awaitable[set[str]]]
+Exclude = Callable[[list[RunListItem]], Awaitable[set[str]]]
+
+
+def session_ids(items: list[RunListItem]) -> list[str]:
+    return sorted({item.session_id for item in items if item.session_id is not None})
+
+
+def matching_runs(items: list[RunListItem], run_ids: set[str], sessions: set[str]) -> set[str]:
+    return {item.run_id for item in items if item.run_id in run_ids or item.session_id in sessions}
 
 
 class HarnessRuns(BaseModel):
@@ -76,6 +84,13 @@ async def list_harness_runs(
         sessions.add(run.session_id)
         return True
 
+    def keep(run: RunListItem, excluded: set[str]) -> bool:
+        if run.run_id not in excluded:
+            return new_session(run)
+        if run.session_id is not None:
+            sessions.add(run.session_id)
+        return False
+
     while True:
         page = await harness.list_runs(
             RunListParams(
@@ -93,8 +108,8 @@ async def list_harness_runs(
             until is not None
             and any(run.created_at is not None and run.created_at >= until for run in page.runs)
         )
-        excluded = await exclude([run.run_id for run in window]) if exclude and window else set()
-        fresh = [run for run in window if run.run_id not in excluded and new_session(run)]
+        excluded = await exclude(window) if exclude and window else set()
+        fresh = [run for run in window if keep(run, excluded)]
         kept += fresh
         dropped += len(page.runs) - len(fresh)
         offset += len(page.runs)

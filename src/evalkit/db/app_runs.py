@@ -11,7 +11,12 @@ from evalkit.contracts.settings import AgentSettings
 from evalkit.core.app_runs import UNSTORED_NOTE, AppSession, SavedRun
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE
 from evalkit.db import models
-from evalkit.db.runs import eval_run_ids, insert_agent_run, publish_agent_run_evaluations
+from evalkit.db.runs import (
+    eval_run_ids,
+    eval_session_ids,
+    insert_agent_run,
+    publish_agent_run_evaluations,
+)
 from evalkit.db.session import ALL_TENANTS, tenant_session
 from evalkit.db.spans import is_failed_root
 from evalkit.store.base import AgentRunRecord, EvaluationRow
@@ -226,6 +231,16 @@ class PgAppRunStore:
                     eval_run_ids(agent_id).where(models.AgentRun.harness_run_id.in_(batch))
                 )
                 evals.update(found.all())
+        return evals
+
+    async def eval_session_ids(self, agent_id: int, session_ids: list[str]) -> set[str]:
+        evals: set[str] = set()
+        async with self._session() as session:
+            for batch in batched(session_ids, RUN_IDS_PER_QUERY):
+                found = await session.scalars(
+                    eval_session_ids(agent_id).where(models.AgentRun.session_id.in_(batch))
+                )
+                evals.update(session_id for session_id in found.all() if session_id is not None)
         return evals
 
     async def save(self, agent_id: int, run: AgentRunRecord, rows: list[EvaluationRow]) -> SavedRun:

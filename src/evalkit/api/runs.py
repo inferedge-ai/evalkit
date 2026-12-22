@@ -27,7 +27,7 @@ from evalkit.core.blob import artifact_key, workspace_key
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.harness import HarnessClient, HarnessFile
 from evalkit.core.paths import is_safe_path, is_safe_run_id
-from evalkit.core.pull import SCAN_NOTE, list_harness_runs
+from evalkit.core.pull import SCAN_NOTE, list_harness_runs, matching_runs, session_ids
 from evalkit.core.runner import RunnerDeps, case_title
 from evalkit.core.traces.settle import is_settled_since
 from evalkit.core.trajectory import backfill_step_costs
@@ -37,6 +37,7 @@ from evalkit.db.runs import (
     RunSource,
     agent_run,
     agent_run_evaluations,
+    eval_sessions_among,
     list_agent_runs,
     runs_by_harness_ids,
 )
@@ -203,9 +204,11 @@ async def resolve_runs(
     harness: list[RunListItem] = []
     harness_total = 0
 
-    async def evals(run_ids: list[str]) -> set[str]:
-        known = await runs_by_harness_ids(session, record.id, run_ids)
-        return {run_id for run_id, item in known.items() if item.experiment_id is not None}
+    async def evals(items: list[RunListItem]) -> set[str]:
+        known = await runs_by_harness_ids(session, record.id, [item.run_id for item in items])
+        run_ids = {run_id for run_id, item in known.items() if item.experiment_id is not None}
+        sessions = await eval_sessions_among(session, record.id, session_ids(items))
+        return matching_runs(items, run_ids, sessions)
 
     # Spec "Runs browser": an unreachable harness still lists the stored runs, with a note.
     try:

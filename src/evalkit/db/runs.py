@@ -126,7 +126,8 @@ async def insert_agent_run(
             ).returning(models.AgentRun.id)
         )
     # An eval run's session can be stored as an app run before the experiment
-    # records it. The eval run takes that row over and its app-run readings go.
+    # records it. The eval run takes that row over and its app-run readings go;
+    # app rows of the session's other runs go too.
     replaced = {
         column.name: statement.excluded[column.name]
         for column in models.AgentRun.__table__.columns
@@ -143,7 +144,29 @@ async def insert_agent_run(
         await session.execute(
             delete(models.Evaluation).where(models.Evaluation.agent_run_id == agent_run_id)
         )
+        if run.session_id is not None:
+            await _delete_app_runs_of_session(session, agent_id, run)
     return agent_run_id
+
+
+async def _delete_app_runs_of_session(
+    session: AsyncSession, agent_id: int, run: AgentRunRecord
+) -> None:
+    found = await session.scalars(
+        select(models.AgentRun.id).where(
+            models.AgentRun.agent_id == agent_id,
+            models.AgentRun.kind == RunKind.APP.value,
+            models.AgentRun.session_id == run.session_id,
+            models.AgentRun.harness_run_id != run.harness_run_id,
+        )
+    )
+    app_run_ids = found.all()
+    if not app_run_ids:
+        return
+    await session.execute(
+        delete(models.Evaluation).where(models.Evaluation.agent_run_id.in_(app_run_ids))
+    )
+    await session.execute(delete(models.AgentRun).where(models.AgentRun.id.in_(app_run_ids)))
 
 
 async def record_run(
@@ -516,6 +539,14 @@ def eval_run_ids(agent_id: int) -> Select:
     )
 
 
+def eval_session_ids(agent_id: int) -> Select:
+    return select(models.AgentRun.session_id).where(
+        models.AgentRun.agent_id == agent_id,
+        models.AgentRun.kind == RunKind.EVAL.value,
+        models.AgentRun.session_id.is_not(None),
+    )
+
+
 async def runs_by_harness_ids(
     session: AsyncSession, agent_id: int, harness_run_ids: list[str]
 ) -> dict[str, AgentRunItem]:
@@ -528,6 +559,21 @@ async def runs_by_harness_ids(
         )
     )
     return {item.harness_run_id: item for item in map(_item, rows.all())}
+
+
+async def eval_sessions_among(
+    session: AsyncSession, agent_id: int, session_ids: list[str]
+) -> set[str]:
+    if not session_ids:
+        return set()
+    found = await session.scalars(
+        select(models.AgentRun.session_id).where(
+            _match_agent(session, agent_id),
+            models.AgentRun.kind == RunKind.EVAL.value,
+            models.AgentRun.session_id.in_(session_ids),
+        )
+    )
+    return {session_id for session_id in found.all() if session_id is not None}
 
 
 async def trajectory_keys(
