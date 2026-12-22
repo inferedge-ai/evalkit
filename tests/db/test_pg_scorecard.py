@@ -413,6 +413,19 @@ async def test_a_run_that_was_not_tested_neither_passes_nor_fails(session_factor
     assert "trajectory_rubric_score" not in q3.errors
 
 
+async def test_a_fact_never_asked_for_leaves_a_run_that_was_scored_counted(
+    session_factory, experiments
+):
+    current, _ = experiments
+    unasked = ev("answer_rubric_score", None, label="not_tested", producer="answer_rubric")
+    passed = ev("trajectory_rubric_score", 1.0)
+    runs = {("q-3", 1): (None, [[passed, unasked]]), ("q-3", 2): (None, [[unasked]])}
+    async with session_factory() as s:
+        await _store(s, current, runs)
+        aggregated = await aggregate(s, current)
+    assert [o.not_tested for o in aggregated.run_outcomes if o.case_id == "q-3"] == [False, True]
+
+
 DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE, INVALID = (
     RunFacts(finished=True, scorable=True, evaluated=True),
     RunFacts(finished=True, scorable=True, evaluated=False),

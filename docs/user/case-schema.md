@@ -133,10 +133,10 @@ The evaluators are the same as for any other case. `answer_rubrics` and `present
 
 - One unmet rubric fails the run. The score is 1 when every rubric is met; otherwise it is the share met, capped at 0.79, so a failed run still shows how close it was.
 - A rubric about how to react to something is checked on every occasion it came up, and one bad reaction breaks it.
-- A rubric about something that never came up (`not_exercised`) is left out of the score. When no rubric came up at all, or one marked `importance: critical` did not, the run is `not_tested`: it gets no score, and it counts as neither passed nor failed.
+- A rubric about something that never came up (`not_exercised`) is left out of the score. When no rubric that can fail the run came up, or one marked `importance: critical` did not, the run is `not_tested`: it gets no score, and it counts as neither passed nor failed.
 - `success_condition` and each `expect` entry are graded as rubrics too. `evalkit lint` warns (`W-CONVERSATION-GOAL-UNSCORED`) when a case has one and no `trajectory_rubrics`.
 - Every verdict says where: a turn, a step, or both.
-- When the agent shares no trajectory, the judge reads the messages alone, and a rubric about work they don't show (`not_shown`) is left out of the score.
+- When the agent shares no trajectory, the judge reads the messages alone, and a rubric about work they don't show (`not_shown`) is left out of the score. When that is the `success_condition`, the run is `not_tested`. The same goes for a turn whose steps were not recorded.
 - A conversation over 400,000 characters is read with tools, one turn at a time, which needs a judge that supports tool calling.
 
 A suite's `defaults.max_response_time` is not applied to conversation cases, and `evalkit lint` refuses `max_response_time` on one: it caps a single run, and a conversation is several replies.

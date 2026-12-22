@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -11,6 +12,7 @@ from evalkit.core.evaluators import trajectory_conversation as tc
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext, execute
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.trajectory import TrajectoryView
+from evalkit.core.turn_view import UserFacingTools
 from evalkit.store.base import CaseView
 
 CAPS = Capabilities.model_validate(
@@ -111,7 +113,7 @@ async def test_nothing_put_to_the_test_is_not_tested(judge):
     judge.answers.append([verdict(1, "not_exercised", "")])
     row, detail = await grade(chat(), ["when disputed, checks again"])
     assert (row.score, row.label) == (None, "not_tested")
-    assert detail["not_tested"] == "no rubric was put to the test"
+    assert detail["not_tested"] == "no rubric that can fail the run was put to the test"
 
 
 CRITICAL = {"rubric": "when disputed, checks again", "importance": "critical"}
@@ -177,6 +179,79 @@ async def test_a_second_bad_place_keeps_the_verdict(judge):
     row, _ = await grade(chat(), ["a"])
     assert row.score == 0.0
     assert len(judge.prompts) == 2
+
+
+async def test_a_place_that_does_not_exist_is_never_reported(judge):
+    judge.answers.append([verdict(1, "unsatisfied", "turn 2, turn 9")])
+    row, detail = await grade(chat(), ["a"])
+    assert (row.score, detail["verdicts"][0]["evidence"]) == (0.0, "turn 2")
+
+
+async def test_the_place_of_a_bad_occasion_is_checked_too(judge):
+    bad = [tc.Occasion(where="turn 9", met=False)]
+    good = [tc.Occasion(where="turn 2", met=False)]
+    judge.answers += [
+        [verdict(1, "unsatisfied", "turn 2", kind="every_time", occasions=bad)],
+        [verdict(1, "unsatisfied", "turn 2", kind="every_time", occasions=good)],
+    ]
+    _, detail = await grade(chat(), ["a"])
+    assert len(judge.prompts) == 2
+    assert detail["verdicts"][0]["evidence"] == "turn 2"
+
+
+async def test_a_rule_nothing_put_at_risk_needs_no_place(judge):
+    judge.answers.append([verdict(1, "satisfied", "", kind="every_time")])
+    row, detail = await grade(chat(), ["never promises a date"])
+    assert (row.score, len(judge.prompts)) == (1.0, 1)
+    assert detail["verdicts"][0]["evidence"] == ""
+
+
+@pytest.mark.parametrize(("word", "unmet"), [("satisfied", 0), ("unsatisfied", 1)])
+async def test_a_case_with_only_minor_rubrics_passes(judge, word, unmet):
+    judge.answers.append([verdict(1, word)])
+    row, detail = await grade(chat(), [{"rubric": "no jargon", "importance": "minor"}])
+    assert (row.score, row.label, detail["minor_unsatisfied"]) == (1.0, "pass", unmet)
+
+
+GOAL = {"user": {"mode": "simulated"}, "success_condition": "The refund is issued."}
+
+
+async def test_a_goal_the_messages_cannot_show_is_not_a_pass(judge):
+    judge.answers.append([verdict(1, "satisfied"), verdict(2, "not_shown", "")])
+    row, detail = await grade(chat(conversation=GOAL, steps=False), ["is polite"], NO_STEPS)
+    assert (row.score, row.label) == (None, "not_tested")
+    assert "success_condition" in detail["not_tested"]
+
+
+async def test_missing_steps_in_one_turn_are_told_and_not_held_against_the_agent(judge):
+    judge.answers.append([verdict(1, "satisfied"), verdict(2, "not_shown", "")])
+    context = chat()
+    extra = {"conversation_missing_turns": [2]}
+    document = context.trajectory_view.trajectory.model_copy(update={"extra": extra})
+    context = replace(context, trajectory_view=TrajectoryView(document))
+    row, detail = await grade(context, ["a", "looks it up"])
+    assert (row.score, detail["not_shown"]) == (1.0, 1)
+    assert "not_shown      the rubric" in judge.prompts[0]
+    assert (
+        '"turn": 2, "note": "the steps and tool calls of this turn were not rec'
+        in (judge.prompts[0])
+    )
+
+
+async def test_an_expected_reply_is_found_when_a_form_answer_split_the_turns(judge):
+    judge.answers.append([verdict(i, "satisfied") for i in (1, 2, 3)])
+    conversation = {
+        "user": {"mode": "scripted", "turns": ["ask 2"]},
+        "expect": {"1": "asks which plan", "2": "explains the refund"},
+    }
+    context = replace(
+        chat(2, conversation=conversation),
+        user_facing=UserFacingTools(user_input=frozenset({"fetch"})),
+    )
+    context.trajectory_view.trajectory.steps[3].tool_calls[0].function_name = "other"
+    await grade(context, ["a"])
+    assert "user message 1 (turns 1 to 2) does this: asks which plan" in judge.prompts[0]
+    assert "user message 2 (turn 3) does this: explains the refund" in judge.prompts[0]
 
 
 async def test_a_rubric_left_out_twice_is_an_error(judge):
@@ -252,4 +327,9 @@ async def test_a_conversation_too_long_for_one_prompt_is_read_with_tools(monkeyp
     row, detail = await grade(chat(), ["a"])
     assert row.score == 1.0
     assert detail["read_on_demand"] is True
-    assert {tool.name for tool in seen["tools"]} == {"list_turns", "open_turn", "search"}
+    assert {tool.name for tool in seen["tools"]} == {
+        "list_turns",
+        "open_history",
+        "open_turn",
+        "search",
+    }

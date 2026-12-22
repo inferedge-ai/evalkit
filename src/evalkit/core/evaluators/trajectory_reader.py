@@ -23,6 +23,7 @@ SNIPPET_CHARS = 200
 MAX_HITS = 20
 MAX_QUERY_CHARS = 200
 UNPLACED_TURN = 0
+STEPS_MISSING = "the steps and tool calls of this turn were not recorded"
 _SUBAGENTS_ONLY = "the steps outside turns are all subagent steps, which this case leaves out"
 
 
@@ -60,6 +61,8 @@ def turn_lines(
     turn: Turn, *, include_subagents: bool, result_cap: int | None = None
 ) -> list[dict[str, Any]]:
     lines: list[dict[str, Any]] = [user_line(turn)]
+    if not turn.steps_recorded:
+        lines.append({"turn": turn.index, "note": STEPS_MISSING})
     for placed in kept(turn.steps, include_subagents=include_subagents):
         lines += step_lines(turn.index, placed, message=placed.agent != MAIN, result_cap=result_cap)
     lines += [{"turn": turn.index, "role": "assistant", "content": t} for t in turn.shown]
@@ -107,6 +110,13 @@ def list_turns(view: TurnView, *, include_subagents: bool, page: int = 1) -> str
                 "tools": _tool_counts(unplaced),
             }
         )
+    return _page(lines, page)
+
+
+def open_history(view: TurnView, *, page: int = 1) -> str:
+    if not view.history:
+        return "there is no earlier conversation"
+    lines = [{"history": True, "role": m.role, "content": m.content} for m in view.history]
     return _page(lines, page)
 
 

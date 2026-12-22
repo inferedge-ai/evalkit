@@ -9,7 +9,7 @@ from typing import Any, Literal, TypeGuard
 from evalkit.contracts.atif import ObservationResult, Step, Trajectory
 from evalkit.contracts.harness import Provides
 from evalkit.core.conversation.record import MAX_MESSAGE_CHARS, ConversationRecord
-from evalkit.core.conversation.trajectory_merge import parse_stamp, subagent_name
+from evalkit.core.conversation.trajectory_merge import MISSING_TURNS, parse_stamp, subagent_name
 from evalkit.core.conversation.transport import Message
 from evalkit.core.trajectory import TrajectoryView, message_text, result_text, turn_groups
 
@@ -60,6 +60,7 @@ class Turn:
     started_at: datetime | None = None
     wall_ms: int | None = None
     asked_by: str | None = None
+    steps_recorded: bool = True
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,10 @@ class TurnView:
         ]
         rendered = render_turns(self.turns, tools=tools)
         return "\n".join([*history, rendered] if rendered else history)
+
+    @property
+    def steps_recorded(self) -> bool:
+        return self.alignment != "no_trajectory" and all(t.steps_recorded for t in self.turns)
 
     def cut_turns(self) -> frozenset[int]:
         if not self.truncated:
@@ -138,6 +143,7 @@ def _from_record(record: ConversationRecord, trajectory: Trajectory | None) -> T
         sub_unplaced = _subagent_steps(trajectory)
     else:
         placed, sub_unplaced = _place_subagents(trajectory, starts)
+    missing = _int_set((trajectory.extra or {}).get(MISSING_TURNS)) if trajectory else set()
     turns = []
     for i, (user, reply) in enumerate(zip(users, replies, strict=True)):
         main = split.groups[i] if split.groups else []
@@ -151,6 +157,7 @@ def _from_record(record: ConversationRecord, trajectory: Trajectory | None) -> T
                 steps=tuple(steps),
                 started_at=starts[i],
                 wall_ms=_at(record.turn_wall_ms, i, len(users)),
+                steps_recorded=i + 1 not in missing,
             )
         )
     return TurnView(
@@ -404,6 +411,7 @@ def _split_turn(turn: Turn, tools: UserFacingTools) -> list[Turn]:
             started_at=starts[i],
             wall_ms=turn.wall_ms if len(parts) == 1 else None,
             asked_by=part.asked_by,
+            steps_recorded=turn.steps_recorded,
         )
         for i, part in enumerate(parts)
     ]

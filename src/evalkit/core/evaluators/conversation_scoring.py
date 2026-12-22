@@ -43,6 +43,16 @@ def conversation_view(ctx: EvalContext) -> TurnView:
     return replace(view, turns=(*view.turns[:-1], whole))
 
 
+def _reply_turns(ctx: EvalContext, number: int) -> str:
+    turns = conversation_view(ctx).turns
+    starts = [turn.index for turn in turns if turn.asked_by is None]
+    if number > len(starts) or len(starts) == len(turns):
+        return ""
+    first = starts[number - 1]
+    last = starts[number] - 1 if number < len(starts) else turns[-1].index
+    return f" (turn {first})" if first == last else f" (turns {first} to {last})"
+
+
 def asked_in_case(ctx: EvalContext) -> list[tuple[str, str]]:
     spec: dict[str, Any] = ctx.require_case().conversation or {}
     asked: list[tuple[str, str]] = []
@@ -50,6 +60,7 @@ def asked_in_case(ctx: EvalContext) -> list[tuple[str, str]]:
         asked.append(
             ("success_condition", f"By the end of the conversation this holds: {condition}")
         )
-    for turn, text in sorted((int(n), t) for n, t in (spec.get("expect") or {}).items()):
-        asked.append(("expect", f"The assistant's reply to user message {turn} does this: {text}"))
+    for number, text in sorted((int(n), t) for n, t in (spec.get("expect") or {}).items()):
+        reply = f"The assistant's reply to user message {number}{_reply_turns(ctx, number)}"
+        asked.append(("expect", f"{reply} does this: {text}"))
     return asked

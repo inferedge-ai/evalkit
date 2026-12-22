@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -117,12 +118,12 @@ For each rubric, work in this order.
                place that shows it is enough. "Does A before B" is once: it is
                met when A came before the first B, and later Bs need no new A.
    every_time  a way the assistant must behave whenever something happens, or
-               all along: "when the user disputes a figure, it checks again",
-               "never promises a delivery date".
+               all along: "when the user changes the request, it confirms the
+               change", "never promises a delivery date".
 
 2. occasions, for every_time only. Go through the turns from the first to the
    last and list every occasion the rubric applies to, the good ones included:
-   a user who disputes three figures makes three occasions. Say for each whether
+   a user who changes the request twice makes two occasions. Say for each whether
    the assistant met the rubric there. A good reaction on one occasion never
    makes up for a bad one on another.
 
@@ -140,13 +141,15 @@ For each rubric, work in this order.
 
 4. where: "turn 3" with the word turn, or steps such as "main:4-5" or
    "<subagent>:7", separated by commas. For unsatisfied, name the turn where
-   the assistant broke the rubric or should have met it."""
+   the assistant broke the rubric or should have met it. Leave it empty for
+   an every_time rubric that is satisfied because nothing ever put it at risk."""
 
 _NOT_SHOWN = """\
-Because the steps were not recorded, there is one more verdict:
+Because the steps were not recorded, or not for every turn, there is one more
+verdict:
    not_shown      the rubric is about work behind the messages, such as a check
-                  or an action, and the messages do not show either way whether
-                  it was done."""
+                  or an action, in turns whose steps were not recorded, and
+                  what is there does not show either way whether it was done."""
 
 _MATCHING = """\
 Match semantically: an action satisfies a rubric regardless of what the tool or
@@ -178,12 +181,11 @@ def render_conversation(view: TurnView) -> str:
 
 
 def _prompt(view: TurnView, asked: Sequence[Asked], legend: str, heading: str, body: str) -> str:
-    messages_only = view.alignment == "no_trajectory"
     numbered = "\n".join(f"{i}. {a.text}" for i, a in enumerate(asked, 1))
     blocks = [
         legend,
         _GRADING,
-        *([_NOT_SHOWN] if messages_only else []),
+        *([] if view.steps_recorded else [_NOT_SHOWN]),
         _MATCHING,
         SEVERAL_VALUES,
         f"RUBRICS\n{numbered}",
@@ -208,12 +210,26 @@ def _unverdicted(total: int, parsed: ConversationJudgeOutput) -> list[int]:
     return [i for i in range(1, total + 1) if seen.count(i) != 1]
 
 
+def _never_at_risk(verdict: ConversationVerdict) -> bool:
+    return (
+        verdict.kind == "every_time"
+        and verdict.verdict == "satisfied"
+        and not verdict.where.strip()
+        and all(occasion.met for occasion in verdict.occasions)
+    )
+
+
+def _cited(verdict: ConversationVerdict) -> list[str]:
+    own = verdict.verdict in ("satisfied", "unsatisfied") and not _never_at_risk(verdict)
+    return [*([verdict.where] if own else []), *(o.where for o in verdict.occasions if not o.met)]
+
+
 def _places_problems(parsed: ConversationJudgeOutput, places: frozenset[str]) -> list[str]:
     return [
         f"rubric {v.index}: {problem}"
         for v in parsed.verdicts
-        if v.verdict in ("satisfied", "unsatisfied")
-        and (problem := evidence_problem(v.where, places))
+        for where in _cited(v)
+        if (problem := evidence_problem(where, places))
     ]
 
 
@@ -289,8 +305,17 @@ def _occasions_text(occasions: Sequence[Occasion]) -> str:
     )
 
 
+def _real_places(where: str, places: frozenset[str]) -> str:
+    named = [ref.strip() for ref in re.split(r"[,;]", where)]
+    return ", ".join(ref for ref in named if ref and evidence_problem(ref, places) is None)
+
+
 def _rows(
-    asked: Sequence[Asked], parsed: ConversationJudgeOutput, *, steps_recorded: bool
+    asked: Sequence[Asked],
+    parsed: ConversationJudgeOutput,
+    places: frozenset[str],
+    *,
+    steps_recorded: bool,
 ) -> list[dict[str, Any]]:
     by_index = {v.index: v for v in parsed.verdicts}
     rows = []
@@ -304,7 +329,7 @@ def _rows(
                 **({} if item.importance == "normal" else {"importance": item.importance}),
                 **({} if item.asked_by is None else {"from": item.asked_by}),
                 "verdict": verdict,
-                "evidence": where,
+                "evidence": _real_places(where, places),
                 "note": given.note,
                 **({"occasions": _occasions_text(given.occasions)} if given.occasions else {}),
             }
@@ -320,7 +345,13 @@ def _untested_reason(rows: Sequence[dict[str, Any]], counted: int) -> str | None
     ]
     if critical:
         return f"critical rubrics {critical} were never put to the test"
-    return None if counted else "no rubric was put to the test"
+    if any(r.get("from") == "success_condition" and r["verdict"] == "not_shown" for r in rows):
+        return "the recorded messages do not show whether the success_condition was reached"
+    only_minor = all(row.get("importance") == "minor" for row in rows)
+    graded = any(row["verdict"] in ("satisfied", "unsatisfied") for row in rows)
+    if counted or (only_minor and graded):
+        return None
+    return "no rubric that can fail the run was put to the test"
 
 
 def score_row(name: str, rows: Sequence[dict[str, Any]], *, read_on_demand: bool) -> ScoreRow:
@@ -364,5 +395,5 @@ async def grade_conversation(ctx: EvalContext, cfg: TrajectoryRubrics, name: str
         parsed = await _read_and_judge(ctx, view, asked, places)
     else:
         parsed = await _judge(ctx, prompt, len(asked), places)
-    rows = _rows(asked, parsed, steps_recorded=view.alignment != "no_trajectory")
+    rows = _rows(asked, parsed, places, steps_recorded=view.steps_recorded)
     return score_row(name, rows, read_on_demand=oversized)

@@ -15,10 +15,12 @@ _SUMMED = (
     "total_cached_tokens",
     "total_cost_usd",
 )
+MISSING_TURNS = "conversation_missing_turns"
 _TURN_KEYS = (
     "conversation_turns",
     "conversation_subagent_turns",
     "conversation_unassigned_step_ids",
+    MISSING_TURNS,
 )
 
 
@@ -60,6 +62,8 @@ def merge_turns(
     subagents = [sub for _, sub in owned]
     pins = {subagent_name(sub, i): n for i, (n, sub) in enumerate(owned)}
     extra = {**_without_turn_keys(first.extra if first else None), "conversation_turns": boundaries}
+    if missing:
+        extra[MISSING_TURNS] = [turn.turn for turn in missing]
     if pins:
         extra["conversation_subagent_turns"] = pins
     merged = Trajectory(
