@@ -651,6 +651,22 @@
             "description": "The trajectory of a run in a conversation holds the whole session up to that turn, not only the turn's own steps.",
             "title": "Session Trajectory",
             "type": "boolean"
+          },
+          "user_input_tools": {
+            "description": "Tools through which the agent asks the user and gets an answer back. evalkit scores each call's arguments as content shown to the user, and the call's result as the user's next message, which starts a new turn.",
+            "items": {
+              "type": "string"
+            },
+            "title": "User Input Tools",
+            "type": "array"
+          },
+          "shown_content_tools": {
+            "description": "Tools through which the agent shows the user content outside its reply, such as a card or a document. evalkit scores each call's arguments as content shown to the user in that turn.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Shown Content Tools",
+            "type": "array"
           }
         },
         "title": "Provides",

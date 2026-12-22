@@ -20,7 +20,7 @@ def sdk_capabilities(agent: AgentDefinition) -> Capabilities:
         contract_version=SDK_CONTRACT_VERSION,
         agent=agent.name,
         input_schema=agent.settings.input_schema,
-        provides=Provides(**provides),
+        provides=Provides.model_validate(provides),
         accepts=Accepts(files=True, model_override=True, file_urls=False, stop=False),
         limits=Limits(max_concurrent_runs=agent.settings.max_concurrent_runs),
     )
@@ -40,4 +40,4 @@ def traced_capabilities(caps: Capabilities, agent: AgentDefinition) -> Capabilit
         **dict.fromkeys(TRACED_FLAGS, True),
         **(agent.settings.provides or {}),
     }
-    return caps.model_copy(update={"provides": Provides(**provides)})
+    return caps.model_copy(update={"provides": Provides.model_validate(provides)})

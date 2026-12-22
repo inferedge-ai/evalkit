@@ -239,12 +239,48 @@ def test_align_leaves_a_trajectory_without_timestamps_alone():
 def test_align_treats_a_bad_timestamp_as_none():
     read = session([("agent", "a1", "not a time"), ("agent", "a2", at(11))])
     aligned = align_turns(read, MARKS[:2])
-    assert [(s.source, s.message) for s in aligned.steps] == [
-        ("user", "hi"),
-        ("user", "yes"),
-        ("agent", "a1"),
-        ("agent", "a2"),
+    assert [(s.step_id, s.source, s.message) for s in aligned.steps] == [
+        (1, "user", "hi"),
+        (2, "user", "yes"),
+        (3, "agent", "a2"),
+        (4, "agent", "a1"),
     ]
+    assert aligned.extra["conversation_unassigned_step_ids"] == [4]
+
+
+def test_align_places_an_unstamped_step_only_between_steps_of_one_turn():
+    read = session(
+        [
+            ("agent", "a1", at(1)),
+            ("agent", "between", None),
+            ("agent", "a1b", at(2)),
+            ("agent", "unsure", None),
+            ("agent", "a2", at(11)),
+            ("agent", "after the last", None),
+        ]
+    )
+    aligned = align_turns(read, MARKS[:2])
+    assert [(s.step_id, s.message) for s in aligned.steps] == [
+        (1, "hi"),
+        (2, "a1"),
+        (3, "between"),
+        (4, "a1b"),
+        (5, "yes"),
+        (6, "a2"),
+        (7, "after the last"),
+        (8, "unsure"),
+    ]
+    assert aligned.extra["conversation_turns"] == [
+        {"turn": 1, "run_id": None, "first_step_id": 1},
+        {"turn": 2, "run_id": None, "first_step_id": 5},
+    ]
+    assert aligned.extra["conversation_unassigned_step_ids"] == [8]
+
+
+def test_align_records_no_unassigned_ids_when_every_step_is_placed():
+    read = session([("user", "hi", None), ("agent", "a1", at(1))])
+    aligned = align_turns(read, MARKS[:1])
+    assert "conversation_unassigned_step_ids" not in (aligned.extra or {})
 
 
 def test_align_floors_marks_to_the_millisecond():
@@ -451,6 +487,40 @@ def test_subagent_trajectories_concatenate_and_clashing_ids_are_suffixed():
         for ref in result.subagent_trajectory_ref or []
     ]
     assert refs == ["sub-1", "sub-1-turn2", "sub-2"]
+
+
+def test_merge_records_the_turn_of_each_subagent_trajectory():
+    unnamed = {"schema_version": "ATIF-v1.8", "steps": []}
+    merged, _, _ = merge_turns(
+        [
+            turn_with_subagent(1, "a", "sub-1", "first"),
+            turn_with_subagent(2, "b", "sub-1", "second"),
+            turn(3, "c", [("agent", "x")], subagents=[unnamed]),
+        ],
+        "s",
+    )
+    assert merged.extra is not None
+    assert merged.extra["conversation_subagent_turns"] == {
+        "sub-1": 1,
+        "sub-1-turn2": 2,
+        "subagent_trajectories[2]": 3,
+    }
+
+
+def test_merge_drops_turn_keys_a_turn_s_own_extra_carried():
+    stale = {"conversation_subagent_turns": {"x": 9}, "conversation_unassigned_step_ids": [3]}
+    first = turn(1, "hi", [("agent", "hello")])
+    assert first.trajectory is not None
+    first = first.model_copy(
+        update={"trajectory": first.trajectory.model_copy(update={"extra": stale})}
+    )
+    merged, _, _ = merge_turns([first], "s")
+    assert merged.extra == {"conversation_turns": [{"turn": 1, "run_id": "r1", "first_step_id": 1}]}
+
+
+def test_merge_without_subagents_records_no_subagent_turns():
+    merged, _, _ = merge_turns([turn(1, "hi", [("agent", "hello")])], "s")
+    assert "conversation_subagent_turns" not in (merged.extra or {})
 
 
 def test_a_missing_turn_is_filled_and_marked_partial():

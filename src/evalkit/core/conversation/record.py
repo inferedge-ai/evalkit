@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -49,6 +50,8 @@ class ConversationRecord(BaseModel):
     mode: UserMode
     history_len: int = 0
     turn_run_ids: list[str | None] = []
+    turn_started_at: list[datetime] | None = None
+    turn_wall_ms: list[int] | None = None
     session_id: str | None = None
     messages: list[Message]
     simulator: dict | None = None
@@ -70,6 +73,7 @@ class ConversationState:
     messages: list[Message] = field(default_factory=list)
     replies: list[TurnReply] = field(default_factory=list)
     run_ids: list[str | None] = field(default_factory=list)
+    started_at: list[datetime] = field(default_factory=list)
 
 
 def turn_limit(spec: ConversationSpec) -> int:
@@ -97,14 +101,17 @@ def conversation_record(
     history_len = len(spec.history)
     sent = state.messages[history_len:]
     capped = [_capped(message) for message in state.messages]
+    turns = sum(1 for message in sent if message.role == "user")
     return ConversationRecord(
-        turns=sum(1 for message in sent if message.role == "user"),
+        turns=turns,
         max_turns=turn_limit(spec),
         ended_by=ended_by,
         reason=reason,
         mode=spec.user.mode,
         history_len=history_len,
         turn_run_ids=list(state.run_ids),
+        turn_started_at=list(state.started_at) if len(state.started_at) == turns else None,
+        turn_wall_ms=[r.wall_ms for r in state.replies] if len(state.replies) == turns else None,
         session_id=session_id,
         messages=capped,
         simulator=simulator,

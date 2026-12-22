@@ -13,6 +13,7 @@ from evalkit.core.blob import BlobStore, trajectory_key
 from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.evaluators.base import BUILTIN_GAUGES, EvalContext, execute
 from evalkit.core.trajectory import RunMetrics, TrajectoryView, derive_metrics
+from evalkit.core.turn_view import NO_USER_FACING_TOOLS, UserFacingTools
 from evalkit.store.base import AgentRunRecord, CaseView, EvaluationRow, ScoreRow
 
 SCORABLE = (TrajectoryStatus.VALID, TrajectoryStatus.PARTIAL)
@@ -72,6 +73,8 @@ async def build_context(
     case: CaseView | None = None,
     judge: JudgeSettings | None = None,
     judge_api_key: str | None = None,
+    *,
+    user_facing: UserFacingTools = NO_USER_FACING_TOOLS,
 ) -> tuple[EvalContext, TrajectoryView | None]:
     structured = record.output
     answer = (
@@ -94,6 +97,7 @@ async def build_context(
         session_id=record.harness_run_id,
         cost_map=cost_map,
         conversation=stored_conversation(record),
+        user_facing=user_facing,
     )
     return ctx, view
 

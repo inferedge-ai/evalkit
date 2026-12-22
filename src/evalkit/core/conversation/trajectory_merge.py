@@ -15,6 +15,11 @@ _SUMMED = (
     "total_cached_tokens",
     "total_cost_usd",
 )
+_TURN_KEYS = (
+    "conversation_turns",
+    "conversation_subagent_turns",
+    "conversation_unassigned_step_ids",
+)
 
 
 class TurnMark(BaseModel):
@@ -51,7 +56,12 @@ def merge_turns(
     present = [turn.trajectory for turn in turns if turn.trajectory is not None]
     missing = [turn for turn in turns if turn.trajectory is None]
     first = present[0] if present else None
-    subagents = [sub for turn in unclashed for sub in _subagents(turn)]
+    owned = [(turn.turn, sub) for turn in unclashed for sub in _subagents(turn)]
+    subagents = [sub for _, sub in owned]
+    pins = {subagent_name(sub, i): n for i, (n, sub) in enumerate(owned)}
+    extra = {**_without_turn_keys(first.extra if first else None), "conversation_turns": boundaries}
+    if pins:
+        extra["conversation_subagent_turns"] = pins
     merged = Trajectory(
         schema_version=first.schema_version if first else SCHEMA_VERSION,
         session_id=session_id,
@@ -59,9 +69,17 @@ def merge_turns(
         steps=renumbered,
         final_metrics=_summed_metrics(present, len(renumbered)) if not missing else None,
         subagent_trajectories=subagents or None,
-        extra={**((first.extra or {}) if first else {}), "conversation_turns": boundaries},
+        extra=extra,
     )
     return merged, *_status(turns, missing)
+
+
+def _without_turn_keys(extra: dict | None) -> dict:
+    return {key: value for key, value in (extra or {}).items() if key not in _TURN_KEYS}
+
+
+def subagent_name(sub: Trajectory, index: int) -> str:
+    return sub.trajectory_id or f"subagent_trajectories[{index}]"
 
 
 def check_session_trajectory(trajectory: Trajectory, turns: int) -> str | None:
@@ -140,36 +158,70 @@ def _renamed_result(result: ObservationResult, renames: dict[str, str]) -> Obser
 def align_turns(trajectory: Trajectory, marks: Sequence[TurnMark]) -> Trajectory:
     """For a conversation read from one session's spans. The converter drops a user message
     whose text it has already seen, so a turn missing its message gets it back here."""
-    if all(_stamp(step.timestamp) is None for step in trajectory.steps):
+    if all(parse_stamp(step.timestamp) is None for step in trajectory.steps):
         return trajectory
     steps: list[Step] = []
     boundaries: list[dict] = []
-    for n, (mark, window) in enumerate(zip(marks, _windows(trajectory.steps, marks), strict=True)):
+    windows, left = _windows(trajectory.steps, marks)
+    for n, (mark, window) in enumerate(zip(marks, windows, strict=True)):
         boundaries.append({"turn": n + 1, "run_id": None, "first_step_id": len(steps) + 1})
         steps.extend(_with_user(window, mark.user))
-    renumbered = [step.model_copy(update={"step_id": i}) for i, step in enumerate(steps, 1)]
-    extra = {**(trajectory.extra or {}), "conversation_turns": boundaries}
+    placed = len(steps)
+    renumbered = [
+        step.model_copy(update={"step_id": i}) for i, step in enumerate([*steps, *left], 1)
+    ]
+    extra = {**_without_turn_keys(trajectory.extra), "conversation_turns": boundaries}
+    if left:
+        extra["conversation_unassigned_step_ids"] = list(range(placed + 1, len(renumbered) + 1))
     return trajectory.model_copy(update={"steps": renumbered, "extra": extra})
 
 
-def _windows(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[list[Step]]:
+def _windows(
+    steps: Sequence[Step], marks: Sequence[TurnMark]
+) -> tuple[list[list[Step]], list[Step]]:
     starts = [_to_millisecond(mark.started) for mark in marks]
     bounds = _turn_bounds(steps, marks)
-    owner = len(starts) - 1
-    owners: list[int] = []
-    for step, (low, high) in zip(reversed(steps), reversed(bounds), strict=True):
-        stamp = _stamp(step.timestamp)
-        if stamp is not None:
-            owner = _turn_at(stamp, starts)
-        owners.append(min(max(owner, low), high))
+    turns = [
+        _within(_turn_at(parse_stamp(step.timestamp), starts), bound)
+        for step, bound in zip(steps, bounds, strict=True)
+    ]
+    before = _carried(turns, 0)
+    after = _carried(turns[::-1], len(starts) - 1)[::-1]
     windows: list[list[Step]] = [[] for _ in starts]
-    for step, index in zip(steps, reversed(owners), strict=True):
-        windows[index].append(step)
-    return windows
+    left: list[Step] = []
+    for step, turn, low, high, bound in zip(steps, turns, before, after, bounds, strict=True):
+        low, high = _within(low, bound), _within(high, bound)
+        owner = turn if turn is not None else _unstamped_owner(step, low, high)
+        if owner is None:
+            left.append(step)
+        else:
+            windows[owner].append(step)
+    return windows, left
 
 
-def _turn_at(stamp: datetime, starts: Sequence[datetime]) -> int:
+def _turn_at(stamp: datetime | None, starts: Sequence[datetime]) -> int | None:
+    if stamp is None:
+        return None
     return max((i for i, start in enumerate(starts) if start <= stamp), default=0)
+
+
+def _carried(turns: Sequence[int | None], default: int) -> list[int]:
+    carried: list[int] = []
+    current = default
+    for turn in turns:
+        current = turn if turn is not None else current
+        carried.append(current)
+    return carried
+
+
+def _unstamped_owner(step: Step, low: int, high: int) -> int | None:
+    if step.source != "agent" or low == high:
+        return high
+    return None
+
+
+def _within[T: (int, int | None)](turn: T, bound: tuple[int, int]) -> T:
+    return turn if turn is None else min(max(turn, bound[0]), bound[1])
 
 
 def _turn_bounds(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[tuple[int, int]]:
@@ -195,9 +247,9 @@ def _bounds_from_replies(
         if bounds[at][0] <= turn <= bounds[at][1]
     }
     starts = [_to_millisecond(mark.started) for mark in marks]
-    stamps = {turn: _stamp(steps[at].timestamp) for turn, at in found.items()}
     clock_off = any(
-        stamp is not None and _turn_at(stamp, starts) != turn for turn, stamp in stamps.items()
+        _turn_at(parse_stamp(steps[at].timestamp), starts) not in (None, turn)
+        for turn, at in found.items()
     )
     narrowed: list[tuple[int, int]] = []
     for k, (low, high) in enumerate(bounds):
@@ -248,7 +300,7 @@ def _to_millisecond(moment: datetime) -> datetime:
     return moment.replace(microsecond=moment.microsecond // 1000 * 1000)
 
 
-def _stamp(timestamp: str | None) -> datetime | None:
+def parse_stamp(timestamp: str | None) -> datetime | None:
     if timestamp is None:
         return None
     try:

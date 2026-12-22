@@ -25,6 +25,7 @@ from evalkit.core.run_digest import Turn, turns
 from evalkit.core.scoring import build_context, run_gauges
 from evalkit.core.traces.sessions import SessionReader, SessionTooLarge
 from evalkit.core.traces.settle import is_settled_since
+from evalkit.core.turn_view import UserFacingTools
 from evalkit.store.base import AgentRunRecord, EvaluationRow
 
 LOGGER = logging.getLogger(__name__)
@@ -205,7 +206,13 @@ async def build_app_run(
 async def score_app_run(
     deps: AppRunDeps, agent: AgentDefinition, run: AgentRunRecord, caps: Capabilities
 ) -> list[EvaluationRow]:
-    ctx, _ = await build_context(deps.blob_store, agent, deps.cost_map, run)
+    ctx, _ = await build_context(
+        deps.blob_store,
+        agent,
+        deps.cost_map,
+        run,
+        user_facing=UserFacingTools.declared(caps.provides),
+    )
     rows = await run_gauges(ctx, caps, SKIPPED_GAUGES)
     return [row.model_copy(update={"scored_on": ScoredOn.SERVER}) for row in rows]
 

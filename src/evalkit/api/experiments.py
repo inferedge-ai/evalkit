@@ -67,6 +67,7 @@ from evalkit.core.server_evaluators import (
     ServerScore,
 )
 from evalkit.core.trajectory import backfill_step_costs
+from evalkit.core.turn_view import UserFacingTools
 from evalkit.core.workspace import Reference, parse_slug
 from evalkit.db import experiments as db_experiments
 from evalkit.db import scorecard as db_scorecard
@@ -587,6 +588,7 @@ async def score_on_server(
         raise HTTPException(
             status_code=400, detail=f"case {run.case.case_id} does not name the evaluator {name}"
         )
+    caps = Capabilities.model_validate(exp.config.snapshot.capabilities)
     ctx, view = await build_context(
         deps.blob_store,
         agent,
@@ -595,13 +597,13 @@ async def score_on_server(
         run.case,
         resolved,
         api_key,
+        user_facing=UserFacingTools.declared(caps.provides),
     )
     if extension is not None and custom_config is not None:
         rows = await score_extension_evaluator(
             extension, name, ctx, view, custom_eval_case(run.case, custom_config)
         )
     else:
-        caps = Capabilities.model_validate(exp.config.snapshot.capabilities)
         rows, _ = await score_builtin(deps, exp, ctx, caps, run_id, name, body.config)
     return ServerScore(rows=rows, judge_usage=ctx.judge_usage).model_dump(mode="json")
 

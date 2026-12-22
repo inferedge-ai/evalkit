@@ -204,6 +204,8 @@ async def test_metrics_conversation_shape():
         "mode",
         "history_len",
         "turn_run_ids",
+        "turn_started_at",
+        "turn_wall_ms",
         "session_id",
         "messages",
         "simulator",
@@ -213,6 +215,8 @@ async def test_metrics_conversation_shape():
     }
     assert record["turns"] == 2
     assert record["mode"] == "scripted"
+    assert len(record["turn_started_at"]) == 2
+    assert all(isinstance(stamp, str) for stamp in record["turn_started_at"])
     assert record["session_id"] == outcome.session_id
     assert [m["content"] for m in record["messages"]] == ["hi", "ok", "more", "ok"]
 

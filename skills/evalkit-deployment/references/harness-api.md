@@ -13,7 +13,7 @@ contract files, matching the installed evalkit version.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /capabilities` | Self-declaration: `contract_version`, `agent`, `provides` (trajectory, tool_calls, thinking, token_usage, artifacts, workspace, run_listing, session_trajectory), `accepts` (files, file_urls, model_override, stop, conversation), `limits.max_concurrent_runs`, optional `input_schema` and `check_input` (below). Snapshotted onto every experiment. |
+| `GET /capabilities` | Self-declaration: `contract_version`, `agent`, `provides` (trajectory, tool_calls, thinking, token_usage, artifacts, workspace, run_listing, session_trajectory, user_input_tools, shown_content_tools), `accepts` (files, file_urls, model_override, stop, conversation), `limits.max_concurrent_runs`, optional `input_schema` and `check_input` (below). Snapshotted onto every experiment. |
 | `POST /runs` | Start one agent run in a fresh session. Body: `{input, model?, metadata?, files?, conversation?}`. `input` is the case input exactly as written; evalkit never rewrites it. When the case has fixture files and you declare `accepts.file_urls`, the JSON body carries `files: [{name, url, context}]` and you fetch each url yourself (the url is evalkit's blob store url plus the object key, e.g. `s3://bucket/fixtures/sha256/<sha256>`; your agent harness system must have access). If you declare only `accepts.files`, evalkit instead sends `multipart/form-data` with a `payload` JSON part (carrying `files: [{name, context}]`, no urls) plus one part per file. `context` is the file's description from the suite's fixture registry; show it to your agent however suits it (for example, an "Attached files" block ahead of the question). URLs win when both are declared; a harness declaring neither never receives fixture cases. Return `201 {run_id}` — your own id, typically the session id. For an agent whose trajectory source is `otel` this `run_id` is the session evalkit polls; a queue-backed harness whose worker opens its own session returns that session id here, or stamps this `run_id` on the job's spans in the attribute its mapping's `session_id` rule names. |
 | `GET /runs/{id}` | Poll status: `queued | running | completed | failed | cancelled`, plus `answer` and/or `output` (a completed run carries at least one; below), optional `artifacts` list, optional `error` (a completed run may carry a non-fatal error, e.g. a partial answer). |
 | `POST /runs/{id}/stop` | Cancel a run. Called on timeout when `accepts.stop`. Return as soon as the stop is requested. Report a terminal status from `GET /runs/{id}` once `GET /runs/{id}/trajectory` returns the run's full trajectory. evalkit keeps polling for up to `stop_grace_seconds` (agent config, default 120), then fetches the trajectory. |
@@ -58,6 +58,10 @@ over several user turns. evalkit then sends each user turn as its own
   the conversation with that turn; evalkit sends no further user turn.
 - Declare `provides.session_trajectory: true` when a turn's trajectory holds
   the whole session up to that turn, not only the turn's own steps.
+- Name the tools that ask the user in `provides.user_input_tools` and those
+  that show the user content in `provides.shown_content_tools`. Scoring
+  reads their arguments as shown text, and a user-input tool's answer as
+  the user's next message, opening a new turn.
 - Each turn stops at the agent's `run_timeout_seconds`; the whole
   conversation stops at `conversation_timeout_seconds` (default 3600,
   `evalkit agents edit --conversation-timeout`).

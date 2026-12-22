@@ -56,6 +56,36 @@ class Provides(HarnessModel):
         description="The trajectory of a run in a conversation holds the whole session up "
         "to that turn, not only the turn's own steps.",
     )
+    user_input_tools: list[str] = Field(
+        default_factory=list,
+        description="Tools through which the agent asks the user and gets an answer back. "
+        "evalkit scores each call's arguments as content shown to the user, and the call's "
+        "result as the user's next message, which starts a new turn.",
+    )
+    shown_content_tools: list[str] = Field(
+        default_factory=list,
+        description="Tools through which the agent shows the user content outside its reply, "
+        "such as a card or a document. evalkit scores each call's arguments as content "
+        "shown to the user in that turn.",
+    )
+
+    @model_validator(mode="after")
+    def _check_user_facing_tools(self) -> "Provides":
+        for names in (self.user_input_tools, self.shown_content_tools):
+            for name in names:
+                if not name.strip() or name != name.strip():
+                    raise ValueError(
+                        f"user-facing tool name {name!r} must not be empty or padded with spaces"
+                    )
+            if len(set(names)) != len(names):
+                raise ValueError(f"user-facing tools {names} name a tool more than once")
+        both = sorted(set(self.user_input_tools) & set(self.shown_content_tools))
+        if both:
+            raise ValueError(
+                f"tools {both} are in both user_input_tools and shown_content_tools: "
+                "declare each in one"
+            )
+        return self
 
 
 class Accepts(HarnessModel):

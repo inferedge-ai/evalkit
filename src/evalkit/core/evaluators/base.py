@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, Literal
 
 from evalkit.contracts.harness import Capabilities
@@ -8,6 +9,12 @@ from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.reliability import PASS_THRESHOLD
 from evalkit.core.trajectory import RunMetrics, TrajectoryView
+from evalkit.core.turn_view import (
+    NO_USER_FACING_TOOLS,
+    TurnView,
+    UserFacingTools,
+    build_turn_view,
+)
 from evalkit.store.base import CaseView, ScoreRow
 
 __all__ = ["PASS_THRESHOLD"]
@@ -42,6 +49,11 @@ class EvalContext:
     output: dict[str, Any] | None = None
     judge_api_key: str | None = None
     conversation: ConversationRecord | None = None
+    user_facing: UserFacingTools = NO_USER_FACING_TOOLS
+
+    @cached_property
+    def turn_view(self) -> TurnView | None:
+        return build_turn_view(self.conversation, self.trajectory_view, self.user_facing)
 
     def require_case(self) -> CaseView:
         if self.case is None:

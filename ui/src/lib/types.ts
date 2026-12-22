@@ -70,7 +70,7 @@ export interface AgentSettings {
   run_timeout_seconds: number;
   poll_interval_seconds: number;
   stop_grace_seconds: number;
-  provides: Record<string, boolean> | null;
+  provides: Record<string, boolean | string[]> | null;
   trace_source: string | null;
   project: string | null;
   trace_filter: string | null;
