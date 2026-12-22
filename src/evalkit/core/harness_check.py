@@ -3,16 +3,27 @@
 Runs the spec's checks and returns a per-capability pass/fail table:
 capabilities shape, the probe input against the declared input_schema, a
 trivial run to a terminal status (carrying one input file where accepted),
-trajectory ATIF validation, then workspace files / run listing / stop where
-declared.
+trajectory ATIF validation, then workspace files / run listing / a two-turn
+conversation / stop where declared.
 """
 
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+from pydantic import ValidationError
 
 from evalkit.contracts.atif import TrajectoryValidationError, subagent_link_warnings
-from evalkit.contracts.harness import FileRef, RunListParams, input_errors
+from evalkit.contracts.harness import (
+    Capabilities,
+    ConversationMessage,
+    FileRef,
+    RunConversation,
+    RunListParams,
+    RunMetadata,
+    RunStatus,
+    answer_text,
+    input_errors,
+)
 from evalkit.core.agents import AgentDefinition
 from evalkit.core.blob import BlobStore
 from evalkit.core.harness import HarnessClient, RunTimeout
@@ -25,6 +36,11 @@ CHECK_FILE = ("evalkit-check.txt", b"evalkit harness check\n")
 CHECK_FILE_CONTEXT = "A one-line text file evalkit attaches to its harness check."
 CHECK_BLOB_KEY = "checks/evalkit-check.txt"
 IGNORES_TIME_FILTER = "ignores since/until; evalkit filters the runs itself"
+CHECK_TURNS = ("Hi. Reply with one word.", "Thanks. Reply with one more word.")
+
+
+class ConversationCheckFailed(Exception):
+    pass
 
 
 def _entry(status: str, detail: str) -> dict:
@@ -100,9 +116,13 @@ async def check_harness(
                 report["run"] = _entry("fail", f"run ended {status.status}, error={status.error}")
         except (httpx2.HTTPError, RunTimeout) as exc:
             report["run"] = _entry("fail", str(exc))
+        except ValidationError as exc:
+            report["run"] = _entry("fail", f"harness protocol violation: {exc.errors()[0]['msg']}")
         except UnsafePathError:
             report["run"] = _entry("fail", f"run id {run_id!r} must be one plain path segment")
             run_id = None
+        except ValueError as exc:
+            report["run"] = _entry("fail", f"harness answered with a body that is not JSON: {exc}")
 
         if not caps.accepts.file_input:
             report["files"] = _entry("skipped", "accepts.files=false, accepts.file_urls=false")
@@ -181,6 +201,8 @@ async def check_harness(
             except httpx2.HTTPError as exc:
                 report["run_listing"] = _entry("fail", str(exc))
 
+        report["conversation"] = await _check_conversation(client, caps, probe)
+
         if not caps.accepts.stop:
             report["stop"] = _entry("skipped", "accepts.stop=false")
         else:
@@ -193,3 +215,74 @@ async def check_harness(
     finally:
         await client.aclose()
     return report
+
+
+async def _check_conversation(client: HarnessClient, caps: Capabilities, probe: dict) -> dict:
+    if not caps.accepts.conversation:
+        return _entry("skipped", "accepts.conversation=false")
+    try:
+        return await _two_turns(client, caps, probe)
+    except ConversationCheckFailed as exc:
+        return _entry("fail", str(exc))
+    except (httpx2.HTTPError, RunTimeout, UnsafePathError, TrajectoryValidationError) as exc:
+        return _entry("fail", str(exc))
+    except ValidationError as exc:
+        return _entry("fail", f"harness protocol violation: {exc.errors()[0]['msg']}")
+    except ValueError as exc:
+        return _entry("fail", f"harness answered with a body that is not JSON: {exc}")
+
+
+async def _two_turns(client: HarnessClient, caps: Capabilities, probe: dict) -> dict:
+    messages = [ConversationMessage(role="user", content=CHECK_TURNS[0])]
+    first = await client.create_run(
+        probe, metadata=RunMetadata(turn=1), conversation=RunConversation(messages=messages)
+    )
+    if first.session_id is None:
+        raise ConversationCheckFailed("turn 1 returned no session_id")
+    first_status = _completed(1, await client.poll_until_terminal(first.run_id))
+    messages = [
+        *messages,
+        ConversationMessage(
+            role="assistant", content=answer_text(first_status.answer, first_status.output)
+        ),
+        ConversationMessage(role="user", content=CHECK_TURNS[1]),
+    ]
+    second = await client.create_run(
+        probe,
+        metadata=RunMetadata(turn=2),
+        conversation=RunConversation(session_id=first.session_id, messages=messages),
+    )
+    if second.run_id == first.run_id:
+        raise ConversationCheckFailed(
+            f"turn 2 reused run id {first.run_id}; each turn needs its own"
+        )
+    if second.session_id != first.session_id:
+        raise ConversationCheckFailed(
+            f"turn 2 returned session_id {second.session_id!r}, not {first.session_id!r}"
+        )
+    second_status = _completed(2, await client.poll_until_terminal(second.run_id))
+    detail = f"session {first.session_id}: runs {first.run_id} and {second.run_id} completed"
+    warnings: list[str] = []
+    if second_status.model != first_status.model:
+        warnings.append(f"model changed from {first_status.model} to {second_status.model}")
+    if caps.provides.session_trajectory and not caps.provides.trajectory:
+        warnings.append("provides.session_trajectory=true but provides.trajectory=false")
+    elif caps.provides.session_trajectory:
+        trajectory = await client.trajectory(second.run_id)
+        user_steps = sum(1 for step in trajectory.steps if step.source == "user")
+        if user_steps < 2:
+            warnings.append(
+                f"provides.session_trajectory=true but turn 2's trajectory has "
+                f"{user_steps} user step(s)"
+            )
+    if warnings:
+        return _entry("warn", "; ".join([detail, *warnings]))
+    return _entry("pass", detail)
+
+
+def _completed(turn: int, status: RunStatus) -> RunStatus:
+    if status.status != "completed":
+        raise ConversationCheckFailed(f"turn {turn} ended {status.status}, error={status.error}")
+    if status.answer is None and not status.output:
+        raise ConversationCheckFailed(f"turn {turn} completed with no answer or output")
+    return status

@@ -327,6 +327,12 @@
             "description": "POST /runs/{id}/stop is implemented.",
             "title": "Stop",
             "type": "boolean"
+          },
+          "conversation": {
+            "default": false,
+            "description": "POST /runs honours `conversation`: each user turn of a conversation is its own run in one harness session, and RunCreated carries that session's id.",
+            "title": "Conversation",
+            "type": "boolean"
           }
         },
         "title": "Accepts",
@@ -455,6 +461,31 @@
           "agent"
         ],
         "title": "Capabilities",
+        "type": "object"
+      },
+      "ConversationMessage": {
+        "additionalProperties": true,
+        "properties": {
+          "role": {
+            "description": "Who wrote the message.",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "content": {
+            "description": "The message text.",
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ConversationMessage",
         "type": "object"
       },
       "FileEntry": {
@@ -614,9 +645,47 @@
             "description": "GET /runs (list) is implemented. Powers the sessions browser.",
             "title": "Run Listing",
             "type": "boolean"
+          },
+          "session_trajectory": {
+            "default": false,
+            "description": "The trajectory of a run in a conversation holds the whole session up to that turn, not only the turn's own steps.",
+            "title": "Session Trajectory",
+            "type": "boolean"
           }
         },
         "title": "Provides",
+        "type": "object"
+      },
+      "RunConversation": {
+        "additionalProperties": true,
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The harness session to continue, as RunCreated returned it on the first turn. Absent on the first turn: the harness starts a new session.",
+            "title": "Session Id"
+          },
+          "messages": {
+            "description": "The whole conversation so far, oldest first. The last message is the user turn this run answers.",
+            "items": {
+              "$ref": "#/components/schemas/ConversationMessage"
+            },
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "title": "RunConversation",
         "type": "object"
       },
       "RunCreated": {
@@ -626,6 +695,19 @@
             "description": "The harness's own identifier \u2014 typically its session id. Key for every other endpoint.",
             "title": "Run Id",
             "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The harness session this run belongs to. A harness that accepts conversations returns it for every request that carries one; evalkit sends it back on the next turn and ends the conversation when it is missing.",
+            "title": "Session Id"
           }
         },
         "required": [
@@ -780,6 +862,19 @@
             "default": null,
             "description": "Repetition number, 1-based.",
             "title": "Repetition"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "User turn number in a conversation, 1-based.",
+            "title": "Turn"
           }
         },
         "title": "RunMetadata",
@@ -790,9 +885,21 @@
         "properties": {
           "input": {
             "additionalProperties": true,
-            "description": "The case input, verbatim; evalkit never rewrites it. Free-form object (see capabilities.input_schema); the harness maps it onto its own invocation.",
+            "description": "The case input, verbatim; evalkit never rewrites it. Free-form object (see capabilities.input_schema); the harness maps it onto its own invocation. In a conversation every turn sends the same input, the case's fixed context; the dialogue is in `conversation.messages`.",
             "title": "Input",
             "type": "object"
+          },
+          "conversation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunConversation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. Only sent if accepts.conversation: the conversation this run continues, ending with the user turn to answer."
           },
           "model": {
             "anyOf": [
@@ -917,6 +1024,12 @@
             "default": null,
             "description": "Message when status=failed. A completed run may also carry a non-fatal error (e.g. partial answer).",
             "title": "Error"
+          },
+          "conversation_ended": {
+            "default": false,
+            "description": "Optional. In a conversation, true when the agent closed the conversation with this turn; evalkit sends no further user turn.",
+            "title": "Conversation Ended",
+            "type": "boolean"
           }
         },
         "required": [
