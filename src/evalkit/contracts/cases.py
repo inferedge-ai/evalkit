@@ -285,6 +285,20 @@ class OverlayTrajectoryEvaluators(BaseModel):
         }
 
 
+class SimulatorFidelity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ConversationEvaluators(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    simulator_fidelity: SimulatorFidelity | None = Field(
+        default=None,
+        description="Simulated and hybrid modes: checks that the simulated user kept to its "
+        "scenario. Takes no settings: write `simulator_fidelity: {}`.",
+    )
+
+
 def _dump_evaluator_config(value: Any) -> Any:
     if isinstance(value, BaseModel):
         return value.model_dump()
@@ -301,11 +315,12 @@ class CaseEvaluators(BaseModel):
 
     output: OutputEvaluators = Field(default_factory=OutputEvaluators)
     trajectory: TrajectoryEvaluators = Field(default_factory=TrajectoryEvaluators)
+    conversation: ConversationEvaluators = Field(default_factory=ConversationEvaluators)
     custom: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
     def as_metadata(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
-        for family in ("output", "trajectory"):
+        for family in ("output", "trajectory", "conversation"):
             sub = getattr(self, family)
             block = {
                 name: _dump_evaluator_config(value)

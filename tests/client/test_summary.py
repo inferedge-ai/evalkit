@@ -243,6 +243,19 @@ def test_summary_counts_invalid_runs_without_a_total():
     assert any(line.startswith("cases: 1, 1 run invalid (") for line in summary_lines(report))
 
 
+def test_summary_counts_flagged_conversations():
+    report = {**REPORT, "flagged_runs": 2, "cases": [_case("a", 1.0)]}
+    assert (
+        "cases: 1, 2 conversations flagged (the simulated user broke its scenario; scores kept,"
+        " read them before trusting them)"
+    ) in summary_lines(report)
+
+
+def test_a_low_simulator_fidelity_does_not_make_a_case_failing():
+    report = {**REPORT, "cases": [_case("a", 1.0, simulator_fidelity=0.2)]}
+    assert not any(line.startswith("failing cases") for line in summary_lines(report))
+
+
 def test_summary_counts_coverage_against_the_selected_cases():
     report = {
         **REPORT,

@@ -122,7 +122,17 @@ def _w_jargon(case: Case) -> list[Finding]:
 def _conversation_findings(case: Case) -> list[Finding]:
     conversation = case.conversation
     if conversation is None:
-        return []
+        if not case.evaluators.conversation.model_dump(exclude_none=True):
+            return []
+        return [
+            _finding(
+                "error",
+                "E-CONVERSATION-EVALUATORS",
+                case,
+                "evaluators.conversation scores a conversation: add a conversation block or remove "
+                "evaluators.conversation",
+            )
+        ]
     findings = []
     question = case.input.get("question")
     if not isinstance(question, str) or not question.strip():
@@ -181,21 +191,30 @@ def _expect_findings(case: Case) -> list[Finding]:
 
 def _simulated_findings(case: Case) -> list[Finding]:
     conversation = case.conversation
-    if (
-        conversation is None
-        or conversation.user.mode not in SIMULATED_MODES
-        or conversation.success_condition is not None
-    ):
+    if conversation is None or conversation.user.mode not in SIMULATED_MODES:
         return []
-    return [
-        _finding(
-            "warning",
-            "W-SIM-NO-STOP",
-            case,
-            "without conversation.success_condition the simulated user has no stated "
-            "end point, so runs can go on to max_turns",
+    findings = []
+    if conversation.success_condition is None:
+        findings.append(
+            _finding(
+                "warning",
+                "W-SIM-NO-STOP",
+                case,
+                "without conversation.success_condition the simulated user has no stated "
+                "end point, so runs can go on to max_turns",
+            )
         )
-    ]
+    if case.evaluators.conversation.simulator_fidelity is None:
+        findings.append(
+            _finding(
+                "warning",
+                "W-SIM-NO-FIDELITY",
+                case,
+                "add evaluators.conversation.simulator_fidelity: {} to flag runs where the "
+                "simulated user broke its scenario",
+            )
+        )
+    return findings
 
 
 def _script_findings(case: Case) -> list[Finding]:

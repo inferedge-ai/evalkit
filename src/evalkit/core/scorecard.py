@@ -37,6 +37,10 @@ ANSWER_RUBRIC_DIAGNOSTICS = frozenset(ANSWER_RUBRIC_ORDER) - {"answer_rubric_sco
 
 EXCLUDED_FROM_BUCKETS = ANSWER_RUBRIC_DIAGNOSTICS
 
+SIMULATOR_FIDELITY = "simulator_fidelity"
+FIDELITY_FLAG_BELOW = 1.0
+NOT_AGENT_SCORES = frozenset({SIMULATOR_FIDELITY})
+
 BUCKET_ORDER: tuple[str, ...] = (
     "content",
     "trajectory",
@@ -107,6 +111,7 @@ class CaseRow(BaseModel):
     run_errors: list[str] = Field(default_factory=list)
     errored_runs: int = 0
     invalid_runs: int = 0
+    flagged_runs: int = 0
     repetitions: int = 1
     overall: float | None = None
     baseline_overall: float | None = None
@@ -143,6 +148,7 @@ class Report(BaseModel):
     partly_errored_cases: int = 0
     invalid_runs: int = 0
     total_runs: int = 0
+    flagged_runs: int = 0
     gauges: list[GaugeStat]
     evaluator_columns: list[str]
     baseline_id: str | None = None
@@ -174,6 +180,8 @@ def _aggregate_rows(agg: AggregateRows) -> dict[str, CaseRow]:
         rows[case_id].errored_runs = count
     for case_id, count in agg.invalid_runs.items():
         rows[case_id].invalid_runs = count
+    for case_id, count in agg.flagged_runs.items():
+        rows[case_id].flagged_runs = count
     for case_id, row in rows.items():
         row.overall = _mean(bucketed.get(case_id, []))
     return rows
@@ -325,6 +333,7 @@ def _report(
             "partly_errored_cases": kinds.count("some"),
             "invalid_runs": sum(row.invalid_runs for row in rows.values()),
             "total_runs": sum(row.repetitions for row in rows.values()),
+            "flagged_runs": sum(row.flagged_runs for row in rows.values()),
             "gauges": gauges,
             "evaluator_columns": order_evaluator_columns(evaluator_names),
             "baseline_id": baseline_id,

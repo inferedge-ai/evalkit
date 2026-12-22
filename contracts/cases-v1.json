@@ -92,6 +92,9 @@
         "trajectory": {
           "$ref": "#/$defs/TrajectoryEvaluators"
         },
+        "conversation": {
+          "$ref": "#/$defs/ConversationEvaluators"
+        },
         "custom": {
           "additionalProperties": {
             "additionalProperties": true,
@@ -102,6 +105,25 @@
         }
       },
       "title": "CaseEvaluators",
+      "type": "object"
+    },
+    "ConversationEvaluators": {
+      "additionalProperties": false,
+      "properties": {
+        "simulator_fidelity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SimulatorFidelity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Simulated and hybrid modes: checks that the simulated user kept to its scenario. Takes no settings: write `simulator_fidelity: {}`."
+        }
+      },
+      "title": "ConversationEvaluators",
       "type": "object"
     },
     "ConversationSpec": {
@@ -494,6 +516,12 @@
         "type"
       ],
       "title": "Rubric",
+      "type": "object"
+    },
+    "SimulatorFidelity": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "SimulatorFidelity",
       "type": "object"
     },
     "SuiteDefaults": {

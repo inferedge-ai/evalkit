@@ -34,6 +34,8 @@ export const GLOSSARY: Record<string, string> = {
     "Called ÷ required: how many of the case's required tools the agent called at least once. Extra calls are not penalised.",
   presentation_judge:
     "Judge score on how the reply presents itself — structure and formatting — against the case's presentation config.",
+  simulator_fidelity:
+    "Held ÷ 5 checks on evalkit's simulated user, not on the agent: persona, goal leak, role, constraints and disclosure. Below 1 the conversation is flagged; it never makes a case failing.",
   max_response_time:
     "Pass/fail: did the run finish within the case's time limit.",
 

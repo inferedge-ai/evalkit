@@ -52,6 +52,19 @@ describe("scorecard errors", () => {
     );
   });
 
+  it("never fails a row on simulator_fidelity", () => {
+    expect(rowFailing(row({ scores: { simulator_fidelity: 0.2 } }))).toBe(
+      false,
+    );
+    expect(
+      rowFailing(
+        row({
+          scores: { simulator_fidelity: 0.2, trajectory_rubric_score: 0.5 },
+        }),
+      ),
+    ).toBe(true);
+  });
+
   it("leaves invalid runs out when labelling a row errored", () => {
     expect(
       describeErroredRuns(

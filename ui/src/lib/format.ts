@@ -69,7 +69,7 @@ export type Verdict =
 
 // Absent means the answer never addressed the rubric — a gap, warn-toned.
 // Incorrect means it addressed it and got it wrong — an error, red.
-const SATISFIED = new Set(["satisfied", "pass", "hit", "respected"]);
+const SATISFIED = new Set(["satisfied", "pass", "hit", "respected", "held"]);
 const ABSENT = new Set(["missing", "absent", "omitted"]);
 const INCORRECT = new Set([
   "incorrect",
@@ -77,6 +77,7 @@ const INCORRECT = new Set([
   "fail",
   "wrong",
   "violated",
+  "lapse",
 ]);
 const CANONICAL = new Set(["satisfied", "partial", "missing"]);
 

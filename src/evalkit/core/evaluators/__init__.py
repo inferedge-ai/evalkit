@@ -1,3 +1,4 @@
+from evalkit.core.evaluators import conversation_fidelity as _conversation_fidelity
 from evalkit.core.evaluators import gauges as _gauges
 from evalkit.core.evaluators import presentation as _presentation
 from evalkit.core.evaluators import response_time as _response_time
@@ -20,6 +21,7 @@ __all__ = [
     "execute",
     "gate",
     "neutral_skip",
+    "_conversation_fidelity",
     "_gauges",
     "_presentation",
     "_response_time",

@@ -4,12 +4,13 @@ from types import SimpleNamespace
 import pytest
 
 from evalkit.config import CostMapConfig
-from evalkit.contracts.cases import Case
+from evalkit.contracts.cases import Case, ConversationEvaluators, SimulatorFidelity
 from evalkit.contracts.enums import ExperimentStatus
 from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.blob import tenant_prefix
 from evalkit.core.conversation import simulated, stop_judge
-from evalkit.core.judge import JudgeFailed
+from evalkit.core.evaluators import conversation_fidelity
+from evalkit.core.judge import JudgeFailed, JudgeUsage
 from evalkit.core.runner import ExperimentRequest, NoJudge, resolve_simulator
 from evalkit.store.base import Selection
 from tests.fake_harness import FakeHarness
@@ -243,6 +244,36 @@ async def test_simulated_case_records_the_simulator(
     assert {c["tag"] for c in calls} == {"eval-simulated-user"}
     assert run.session_id is not None
     assert [c["session_id"] for c in calls] == [run.session_id, run.session_id]
+
+
+async def test_simulator_fidelity_flags_a_broken_simulated_user(
+    tmp_path, stub_judges, session_factory, monkeypatch
+):
+    play_user(
+        monkeypatch,
+        simulated.SimulatedReply(message="As a test user, refund me.", stop=None, revealed=[]),
+        simulated.SimulatedReply(message="", stop="done", reason="refund offered", revealed=[]),
+    )
+
+    async def fidelity_judge(cfg, **kwargs):
+        checks = [
+            conversation_fidelity.FidelityCheck(
+                check=check, held=check != "goal_leak", turn=2 if check == "goal_leak" else None
+            )
+            for check in conversation_fidelity.CHECKS
+        ]
+        return conversation_fidelity.FidelityOutput(checks=checks), JudgeUsage()
+
+    monkeypatch.setattr(conversation_fidelity, "call_judge", fidelity_judge)
+    env = await seed_env(session_factory, tmp_path, FakeHarness(conversation="stateless"))
+    case = simulated_case()
+    fidelity = ConversationEvaluators(simulator_fidelity=SimulatorFidelity())
+    evaluators = case.evaluators.model_copy(update={"conversation": fidelity})
+    exp = await simulate(env, case.model_copy(update={"evaluators": evaluators}))
+
+    [detail] = await env.details(exp.id)
+    [row] = [e for e in detail.evaluations if e.name == "simulator_fidelity"]
+    assert (row.value, row.label, row.error) == (0.8, "flag", None)
 
 
 async def test_simulator_failure_invalidates_the_run_with_its_reason(

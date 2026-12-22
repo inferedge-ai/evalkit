@@ -1,5 +1,5 @@
 from evalkit.core.evaluators.base import PASS_THRESHOLD
-from evalkit.core.scorecard import ANSWER_RUBRIC_DIAGNOSTICS
+from evalkit.core.scorecard import ANSWER_RUBRIC_DIAGNOSTICS, NOT_AGENT_SCORES
 
 CHANGE_THRESHOLD = 0.05
 SHOWN_DELTA = 0.005
@@ -110,6 +110,12 @@ def _cases_text(report: dict) -> str:
             f"{count} invalid (evalkit's judge failed playing the user or checking a turn;"
             " not scored, resume the experiment to run them again)"
         )
+    if flagged := report.get("flagged_runs", 0):
+        noun = "conversation" if flagged == 1 else "conversations"
+        parts.append(
+            f"{flagged} {noun} flagged (the simulated user broke its scenario; scores kept,"
+            " read them before trusting them)"
+        )
     return ", ".join(parts)
 
 
@@ -180,6 +186,7 @@ def summary_lines(report: dict, base: dict | None = None) -> list[str]:
             name: score
             for name, score in (case.get("scores") or {}).items()
             if name not in ANSWER_RUBRIC_DIAGNOSTICS
+            and name not in NOT_AGENT_SCORES
             and score is not None
             and score < PASS_THRESHOLD
         }

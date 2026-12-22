@@ -41,6 +41,7 @@ function report(rel: Reliability | null | undefined): Report {
     errored_cases: 0,
     partly_errored_cases: 0,
     invalid_runs: 0,
+    flagged_runs: 0,
     total_runs: 20,
     gauges: [],
     evaluator_columns: [],
