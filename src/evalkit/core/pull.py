@@ -218,6 +218,7 @@ def bundle_files(bundle: RunBundle) -> dict[str, bytes]:
                 "expected": case.expected,
                 "evaluators": case.effective_evaluators,
                 "tags": case.tags,
+                "conversation": case.conversation,
             }
         )
         files[f"{base}/evaluations.json"] = _json(

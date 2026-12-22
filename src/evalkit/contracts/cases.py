@@ -27,6 +27,8 @@ from pydantic import (
     model_validator,
 )
 
+from evalkit.contracts.conversation import MAX_TURNS, ConversationSpec
+
 AnswerRubricType = Literal[
     "factual_retrieval",
     "derived_computation",
@@ -323,6 +325,7 @@ class Case(BaseModel):
     fixtures: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
     expected: dict[str, Any] | None = None
     evaluators: CaseEvaluators = Field(default_factory=CaseEvaluators)
+    conversation: ConversationSpec | None = None
 
 
 class OverlayEvaluators(BaseModel):
@@ -359,6 +362,7 @@ class SuiteDefaults(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
     max_response_time: Annotated[float, Field(gt=0)] | MaxResponseTime | None = None
+    max_turns: Annotated[int, Field(ge=1, le=MAX_TURNS)] | None = None
     agents: list[AgentName] | None = None
 
     @field_validator("input", "tags", mode="before")
@@ -507,7 +511,7 @@ def _check(
 def _apply_defaults(case: Case, defaults: SuiteDefaults) -> Case:
     output = case.evaluators.output
     mrt = defaults.max_response_time
-    if mrt is not None and output.max_response_time is None:
+    if mrt is not None and output.max_response_time is None and case.conversation is None:
         output = output.model_copy(
             update={
                 "max_response_time": mrt
@@ -520,8 +524,22 @@ def _apply_defaults(case: Case, defaults: SuiteDefaults) -> Case:
             "input": {**defaults.input, **case.input},
             "tags": list(dict.fromkeys(defaults.tags + case.tags)),
             "evaluators": case.evaluators.model_copy(update={"output": output}),
+            "conversation": _conversation_with_defaults(case.conversation, defaults),
         }
     )
+
+
+def _conversation_with_defaults(
+    conversation: ConversationSpec | None, defaults: SuiteDefaults
+) -> ConversationSpec | None:
+    if (
+        conversation is None
+        or conversation.user.mode == "golden"
+        or conversation.max_turns is not None
+        or defaults.max_turns is None
+    ):
+        return conversation
+    return conversation.model_copy(update={"max_turns": defaults.max_turns})
 
 
 def _file_problem(path: Path, message: str) -> CaseSchemaError:
@@ -616,6 +634,10 @@ def content_hash(case: Case, files: list[dict[str, str]] | None = None) -> str:
             "evaluators": case.evaluators.as_metadata(),
         },
     }
+    if case.conversation is not None:
+        body["metadata"]["conversation"] = case.conversation.model_dump(
+            mode="json", exclude_defaults=True
+        )
     encoded = json.dumps(body, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:16]
 

@@ -29,11 +29,13 @@ from evalkit.client.summary import summary_lines
 from evalkit.client.sync import git_revision, resolve_dataset, sync_dataset
 from evalkit.config import LocalConfig
 from evalkit.contracts.atif import TrajectoryValidationError, validate_trajectory
+from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import ExperimentStatus, RunStatus, TrajectoryStatus
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.agents import AgentDefinition, explicit
 from evalkit.core.blob import trajectory_key
 from evalkit.core.capabilities import sdk_capabilities
+from evalkit.core.conversation.trajectory_merge import align_turns
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.python_eval import PythonEvaluator
 from evalkit.core.runner import (
@@ -46,7 +48,6 @@ from evalkit.core.runner import (
     check_inputs,
     check_judge_key,
     check_rescore_judge,
-    dropped_cases_text,
     evaluate_experiment,
     judge_key,
     judge_key_for,
@@ -68,7 +69,10 @@ from evalkit.sdk.binding import (
     call_task,
     ignores_model,
     inspect_task,
+    takes_messages,
 )
+from evalkit.sdk.conversation import converse
+from evalkit.sdk.outcome import Outcome
 from evalkit.sdk.tracing import CURRENT_RUN
 from evalkit.store.base import AgentRunRecord, CaseView, Experiment, Selection
 
@@ -96,6 +100,8 @@ class RunResult(BaseModel):
             SDK's trace. The SDK reads the trajectory from that session.
         trajectory: An ATIF document to store as the trajectory, instead of building
             one from spans.
+        ended: On a conversation case, True ends the conversation after this reply;
+            ignored otherwise.
     """
 
     answer: str | None = None
@@ -104,6 +110,7 @@ class RunResult(BaseModel):
     error: str | None = None
     session_id: str | None = None
     trajectory: dict[str, Any] | None = None
+    ended: bool = False
 
 
 class RunSummary(BaseModel):
@@ -144,19 +151,6 @@ class ExperimentResult(BaseModel):
     experiment_id: int | None
     url: str | None
     runs: list[RunSummary]
-
-
-class Outcome(BaseModel):
-    run_id: str
-    started: datetime
-    answer: str | None = None
-    output: dict[str, Any] | None = None
-    model: str | None = None
-    error: str | None = None
-    status: str = "failed"
-    session_id: str | None = None
-    trajectory: dict[str, Any] | None = None
-    wall_ms: int = 0
 
 
 def _config_search_starts() -> list[Path]:
@@ -203,7 +197,7 @@ def _coerce(result: Any) -> RunResult:
 
 
 def _root_attributes(
-    run_id: str, exp_id: int | None, case: CaseView, repetition: int
+    run_id: str, exp_id: int | None, case: CaseView, repetition: int, turn: int | None
 ) -> dict[str, Any]:
     attributes: dict[str, Any] = {
         "session.id": run_id,
@@ -212,6 +206,8 @@ def _root_attributes(
     }
     if exp_id is not None:
         attributes["evalkit.experiment_id"] = exp_id
+    if turn is not None:
+        attributes["evalkit.turn"] = turn
     return attributes
 
 
@@ -238,19 +234,26 @@ async def call_task_traced(
     exp_id: int | None,
     model: str | None,
     provider: Any,
+    messages: list[dict[str, str]] | None = None,
+    turn: int | None = None,
+    session: str | None = None,
 ) -> Outcome:
-    run_id = str(uuid.uuid4())
+    run_id = session or str(uuid.uuid4())
     clock = time.monotonic()
-    metadata = {
+    metadata: dict[str, Any] = {
         "session_id": run_id,
         "experiment_id": exp_id,
         "case_id": case.case_id,
         "repetition": repetition,
         "tags": case.split_tags,
     }
+    if turn is not None:
+        metadata["turn"] = turn
     files = await _fixtures(blob, case)
-    args, kwargs = arguments(spec, input=case.input, files=files, model=model, metadata=metadata)
-    attributes = _root_attributes(run_id, exp_id, case, repetition)
+    args, kwargs = arguments(
+        spec, input=case.input, files=files, model=model, metadata=metadata, messages=messages
+    )
+    attributes = _root_attributes(run_id, exp_id, case, repetition, turn)
     tracer = provider.get_tracer("evalkit.sdk")
     outcome = Outcome(run_id=run_id, started=datetime.now(UTC))
     token = CURRENT_RUN.set(attributes)
@@ -259,6 +262,8 @@ async def call_task_traced(
         with tracer.start_as_current_span(ROOT_SPAN_NAME, context=Context()) as span:
             recording = span.is_recording()
             if recording:
+                outcome.span_id = format(span.get_span_context().span_id, "016x")
+                outcome.started = _span_start(span) or outcome.started
                 span.set_attributes(
                     {
                         **attributes,
@@ -300,6 +305,65 @@ async def call_task_traced(
     return outcome
 
 
+async def run_case(
+    task: Task,
+    spec: TaskSpec,
+    *,
+    blob: HttpBlobStore,
+    case: CaseView,
+    repetition: int,
+    exp_id: int | None,
+    model: str | None,
+    provider: Any,
+) -> Outcome:
+    if case.conversation is None:
+        return await call_task_traced(
+            task,
+            spec,
+            blob=blob,
+            case=case,
+            repetition=repetition,
+            exp_id=exp_id,
+            model=model,
+            provider=provider,
+        )
+    session = str(uuid.uuid4())
+
+    async def turn(messages: list[dict[str, str]], number: int) -> Outcome:
+        return await call_task_traced(
+            task,
+            spec,
+            blob=blob,
+            case=case,
+            repetition=repetition,
+            exp_id=exp_id,
+            model=model,
+            provider=provider,
+            messages=messages,
+            turn=number,
+            session=session,
+        )
+
+    conversation = ConversationSpec.model_validate(case.conversation)
+    return await converse(
+        turn, conversation, case.input, session=session, started=datetime.now(UTC)
+    )
+
+
+def check_conversation_task(spec: TaskSpec, cases: Sequence[CaseView]) -> None:
+    chats = sorted(case.case_id for case in cases if case.conversation is not None)
+    if chats and not takes_messages(spec):
+        raise TypeError(
+            f"conversation case(s) {', '.join(chats)} need a task with a `messages` parameter: "
+            "evalkit passes the conversation so far as a list of {role, content} dicts"
+        )
+
+
+def _span_start(span: Any) -> datetime | None:
+    start = getattr(span, "start_time", None)
+    return None if start is None else datetime.fromtimestamp(start / 1e9, UTC)
+
+
 def _apply(outcome: Outcome, result: RunResult) -> None:
     if result.answer is None and result.output is None and result.error is None:
         outcome.error = (
@@ -314,6 +378,7 @@ def _apply(outcome: Outcome, result: RunResult) -> None:
     outcome.status = "completed" if has_result else "failed"
     outcome.session_id = result.session_id
     outcome.trajectory = result.trajectory
+    outcome.ended = result.ended
 
 
 async def settle_and_record(
@@ -374,6 +439,8 @@ async def settle_and_record(
     metrics: dict[str, Any] = {}
     if trajectory_doc is not None:
         trajectory = validate_trajectory(trajectory_doc)
+        if outcome.turn_marks and outcome.trajectory is None:
+            trajectory = align_turns(trajectory, outcome.turn_marks)
         backfill_step_costs(trajectory, load_cost_map(deps.cfg.cost_map), model or outcome.model)
         if status == "partial":
             trajectory.extra = {**(trajectory.extra or {}), "trajectory_status": status}
@@ -385,6 +452,8 @@ async def settle_and_record(
             exclude_none=True
         )
     metrics.setdefault("duration_ms", outcome.wall_ms)
+    if outcome.conversation is not None:
+        metrics["conversation"] = outcome.conversation
     await deps.store.record_run(
         exp.id,
         case.case_id,
@@ -521,6 +590,7 @@ async def _dry_run(
     cases = await store.cases_for(slug(dataset_ref), selection, agent=slug(agent_ref))
     check_inputs(slug(agent_ref), sdk_capabilities(definition), cases)
     cases = cases[:count]
+    check_conversation_task(spec, cases)
     blob = HttpBlobStore(api, None)
     deps = RunnerDeps(
         cfg=local,
@@ -537,7 +607,7 @@ async def _dry_run(
         progress(f"trajectories: imported from {settings.trace_source}, project {settings.project}")
     summaries: list[RunSummary] = []
     for case in cases:
-        outcome = await call_task_traced(
+        outcome = await run_case(
             task,
             spec,
             blob=blob,
@@ -685,6 +755,7 @@ async def arun_experiment(
                 _selection(case_ids, tags),
                 agent=slug(agent_ref),
             )
+            check_conversation_task(spec, selected)
             judge_key_for(judge, judge.api_key if judge else None, selected)
             revision = git_revision(on_disk) if on_disk is not None and on_disk.is_dir() else None
             exp, dropped = await store.start_experiment(
@@ -703,8 +774,8 @@ async def arun_experiment(
                     trajectory_wait_seconds=trajectory_wait_seconds,
                 )
             )
-            if dropped:
-                progress(dropped_cases_text(dropped))
+            for line in dropped.lines():
+                progress(line)
         else:
             exp = await store.transition(resume, ExperimentStatus.RUNNING, holder)
         progress(f"experiment {exp.id}")
@@ -725,6 +796,7 @@ async def arun_experiment(
             judge_api_key=judge.api_key if judge else None,
         )
         cases = {case.case_id: case for case in await store.pinned_cases(exp.id)}
+        check_conversation_task(spec, list(cases.values()))
         for line in await missing_local_keys(deps, definition, cases.values()):
             progress(line)
         judge_key(deps, exp.config.judge, cases.values())
@@ -734,7 +806,7 @@ async def arun_experiment(
 
         async def one(case: CaseView, repetition: int) -> None:
             async with slots:
-                outcome = await call_task_traced(
+                outcome = await run_case(
                     task,
                     spec,
                     blob=blob,

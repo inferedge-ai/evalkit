@@ -186,6 +186,11 @@ def incoming_case(
         path_tags=[tag for tag in dict.fromkeys(extra_tags) if tag not in case.tags],
         source=source,
         files=files,
+        conversation=(
+            case.conversation.model_dump(mode="json", exclude_defaults=True)
+            if case.conversation is not None
+            else None
+        ),
     )
 
 

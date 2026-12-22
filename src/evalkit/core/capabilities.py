@@ -26,6 +26,10 @@ def sdk_capabilities(agent: AgentDefinition) -> Capabilities:
     )
 
 
+def supports_conversation(caps: Capabilities) -> bool:
+    return caps.contract_version == SDK_CONTRACT_VERSION
+
+
 def traced_capabilities(caps: Capabilities, agent: AgentDefinition) -> Capabilities:
     if not agent.is_otel:
         return caps

@@ -362,7 +362,12 @@ async def create_experiment(
         raise HTTPException(status_code=502, detail=f"could not start experiment: {exc}") from exc
     if server_driven:
         _track(request, exp.id, holder, f"run:{exp.id}", run_experiment(run_deps, exp.id, holder))
-    return {**exp.model_dump(mode="json"), "dropped_cases": dropped, "warnings": warnings}
+    return {
+        **exp.model_dump(mode="json"),
+        "dropped_cases": list(dropped.files),
+        "dropped_conversation_cases": list(dropped.conversations),
+        "warnings": warnings,
+    }
 
 
 async def with_progress(session: AsyncSession, experiments: list[Experiment]) -> list[dict]:

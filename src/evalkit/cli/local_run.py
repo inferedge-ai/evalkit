@@ -25,7 +25,6 @@ from evalkit.core.runner import (
     ExperimentRequest,
     RunnerDeps,
     check_judge_key,
-    dropped_cases_text,
     harness_capabilities,
     missing_local_keys,
     rescore_experiment,
@@ -116,8 +115,8 @@ async def run_local(
                     holder=holder,
                 )
             )
-            if dropped:
-                progress(dropped_cases_text(dropped))
+            for line in dropped.lines():
+                progress(line)
         else:
             await check_judge_key(store, resume, judge_api_key)
             exp = await store.transition(resume, ExperimentStatus.RUNNING, holder)

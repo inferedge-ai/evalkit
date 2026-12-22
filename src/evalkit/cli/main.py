@@ -39,6 +39,7 @@ from evalkit.cli.update import run_update
 from evalkit.client import connection, links, oidc
 from evalkit.client.agents import definition_of
 from evalkit.client.api import ApiRequestError, VersionMismatch, encode
+from evalkit.client.store import dropped_cases
 from evalkit.client.summary import summary_lines
 from evalkit.client.sync import (
     ResolvedPath,
@@ -63,7 +64,7 @@ from evalkit.core.judge import configure_litellm
 from evalkit.core.lint import fixture_findings
 from evalkit.core.lint import lint as lint_cases
 from evalkit.core.review import CaseState
-from evalkit.core.runner import EVALUATION_CONCURRENCY, ScoringFailed, dropped_cases_text
+from evalkit.core.runner import EVALUATION_CONCURRENCY, ScoringFailed
 from evalkit.core.workspace import Reference, parse_reference, slug
 from evalkit.credentials import MissingCredential
 from evalkit.paths import contracts_root, docs_root, skills_root
@@ -772,9 +773,9 @@ class _Progress:
         typer.echo(line)
 
 
-def _warn_dropped(dropped: list[str]) -> None:
-    if dropped:
-        typer.secho(dropped_cases_text(dropped), fg="yellow")
+def _warn_dropped(created: dict) -> None:
+    for line in dropped_cases(created).lines():
+        typer.secho(line, fg="yellow")
 
 
 def _run_on_server(
@@ -806,7 +807,7 @@ def _run_on_server(
         }
         created = client.post("/api/experiments", json=payload).json()
         exp_id = int(created["id"])
-        _warn_dropped(created.get("dropped_cases") or [])
+        _warn_dropped(created)
     typer.echo(f"experiment {exp_id}")
     _echo_experiment_link(exp_id)
     last = None

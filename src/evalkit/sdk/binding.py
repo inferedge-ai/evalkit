@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-ALLOWED = ("input", "files", "model", "metadata")
+ALLOWED = ("input", "messages", "files", "model", "metadata")
 
 
 class Fixture(BaseModel):
@@ -48,12 +48,35 @@ def inspect_task(task: Callable[..., Any]) -> TaskSpec:
 
 
 def arguments(
-    spec: TaskSpec, *, input: dict, files: list[Fixture], model: str | None, metadata: dict
+    spec: TaskSpec,
+    *,
+    input: dict,
+    files: list[Fixture],
+    model: str | None,
+    metadata: dict,
+    messages: list[dict[str, str]] | None = None,
 ) -> tuple[list[Any], dict[str, Any]]:
     if spec.shortcut:
         return [input], {}
-    values = {"input": input, "files": files, "model": model, "metadata": metadata}
+    values = {
+        "input": input,
+        "messages": single_turn_messages(input) if messages is None else messages,
+        "files": files,
+        "model": model,
+        "metadata": metadata,
+    }
     return [], {name: values[name] for name in spec.params}
+
+
+def single_turn_messages(input: dict) -> list[dict[str, str]]:
+    question = input.get("question")
+    if isinstance(question, str):
+        return [{"role": "user", "content": question}]
+    return []
+
+
+def takes_messages(spec: TaskSpec) -> bool:
+    return not spec.shortcut and "messages" in spec.params
 
 
 async def call_task(task: Callable[..., Any], args: list[Any], kwargs: dict[str, Any]) -> Any:

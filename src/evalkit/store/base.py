@@ -65,6 +65,7 @@ class CaseView(BaseModel):
     source: str | None = None
     files: list[CaseFile] = Field(default_factory=list)
     review_state: str | None = None
+    conversation: dict[str, Any] | None = None
 
 
 class DatasetSyncView(BaseModel):
@@ -129,6 +130,7 @@ class IncomingCase(BaseModel):
     path_tags: list[str] = Field(default_factory=list)
     source: str | None = None
     files: list[CaseFile] = Field(default_factory=list)
+    conversation: dict[str, Any] | None = None
 
 
 class IncomingOverlay(BaseModel):

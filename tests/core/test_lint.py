@@ -1,6 +1,8 @@
 import hashlib
 
-from evalkit.contracts.cases import Case, FixtureEntry, Overlay
+import pytest
+
+from evalkit.contracts.cases import Case, FixtureEntry, Overlay, load_cases_from_yaml
 from evalkit.contracts.harness import DEFAULT_INPUT_SCHEMA
 from evalkit.core.lint import fixture_findings, has_errors, lint
 
@@ -208,3 +210,82 @@ def test_overlay_with_only_tool_trajectory_evaluators_lints_clean():
         }
     )
     assert run_lint(overlays=[overlay], other={"case-1": "finance"}) == []
+
+
+def chat_case(conversation: dict | None = None, **overrides) -> Case:
+    data = {
+        "id": "chat-1",
+        "input": {"question": "Hi, my order arrived broken."},
+        "conversation": conversation
+        or {"user": {"mode": "scripted", "turns": ["It is 123."]}, "max_turns": 2},
+    }
+    data.update(overrides)
+    return Case.model_validate(data)
+
+
+def test_a_clean_conversation_case_has_no_findings():
+    assert run_lint([chat_case()]) == []
+
+
+def test_existing_cases_get_no_conversation_findings():
+    assert not [f for f in run_lint([make_case()]) if "CONVERSATION" in f.code]
+
+
+def test_conversation_needs_a_question():
+    findings = run_lint([chat_case(input={"prompt": "Hi"})])
+    assert "E-CONVERSATION-QUESTION" in codes(findings) and has_errors(findings)
+
+
+@pytest.mark.parametrize("question", [None, "", "   ", 42])
+def test_conversation_needs_a_text_question(question):
+    findings = run_lint([chat_case(input={"question": question})])
+    assert "E-CONVERSATION-QUESTION" in codes(findings)
+
+
+def test_conversation_refuses_turns_in_the_input_but_not_other_keys():
+    findings = run_lint([chat_case(input={"question": "Hi", "turns": ["a"]})])
+    assert "E-CONVERSATION-INPUT-TURNS" in codes(findings)
+    assert run_lint([chat_case(input={"question": "Hi", "messages": []})]) == []
+
+
+def test_conversation_refuses_max_response_time():
+    case = chat_case(evaluators={"output": {"max_response_time": {"max_seconds": 30}}})
+    assert codes(run_lint([case])) == ["E-CONVERSATION-MAX-RESPONSE-TIME"]
+
+
+def test_a_one_turn_script_warns():
+    findings = run_lint([chat_case({"user": {"mode": "scripted"}})])
+    assert codes(findings) == ["W-CONVERSATION-ONE-TURN"] and not has_errors(findings)
+
+
+def test_a_script_cut_short_by_max_turns_warns():
+    spec = {"user": {"mode": "scripted", "turns": ["a", "b"]}, "max_turns": 2}
+    assert codes(run_lint([chat_case(spec)])) == ["W-CONVERSATION-TRUNCATED"]
+
+
+def test_a_suite_max_turns_that_cuts_a_script_warns(tmp_path):
+    p = tmp_path / "cases.yaml"
+    p.write_text(
+        "defaults: {max_turns: 2}\ncases:\n- id: s\n  input: {question: q}\n"
+        "  conversation: {user: {mode: scripted, turns: [a, b]}}\n"
+    )
+    cases, _ = load_cases_from_yaml(p)
+    assert codes(run_lint(cases)) == ["W-CONVERSATION-TRUNCATED"]
+
+
+def test_jargon_in_golden_history_is_flagged():
+    spec = {
+        "user": {"mode": "golden"},
+        "history": [
+            {"role": "user", "content": "run get_order(123) please"},
+            {"role": "assistant", "content": "done via get_order(123)"},
+        ],
+    }
+    assert codes(run_lint([chat_case(spec)])) == ["W-JARGON"]
+
+
+def test_jargon_in_scripted_turns_is_flagged():
+    case = chat_case(
+        {"user": {"mode": "scripted", "turns": ["call get_order(123)"]}, "max_turns": 2}
+    )
+    assert codes(run_lint([case])) == ["W-JARGON"]

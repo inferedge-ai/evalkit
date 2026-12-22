@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from evalkit.contracts.conversation import ConversationSpec, UserMode
+from evalkit.core.conversation.transport import Message, TurnReply
+
+MAX_MESSAGE_CHARS = 20_000
+
+EndedBy = Literal[
+    "user_done", "script_end", "max_turns", "agent_ended", "timeout", "error", "cancelled"
+]
+
+
+class ConversationRecord(BaseModel):
+    """What a conversation run stores under `metrics.conversation`.
+
+    Scorers read the user and assistant text from `messages` only. The first `history_len`
+    messages are golden history, not written by the agent.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    turns: int
+    max_turns: int
+    ended_by: EndedBy
+    reason: str | None = None
+    mode: UserMode
+    history_len: int = 0
+    turn_run_ids: list[str | None] = []
+    session_id: str | None = None
+    messages: list[Message]
+    simulator: dict | None = None
+    stop_judge: dict | None = None
+    truncated: bool = False
+
+
+def _capped(message: Message) -> Message:
+    if len(message.content) <= MAX_MESSAGE_CHARS:
+        return message
+    return message.model_copy(update={"content": message.content[:MAX_MESSAGE_CHARS]})
+
+
+@dataclass
+class ConversationState:
+    """Owned by the caller, so a cancelled run keeps its partial conversation."""
+
+    messages: list[Message] = field(default_factory=list)
+    replies: list[TurnReply] = field(default_factory=list)
+    run_ids: list[str | None] = field(default_factory=list)
+
+
+def turn_limit(spec: ConversationSpec) -> int:
+    if spec.user.mode == "golden":
+        return 1
+    script = 1 + len(spec.user.turns)
+    return min(spec.max_turns or script, script)
+
+
+def conversation_record(
+    spec: ConversationSpec,
+    state: ConversationState,
+    *,
+    ended_by: EndedBy,
+    session_id: str | None,
+    reason: str | None = None,
+) -> ConversationRecord:
+    history_len = len(spec.history)
+    sent = state.messages[history_len:]
+    capped = [_capped(message) for message in state.messages]
+    return ConversationRecord(
+        turns=sum(1 for message in sent if message.role == "user"),
+        max_turns=turn_limit(spec),
+        ended_by=ended_by,
+        reason=reason,
+        mode=spec.user.mode,
+        history_len=history_len,
+        turn_run_ids=list(state.run_ids),
+        session_id=session_id,
+        messages=capped,
+        truncated=any(a is not b for a, b in zip(capped, state.messages, strict=True)),
+    )

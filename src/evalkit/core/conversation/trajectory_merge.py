@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import UTC, datetime
+
+from pydantic import BaseModel, ConfigDict
+
+from evalkit.contracts.atif import FinalMetrics, Step, Trajectory
+from evalkit.contracts.enums import TrajectoryStatus
+
+SCHEMA_VERSION = "ATIF-v1.8"
+_SUMMED = (
+    "total_prompt_tokens",
+    "total_completion_tokens",
+    "total_cached_tokens",
+    "total_cost_usd",
+)
+
+
+class TurnMark(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    started: datetime
+    user: str
+
+
+class TurnTrajectory(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    turn: int
+    run_id: str | None
+    user: str
+    answer: str | None
+    trajectory: Trajectory | None
+    note: str | None = None
+
+
+def merge_turns(
+    turns: Sequence[TurnTrajectory], session_id: str | None
+) -> tuple[Trajectory, TrajectoryStatus, str | None]:
+    steps: list[Step] = []
+    boundaries: list[dict] = []
+    for turn in turns:
+        boundaries.append(
+            {"turn": turn.turn, "run_id": turn.run_id, "first_step_id": len(steps) + 1}
+        )
+        steps.extend(_turn_steps(turn))
+    renumbered = [step.model_copy(update={"step_id": i}) for i, step in enumerate(steps, 1)]
+    present = [turn.trajectory for turn in turns if turn.trajectory is not None]
+    missing = [turn for turn in turns if turn.trajectory is None]
+    first = present[0] if present else None
+    subagents = [sub for t in present for sub in t.subagent_trajectories or []]
+    merged = Trajectory(
+        schema_version=first.schema_version if first else SCHEMA_VERSION,
+        session_id=session_id,
+        agent=first.agent if first else None,
+        steps=renumbered,
+        final_metrics=_summed_metrics(present, len(renumbered)) if not missing else None,
+        subagent_trajectories=subagents or None,
+        extra={**((first.extra or {}) if first else {}), "conversation_turns": boundaries},
+    )
+    return merged, *_status(turns, missing)
+
+
+def align_turns(trajectory: Trajectory, marks: Sequence[TurnMark]) -> Trajectory:
+    """For a conversation read from one session's spans. The converter drops a user message
+    whose text it has already seen, so a turn missing its message gets it back here."""
+    if all(_stamp(step.timestamp) is None for step in trajectory.steps):
+        return trajectory
+    steps: list[Step] = []
+    boundaries: list[dict] = []
+    for n, (mark, window) in enumerate(zip(marks, _windows(trajectory.steps, marks), strict=True)):
+        boundaries.append({"turn": n + 1, "run_id": None, "first_step_id": len(steps) + 1})
+        steps.extend(_with_user(window, mark.user))
+    renumbered = [step.model_copy(update={"step_id": i}) for i, step in enumerate(steps, 1)]
+    extra = {**(trajectory.extra or {}), "conversation_turns": boundaries}
+    return trajectory.model_copy(update={"steps": renumbered, "extra": extra})
+
+
+def _windows(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[list[Step]]:
+    starts = [_to_millisecond(mark.started) for mark in marks]
+    owner = len(starts) - 1
+    owners: list[int] = []
+    for step in reversed(steps):
+        stamp = _stamp(step.timestamp)
+        if stamp is not None:
+            owner = max((i for i, start in enumerate(starts) if start <= stamp), default=0)
+        owners.append(owner)
+    windows: list[list[Step]] = [[] for _ in starts]
+    for step, index in zip(steps, reversed(owners), strict=True):
+        windows[index].append(step)
+    return windows
+
+
+def _to_millisecond(moment: datetime) -> datetime:
+    return moment.replace(microsecond=moment.microsecond // 1000 * 1000)
+
+
+def _stamp(timestamp: str | None) -> datetime | None:
+    if timestamp is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _turn_steps(turn: TurnTrajectory) -> list[Step]:
+    if turn.trajectory is None:
+        user = Step(step_id=0, source="user", message=turn.user)
+        if turn.answer is None:
+            return [user]
+        return [user, Step(step_id=0, source="agent", message=turn.answer)]
+    return _with_user(turn.trajectory.steps, turn.user)
+
+
+def _with_user(own: Sequence[Step], text: str) -> list[Step]:
+    if any(step.source == "user" and step.message == text for step in own):
+        return list(own)
+    user = Step(step_id=0, source="user", message=text)
+    first_agent = next((i for i, step in enumerate(own) if step.source == "agent"), len(own))
+    return [*own[:first_agent], user, *own[first_agent:]]
+
+
+def _summed_metrics(present: Sequence[Trajectory], step_count: int) -> FinalMetrics | None:
+    metrics = [t.final_metrics for t in present]
+    if not metrics or any(m is None for m in metrics):
+        return None
+    totals: dict[str, float | int | None] = {}
+    for name in _SUMMED:
+        values = [getattr(m, name) for m in metrics if getattr(m, name) is not None]
+        totals[name] = sum(values) if values else None
+    return FinalMetrics.model_validate({**totals, "total_steps": step_count})
+
+
+def _status(
+    turns: Sequence[TurnTrajectory], missing: Sequence[TurnTrajectory]
+) -> tuple[TrajectoryStatus, str | None]:
+    if not missing:
+        return TrajectoryStatus.VALID, None
+    names = ", ".join(str(turn.turn) for turn in missing)
+    plural = "turns" if len(missing) > 1 else "turn"
+    note = f"{plural} {names} {'have' if len(missing) > 1 else 'has'} no trajectory"
+    if len(missing) == len(turns):
+        return TrajectoryStatus.UNAVAILABLE, note
+    return TrajectoryStatus.PARTIAL, note

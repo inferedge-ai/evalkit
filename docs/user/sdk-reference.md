@@ -302,6 +302,7 @@ class RunResult:
     error: str | None = None
     session_id: str | None = None
     trajectory: dict[str, Any] | None = None
+    ended: bool = False
 ```
 
 What a task can return instead of a plain answer.
@@ -314,6 +315,7 @@ What a task can return instead of a plain answer.
 - `error` (`str | None`): An error message. With no answer and no output the run is recorded as failed and gets no score; with one, the run is scored and keeps the message.
 - `session_id` (`str | None`): The agent's own session id, when its spans do not continue the SDK's trace. The SDK reads the trajectory from that session.
 - `trajectory` (`dict[str, Any] | None`): An ATIF document to store as the trajectory, instead of building one from spans.
+- `ended` (`bool`): On a conversation case, True ends the conversation after this reply; ignored otherwise.
 
 ### Fixture
 
