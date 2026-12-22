@@ -120,6 +120,28 @@ class JudgeSettings(BaseModel):
         return data
 
 
+class SimulatorSettings(BaseModel):
+    """How the simulated user of a conversation case is played; exported from
+    `evalkit.sdk` as `Simulator`.
+
+    The simulated user calls the experiment's judge endpoint. Every field left unset
+    takes the judge's value, `seed` included when the judge's sampling parameters
+    set one.
+
+    Attributes:
+        model: The model that plays the user, as the judge's endpoint knows it.
+        temperature: The sampling temperature of the simulated user's replies,
+            from 0 to 2.
+        seed: Passed to the model as `seed`, for models that take one; 0 or more.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    model: str | None = Field(default=None, min_length=1)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    seed: int | None = Field(default=None, ge=0)
+
+
 DEFAULT_APP_RUNS_CRON = "*/5 * * * *"
 MAX_APP_RUNS_PER_PASS = 1000
 

@@ -44,7 +44,7 @@
   `conversation.user.turns`, capped by `max_turns` or the suite's
   `defaults.max_turns`) or `golden` (a fixed `conversation.history`, then
   the agent answers `input.question` once). `evalkit lint` checks conversation cases
-  (`E-CONVERSATION-*`, `W-CONVERSATION-*`). SDK runs hold the
+  (`E-CONVERSATION-*`, `W-CONVERSATION-*`, `W-SIM-NO-STOP`). SDK runs hold the
   conversation: the task gets the conversation so far in a new `messages`
   parameter and `metadata["turn"]`, every call shares one session id, a
   `RunResult(ended=True)` ends the conversation, and the run stores it under
@@ -66,6 +66,28 @@
   runs; harness runs skip them and list them in
   `dropped_golden_conversation_cases`. When nothing is left to run, the 400
   names each reason with the same lines.
+
+- **Evaluators:** Conversation cases take two more user modes: `simulated`
+  (an LLM plays the user after `input.question`) and `hybrid` (it takes over
+  after the scripted `conversation.user.turns`). The user's hidden scenario
+  is `conversation.user.goal` (required), `persona`, `known`, `unknown`,
+  `constraints` and `difficulty`; `conversation.success_condition` says when
+  the user is done. Both modes need `max_turns`, on the case or from
+  `defaults.max_turns`; `scripted` and `golden` cases refuse the new fields.
+  The simulated user calls the experiment's judge; `evalkit run
+  --simulator-model/--simulator-temperature/--simulator-seed`,
+  `run_experiment(simulator=Simulator(...))` and `simulator` on
+  `POST /api/experiments` play it with other settings, for a new experiment
+  only. A dataset with simulated or hybrid cases needs a judge, and a
+  local or SDK run of one needs a judge you bring: with a provider judge the
+  server answers 400. Each run stores what the simulated user cost under
+  `metrics.conversation.simulator` (model, prompt hash, calls, retries,
+  tokens, `cost_usd`), and the new gauge `gauge_simulator_cost_usd` reads it.
+  A conversation ends with `ended_by` `user_done`, `transfer` or
+  `out_of_scope` when the simulated user stops it. When the simulated user
+  breaks its rules twice in a row or the judge call fails, the run fails with
+  "simulated user failed: …" and `ended_by` `simulator_error`. A dry run
+  (`run_experiment(dry_run=True)`) skips simulated and hybrid cases.
 
 - **Server:** The Harness API takes conversations. A harness that declares
   `accepts.conversation` gets each user turn as its own `POST /runs` with

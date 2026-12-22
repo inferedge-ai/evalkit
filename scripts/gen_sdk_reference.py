@@ -30,6 +30,7 @@ SECTIONS = [
             "RunResult",
             "Fixture",
             "Judge",
+            "Simulator",
             "ExperimentResult",
             "RunSummary",
         ],

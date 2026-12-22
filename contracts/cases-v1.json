@@ -130,8 +130,22 @@
             }
           ],
           "default": null,
-          "description": "The most user messages evalkit sends, input.question included.",
+          "description": "The most user messages evalkit sends, input.question included. Required in simulated and hybrid modes, on the case or in the suite's defaults.max_turns.",
           "title": "Max Turns"
+        },
+        "success_condition": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Simulated and hybrid modes: when the conversation is over from the user's side.",
+          "title": "Success Condition"
         }
       },
       "required": [
@@ -677,7 +691,7 @@
       "additionalProperties": false,
       "properties": {
         "mode": {
-          "description": "Who plays the user. scripted: evalkit sends input.question, then each of `turns`. golden: the agent answers input.question once, after the fixed `history`. simulated and hybrid are not accepted yet.",
+          "description": "Who plays the user. scripted: evalkit sends input.question, then each of `turns`. golden: the agent answers input.question once, after the fixed `history`. simulated: after input.question, an LLM plays the user from the scenario fields. hybrid: evalkit sends input.question and `turns`, then the LLM takes over.",
           "enum": [
             "scripted",
             "golden",
@@ -688,13 +702,81 @@
           "type": "string"
         },
         "turns": {
-          "description": "Scripted mode: the user's messages after input.question, in order.",
+          "description": "Scripted and hybrid modes: the user's messages after input.question, in order.",
           "items": {
             "minLength": 1,
             "type": "string"
           },
           "title": "Turns",
           "type": "array"
+        },
+        "persona": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Simulated and hybrid modes: who the user is and how they talk.",
+          "title": "Persona"
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Simulated and hybrid modes: what the user wants from the conversation. Required in those modes; the user never pastes it verbatim.",
+          "title": "Goal"
+        },
+        "known": {
+          "description": "Simulated and hybrid modes: facts the user can give when asked, keyed by a snake_case name, at most one new fact per message.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "title": "Known",
+          "type": "object"
+        },
+        "unknown": {
+          "description": "Simulated and hybrid modes: things the user does not know and answers \"I don't know\" to.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Unknown",
+          "type": "array"
+        },
+        "constraints": {
+          "description": "Simulated and hybrid modes: rules the user holds to throughout.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Constraints",
+          "type": "array"
+        },
+        "difficulty": {
+          "default": "normal",
+          "description": "Simulated and hybrid modes: how terse the user is and how much they push back.",
+          "enum": [
+            "cooperative",
+            "normal",
+            "hard"
+          ],
+          "title": "Difficulty",
+          "type": "string"
         }
       },
       "required": [

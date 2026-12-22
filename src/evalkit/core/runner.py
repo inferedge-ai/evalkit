@@ -45,7 +45,7 @@ from evalkit.contracts.harness import (
     RunMetadata,
     input_errors,
 )
-from evalkit.contracts.settings import JudgeSettings
+from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.agent_runs import build_agent_run, shorten_title, store_trajectory
 from evalkit.core.agents import AgentDefinition, AgentLookup, explicit
 from evalkit.core.blob import (
@@ -60,6 +60,7 @@ from evalkit.core.capabilities import (
     traced_capabilities,
 )
 from evalkit.core.conversation.harness_run import converse_on_harness
+from evalkit.core.conversation.simulated import SimulatorSetup
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.custom_eval import EvalError, score_with_custom_evaluator
 from evalkit.core.errors import error_text
@@ -94,6 +95,7 @@ from evalkit.core.server_evaluators import (
     judging_extension_evaluators,
     needs_judge,
     resolve_location,
+    simulates,
 )
 from evalkit.core.traces.poll import HARNESS_HINT, TASK_HINT, choose_poll_budget, poll_trajectory
 from evalkit.core.traces.sessions import SessionReader
@@ -150,6 +152,7 @@ class ExperimentRequest(BaseModel):
     evalkit_version: str | None = None
     code_evaluators: list[str] | None = None
     judge: JudgeSettings | None = None
+    simulator: SimulatorSettings | None = None
     holder: str | None = None
     trajectory_wait_seconds: int | None = None
     evaluation_concurrency: int | None = Field(default=None, ge=1)
@@ -237,14 +240,24 @@ class MissingJudgeKey(ValueError):
 class NoJudge(ValueError):
     def __init__(self) -> None:
         super().__init__(
-            "no judge: a selected case uses a judge-using evaluator and the server has no "
-            "default judge; pass a judge, or an admin sets one with evalkit judge-default set"
+            "no judge: a selected case uses a judge-using evaluator or a simulated user, and "
+            "the server has no default judge; pass a judge, or an admin sets one with "
+            "evalkit judge-default set"
         )
 
 
 class NeedsServerJudge(ValueError):
     def __init__(self, evaluator: str):
         super().__init__(NEEDS_SERVER_JUDGE.format(name=evaluator))
+
+
+class NeedsOwnSimulatorJudge(ValueError):
+    def __init__(self) -> None:
+        super().__init__(
+            "this dataset has simulated-user cases; a run your machine drives plays the user "
+            "with a judge you bring: pass --judge-base-url and --judge-api-key-env, or "
+            "Judge(base_url=..., api_key=...)"
+        )
 
 
 class NothingRunnable(ValueError):
@@ -353,10 +366,11 @@ async def _drive_one(
     case: CaseView,
     repetition: int,
     model: str | None,
+    simulator: SimulatorSetup | None = None,
 ) -> DrivenRun:
     if case.conversation is not None:
         return await _drive_conversation(
-            deps, exp, client, caps, case, repetition, model, case.conversation
+            deps, exp, client, caps, case, repetition, model, case.conversation, simulator
         )
     started = datetime.now(UTC)
     clock = time.monotonic()
@@ -423,6 +437,7 @@ async def _drive_conversation(
     repetition: int,
     model: str | None,
     conversation: dict,
+    simulator: SimulatorSetup | None,
 ) -> DrivenRun:
     started = datetime.now(UTC)
     file_refs = (
@@ -445,6 +460,7 @@ async def _drive_conversation(
             metadata=RunMetadata(
                 experiment_id=str(exp.id), case_id=case.case_id, repetition=repetition
             ),
+            simulator=simulator,
         )
     return DrivenRun(
         case=case,
@@ -638,6 +654,7 @@ async def prepare_experiment(
     holder: str,
     revision: GitRevision | None = None,
     extension_evaluators: Mapping[str, PythonEvaluator] = NO_EXTENSION_EVALUATORS,
+    server_driven: bool = False,
 ) -> tuple[Experiment, DroppedCases]:
     model = req.model
     if model is not None and not caps.accepts.model_override:
@@ -653,7 +670,7 @@ async def prepare_experiment(
         raise NothingRunnable(dataset.ref, dropped)
     check_inputs(req.agent, caps, cases)
     shadowed = set(remote_evaluators) | set(req.code_evaluators or [])
-    if judge is None and needs_judge(cases, extension_evaluators, shadowed):
+    if judge is None and (needs_judge(cases, extension_evaluators, shadowed) or simulates(cases)):
         raise NoJudge()
     if judge is not None and judge.provider is None:
         judging = [
@@ -663,9 +680,12 @@ async def prepare_experiment(
         ]
         if judging:
             raise NeedsServerJudge(judging[0])
+    if judge is not None and judge.provider is not None and not server_driven and simulates(cases):
+        raise NeedsOwnSimulatorJudge()
     config = ExperimentConfig(
         model=model,
         judge=judge,
+        simulator=req.simulator,
         selection=req.selection,
         revision=req.cases or revision,
         snapshot=ExperimentSnapshot(
@@ -744,7 +764,8 @@ async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str | None = N
     model = exp.config.model
     try:
         cases = {case.case_id: case for case in await deps.store.pinned_cases(exp_id)}
-        judge_key(deps, exp.config.judge, cases.values())
+        judge_key(deps, exp.config.judge, cases.values(), plays_user=True)
+        simulator = resolve_simulator(deps, exp, cases.values())
         limit = agent.settings.max_concurrent_runs
         if caps.limits.max_concurrent_runs is not None:
             limit = min(limit, caps.limits.max_concurrent_runs)
@@ -754,7 +775,9 @@ async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str | None = N
 
         async def bounded(case: CaseView, repetition: int) -> None:
             async with semaphore:
-                driven = await _drive_one(deps, exp, client, caps, case, repetition, model)
+                driven = await _drive_one(
+                    deps, exp, client, caps, case, repetition, model, simulator
+                )
             reported_models.append(
                 await _record_one(deps, exp, client, caps, driven, holder, sessions)
             )
@@ -841,17 +864,26 @@ def judge_key_for(
     api_key: str | None,
     cases: Iterable[CaseView],
     extension_evaluators: Mapping[str, PythonEvaluator] = NO_EXTENSION_EVALUATORS,
+    *,
+    plays_user: bool = False,
 ) -> str | None:
-    if judge is None or judge.base_url is None or not needs_judge(cases, extension_evaluators):
+    cases = list(cases)
+    if judge is None or judge.base_url is None:
+        return None
+    if not needs_judge(cases, extension_evaluators) and not (plays_user and simulates(cases)):
         return None
     if api_key is None:
         raise MissingJudgeKey(judge.base_url)
     return api_key
 
 
-async def check_judge_key(store: Store, exp_id: int, api_key: str | None) -> None:
+async def check_judge_key(
+    store: Store, exp_id: int, api_key: str | None, *, plays_user: bool = False
+) -> None:
     exp = await store.get_experiment(exp_id)
-    judge_key_for(exp.config.judge, api_key, await store.pinned_cases(exp_id))
+    judge_key_for(
+        exp.config.judge, api_key, await store.pinned_cases(exp_id), plays_user=plays_user
+    )
 
 
 class JudgeChanged(ValueError):
@@ -870,9 +902,15 @@ def check_rescore_judge(exp: Experiment, judge: JudgeSettings | None) -> None:
 
 
 def judge_key(
-    deps: RunnerDeps, judge: JudgeSettings | None, cases: Iterable[CaseView]
+    deps: RunnerDeps,
+    judge: JudgeSettings | None,
+    cases: Iterable[CaseView],
+    *,
+    plays_user: bool = False,
 ) -> str | None:
-    return judge_key_for(judge, deps.judge_api_key, cases, deps.extension_evaluators)
+    return judge_key_for(
+        judge, deps.judge_api_key, cases, deps.extension_evaluators, plays_user=plays_user
+    )
 
 
 def resolve_judge(
@@ -888,6 +926,35 @@ def resolve_judge(
         update={"provider": None, "base_url": base_url, "api_type": api_type}
     )
     return resolved, api_key
+
+
+def resolve_simulator(
+    deps: RunnerDeps, exp: Experiment, cases: Iterable[CaseView]
+) -> SimulatorSetup | None:
+    cases = list(cases)
+    if not simulates(cases):
+        return None
+    judge = exp.config.judge
+    if judge is None:
+        raise NoJudge()
+    if judge.provider is None:
+        api_key = judge_key(deps, judge, cases, plays_user=True)
+        return SimulatorSetup(
+            judge=judge,
+            api_key=api_key,
+            settings=exp.config.simulator,
+            cost_map=load_cost_map(deps.cfg.cost_map),
+        )
+    base_url, api_key, api_type = deps.credentials.provider_judge(judge.provider)
+    resolved = judge.model_copy(
+        update={"provider": None, "base_url": base_url, "api_type": api_type}
+    )
+    return SimulatorSetup(
+        judge=resolved,
+        api_key=api_key,
+        settings=exp.config.simulator,
+        cost_map=load_cost_map(deps.cfg.cost_map),
+    )
 
 
 REFETCH_CONCURRENCY = 8

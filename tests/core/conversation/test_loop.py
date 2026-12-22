@@ -5,9 +5,9 @@ import pytest
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import RunStatus
 from evalkit.core.conversation.loop import drive_conversation
-from evalkit.core.conversation.players import player_for
 from evalkit.core.conversation.record import ConversationState, conversation_record
 from evalkit.core.conversation.transport import Message, TurnReply, TurnRequest
+from evalkit.core.conversation.users import player_for
 
 
 class FakeTransport:

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from evalkit.contracts.cases import Case, FixtureEntry, Overlay
+from evalkit.contracts.conversation import SIMULATED_MODES, ConversationSpec
 from evalkit.contracts.harness import input_errors
 
 _DATE_ANCHOR = re.compile(
@@ -69,7 +70,23 @@ def _blackbox_texts(case: Case) -> list[tuple[str, str]]:
             for turn in case.conversation.history
             if turn.role == "user"
         )
+        texts.extend(_scenario_texts(case.conversation))
     return texts
+
+
+def _scenario_texts(spec: ConversationSpec) -> list[tuple[str, str]]:
+    user = spec.user
+    single = [
+        ("conversation.user.persona", user.persona),
+        ("conversation.user.goal", user.goal),
+        ("conversation.success_condition", spec.success_condition),
+    ]
+    return [
+        *((where, text) for where, text in single if text is not None),
+        *(("conversation.user.known", value) for value in user.known.values()),
+        *(("conversation.user.unknown", text) for text in user.unknown),
+        *(("conversation.user.constraints", text) for text in user.constraints),
+    ]
 
 
 def _jargon_hits(text: str) -> set[str]:
@@ -137,7 +154,27 @@ def _conversation_findings(case: Case) -> list[Finding]:
             )
         )
     findings.extend(_script_findings(case))
+    findings.extend(_simulated_findings(case))
     return findings
+
+
+def _simulated_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if (
+        conversation is None
+        or conversation.user.mode not in SIMULATED_MODES
+        or conversation.success_condition is not None
+    ):
+        return []
+    return [
+        _finding(
+            "warning",
+            "W-SIM-NO-STOP",
+            case,
+            "without conversation.success_condition the simulated user has no stated "
+            "end point, so runs can go on to max_turns",
+        )
+    ]
 
 
 def _script_findings(case: Case) -> list[Finding]:

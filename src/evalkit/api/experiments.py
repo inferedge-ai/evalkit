@@ -45,6 +45,7 @@ from evalkit.core.runner import (
     ACTIVE,
     ExperimentRequest,
     InvalidCaseInputs,
+    NeedsOwnSimulatorJudge,
     NeedsServerJudge,
     NoJudge,
     NothingRunnable,
@@ -279,6 +280,8 @@ async def create_experiment(
 ) -> dict:
     if body.judge is not None:
         check_model_name(body.judge.model)
+    if body.simulator is not None and body.simulator.model is not None:
+        check_model_name(body.simulator.model)
     agent = await stores.agents.get(explicit(slug_or_400(body.agent)))
     if agent.archived:
         raise HTTPException(status_code=409, detail=f"agent {agent.ref} is archived")
@@ -355,8 +358,15 @@ async def create_experiment(
             if body.cases is not None
             else await _last_git_revision(session, stores.tenant_id, body.dataset),
             extension_evaluators=stores.deps.extension_evaluators,
+            server_driven=server_driven,
         )
-    except (InvalidCaseInputs, NothingRunnable, NoJudge, NeedsServerJudge) as exc:
+    except (
+        InvalidCaseInputs,
+        NothingRunnable,
+        NoJudge,
+        NeedsServerJudge,
+        NeedsOwnSimulatorJudge,
+    ) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx2.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"could not start experiment: {exc}") from exc

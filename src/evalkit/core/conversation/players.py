@@ -5,10 +5,13 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
-from evalkit.contracts.conversation import ConversationSpec
 from evalkit.core.conversation.transport import Message
 
-StopReason = Literal["user_done", "script_end"]
+StopReason = Literal["user_done", "script_end", "transfer", "out_of_scope"]
+
+
+class PlayerFailed(Exception):
+    pass
 
 
 class UserTurn(BaseModel):
@@ -44,14 +47,3 @@ class ScriptedPlayer:
 class GoldenPlayer(ScriptedPlayer):
     def __init__(self, question: str) -> None:
         super().__init__(question, ())
-
-
-def player_for(spec: ConversationSpec, case_input: dict) -> UserPlayer:
-    question = case_input.get("question")
-    if not isinstance(question, str) or not question.strip():
-        raise ValueError("a conversation case needs input.question: the user's first message")
-    if spec.user.mode == "golden":
-        return GoldenPlayer(question)
-    if spec.user.mode == "scripted":
-        return ScriptedPlayer(question, spec.user.turns)
-    raise ValueError(f"no user player for mode '{spec.user.mode}'")

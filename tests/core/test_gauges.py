@@ -4,6 +4,7 @@ from pathlib import Path
 from evalkit.contracts.atif import validate_trajectory
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.evaluators.base import BUILTIN_GAUGES, EvalContext, execute
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.scoring import run_gauges
@@ -86,5 +87,38 @@ async def test_run_gauges_reads_a_run_that_has_no_case():
     ctx = make_ctx()
     ctx.case = None
     rows = await run_gauges(ctx, FULL_CAPS, skip={"gauge_turns"})
-    assert {row.name for row in rows} == set(BUILTIN_GAUGES) - {"gauge_turns"}
+    assert {row.name for row in rows} == set(BUILTIN_GAUGES) - {
+        "gauge_turns",
+        "gauge_simulator_cost_usd",
+    }
     assert {row.kind for row in rows} == {"gauge"}
+
+
+def conversation(simulator=None):
+    return ConversationRecord(
+        turns=2,
+        max_turns=4,
+        ended_by="user_done",
+        mode="simulated",
+        messages=[],
+        simulator=simulator,
+    )
+
+
+async def test_simulator_cost_gauge_absent_on_single_turn():
+    ctx = make_ctx()
+    assert await execute(BUILTIN_GAUGES["gauge_simulator_cost_usd"], ctx, {}, FULL_CAPS) == []
+    ctx.conversation = conversation()
+    assert await execute(BUILTIN_GAUGES["gauge_simulator_cost_usd"], ctx, {}, FULL_CAPS) == []
+
+
+async def test_simulator_cost_gauge_reads_the_conversation_record():
+    ctx = make_ctx()
+    usage = {"input_tokens": 300, "output_tokens": 20}
+    ctx.conversation = conversation({**usage, "cost_usd": 0.00034})
+    row = await run_gauge("gauge_simulator_cost_usd", ctx, FULL_CAPS)
+    assert row.score == 0.0003
+    assert row.explanation == "300 in / 20 out simulated-user tokens"
+    ctx.conversation = conversation({**usage, "cost_usd": None})
+    row = await run_gauge("gauge_simulator_cost_usd", ctx, FULL_CAPS)
+    assert row.score is None and row.explanation == "no reading"

@@ -1,12 +1,19 @@
 import json
+from types import SimpleNamespace
 
+import pytest
+
+from evalkit.config import CostMapConfig
 from evalkit.contracts.cases import Case
 from evalkit.contracts.enums import ExperimentStatus
+from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.blob import tenant_prefix
-from evalkit.core.runner import ExperimentRequest
+from evalkit.core.conversation import simulated
+from evalkit.core.judge import JudgeFailed
+from evalkit.core.runner import ExperimentRequest, NoJudge, resolve_simulator
 from evalkit.store.base import Selection
 from tests.fake_harness import FakeHarness
-from tests.native import approve, seed_env, start, sync_cases
+from tests.native import approve, seed_env, simulated_case, start, sync_cases
 
 CHATS = [
     Case.model_validate(
@@ -170,3 +177,137 @@ async def test_a_failed_turn_ends_the_conversation_on_that_run(
     assert (run.status, run.harness_run_id, run.session_id) == ("failed", "sess-2", "conv-1")
     assert run.metrics["conversation"]["turns"] == 2
     assert run.metrics["conversation"]["ended_by"] == "error"
+
+
+def play_user(monkeypatch, *replies):
+    calls = []
+
+    async def fake(*args, **kwargs):
+        calls.append(kwargs)
+        kwargs["usage"].input_tokens += 100
+        kwargs["usage"].output_tokens += 10
+        reply = replies[len(calls) - 1]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply, kwargs["usage"]
+
+    monkeypatch.setattr(simulated, "call_judge", fake)
+    return calls
+
+
+async def simulate(env, case):
+    await sync_cases(env, [case])
+    await approve(env, case_ids=[case.id])
+    return await start(
+        env,
+        ExperimentRequest(
+            dataset="finance@canonical",
+            agent="fake@canonical",
+            selection=Selection(case_ids=[case.id]),
+        ),
+    )
+
+
+async def test_simulated_case_records_the_simulator(
+    tmp_path, stub_judges, session_factory, monkeypatch
+):
+    calls = play_user(
+        monkeypatch,
+        simulated.SimulatedReply(message="Order 123, please refund it.", stop=None, revealed=[]),
+        simulated.SimulatedReply(message="", stop="done", reason="refund offered", revealed=[]),
+    )
+    env = await seed_env(session_factory, tmp_path, FakeHarness(conversation="stateless"))
+    exp = await simulate(env, simulated_case())
+
+    assert (await env.experiment(exp.id)).status is ExperimentStatus.COMPLETED
+    [detail] = await env.details(exp.id)
+    run = detail.agent_run
+    assert run.status == "completed"
+    conversation = run.metrics["conversation"]
+    assert conversation["ended_by"] == "user_done"
+    assert conversation["turns"] == 2
+    simulator = conversation["simulator"]
+    assert simulator["model"] == "judge-model"
+    assert simulator["calls"] == 2
+    assert simulator["retries"] == 0
+    assert simulator["input_tokens"] == 200
+    assert simulator["cost_usd"] == pytest.approx(200 * 1e-6 + 20 * 2e-6)
+    assert {c["model"] for c in calls} == {"judge-model"}
+    assert {c["tag"] for c in calls} == {"eval-simulated-user"}
+    assert run.session_id is not None
+    assert [c["session_id"] for c in calls] == [run.session_id, run.session_id]
+
+
+async def test_simulator_failure_fails_the_run_with_its_reason(
+    tmp_path, stub_judges, session_factory, monkeypatch
+):
+    play_user(monkeypatch, JudgeFailed("the judge's openai endpoint answered 500: down"))
+    env = await seed_env(session_factory, tmp_path, FakeHarness(conversation="stateless"))
+    exp = await simulate(env, simulated_case(mode="hybrid"))
+
+    [detail] = await env.details(exp.id)
+    run = detail.agent_run
+    assert run.status == "failed"
+    assert run.error == ("simulated user failed: the judge's openai endpoint answered 500: down")
+    conversation = run.metrics["conversation"]
+    assert conversation["ended_by"] == "simulator_error"
+    assert conversation["turns"] == 2
+    assert conversation["simulator"]["calls"] == 1
+
+
+SIMULATED = SimpleNamespace(
+    conversation={"user": {"mode": "simulated"}}, evaluators={}, effective_evaluators={}
+)
+SCRIPTED = SimpleNamespace(conversation={"user": {"mode": "scripted"}})
+
+
+class ProviderCredentials:
+    def provider_judge(self, name):
+        assert name == "openai"
+        return "http://llm.test/v1", "sk-stored", "openai"
+
+
+def experiment(judge, simulator=None):
+    return SimpleNamespace(config=SimpleNamespace(judge=judge, simulator=simulator))
+
+
+def runner_deps(tmp_path):
+    rates = tmp_path / "costs.json"
+    rates.write_text(json.dumps({"m": {"input_cost_per_token": 1e-6}}))
+    return SimpleNamespace(
+        cfg=SimpleNamespace(cost_map=CostMapConfig(source=str(rates))),
+        judge_api_key="sk-own",
+        credentials=ProviderCredentials(),
+        extension_evaluators={},
+    )
+
+
+def test_resolve_simulator_is_none_without_a_simulated_case(tmp_path):
+    assert resolve_simulator(runner_deps(tmp_path), experiment(None), [SCRIPTED]) is None
+
+
+def test_resolve_simulator_needs_a_judge(tmp_path):
+    with pytest.raises(NoJudge):
+        resolve_simulator(runner_deps(tmp_path), experiment(None), [SIMULATED])
+
+
+def test_resolve_simulator_brings_the_runs_own_key_to_a_base_url_judge(tmp_path):
+    judge = JudgeSettings(base_url="http://judge.test/v1", model="m")
+    settings = SimulatorSettings(model="small", temperature=0.2)
+    setup = resolve_simulator(runner_deps(tmp_path), experiment(judge, settings), [SIMULATED])
+    assert setup is not None
+    assert (setup.judge, setup.api_key, setup.settings) == (judge, "sk-own", settings)
+    assert setup.cost_map == {"m": {"input_cost_per_token": 1e-6}}
+
+
+def test_resolve_simulator_reads_a_provider_judges_stored_key(tmp_path):
+    judge = JudgeSettings(provider="openai", model="m")
+    setup = resolve_simulator(runner_deps(tmp_path), experiment(judge), [SIMULATED])
+    assert setup is not None
+    assert setup.api_key == "sk-stored"
+    assert setup.judge.provider is None
+    assert (setup.judge.base_url, setup.judge.api_type, setup.judge.model) == (
+        "http://llm.test/v1",
+        "openai",
+        "m",
+    )

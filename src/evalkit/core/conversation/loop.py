@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import RunStatus
 from evalkit.contracts.harness import answer_text
-from evalkit.core.conversation.players import UserPlayer
+from evalkit.core.conversation.players import PlayerFailed, UserPlayer
 from evalkit.core.conversation.record import ConversationState, EndedBy, turn_limit
 from evalkit.core.conversation.transport import Message, Transport, TurnReply, TurnRequest
 
@@ -81,9 +81,18 @@ async def _turns(
     while True:
         if turn == limit:
             return _End(ended_by="max_turns")
-        user = await player.next(tuple(state.messages))
+        try:
+            user = await player.next(tuple(state.messages))
+        except PlayerFailed as exc:
+            return _End(
+                ended_by="simulator_error",
+                status=RunStatus.FAILED,
+                error=f"simulated user failed: {exc}",
+            )
         if user is None:
             return _End(ended_by="script_end")
+        if user.stop is not None and not user.content:
+            return _End(ended_by=user.stop)
         turn += 1
         state.messages.append(Message(role="user", content=user.content))
         reply = await transport.send_turn(TurnRequest(turn=turn, messages=tuple(state.messages)))

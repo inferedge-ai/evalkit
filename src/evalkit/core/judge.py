@@ -37,8 +37,10 @@ class JudgeUsage(BaseModel):
     output_tokens: int = 0
 
 
-def judge_headers(session_id: str | None, evaluator_name: str) -> dict[str, str]:
-    headers = {"x-litellm-tags": f"eval-judge,evaluator:{evaluator_name}"}
+def judge_headers(
+    session_id: str | None, evaluator_name: str, tag: str = "eval-judge"
+) -> dict[str, str]:
+    headers = {"x-litellm-tags": f"{tag},evaluator:{evaluator_name}"}
     if session_id:
         headers["x-litellm-session-id"] = session_id
     return headers
@@ -123,11 +125,13 @@ async def call_judge[T: BaseModel](
     session_id: str | None = None,
     evaluator_name: str,
     model: str | None = None,
+    tag: str = "eval-judge",
+    usage: JudgeUsage | None = None,
 ) -> tuple[T, JudgeUsage]:
     if cfg.base_url is None:
         raise ValueError(f"judge provider {cfg.provider} is called by the evalkit server")
     check_model_name(model or cfg.model)
-    usage = JudgeUsage()
+    usage = usage if usage is not None else JudgeUsage()
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
@@ -149,7 +153,7 @@ async def call_judge[T: BaseModel](
                         "schema": output_type.model_json_schema(),
                     },
                 },
-                "extra_headers": judge_headers(session_id, evaluator_name),
+                "extra_headers": judge_headers(session_id, evaluator_name, tag),
                 "drop_params": True,
                 "timeout": 300,
                 "max_retries": 0,

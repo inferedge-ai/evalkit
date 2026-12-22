@@ -10,6 +10,7 @@ from evalkit.contracts.harness import Capabilities, answer_text
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.agents import AgentDefinition
 from evalkit.core.blob import BlobStore, trajectory_key
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.evaluators.base import BUILTIN_GAUGES, EvalContext, execute
 from evalkit.core.trajectory import RunMetrics, TrajectoryView, derive_metrics
 from evalkit.store.base import AgentRunRecord, CaseView, EvaluationRow, ScoreRow
@@ -92,8 +93,14 @@ async def build_context(
         metrics=RunMetrics.model_validate(metrics_dict) if metrics_dict else None,
         session_id=record.harness_run_id,
         cost_map=cost_map,
+        conversation=stored_conversation(record),
     )
     return ctx, view
+
+
+def stored_conversation(record: AgentRunRecord) -> ConversationRecord | None:
+    raw = record.metrics.get("conversation")
+    return None if raw is None else ConversationRecord.model_validate(raw)
 
 
 async def run_gauges(

@@ -1,3 +1,5 @@
+import pytest
+
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.core.conversation.record import (
     MAX_MESSAGE_CHARS,
@@ -63,6 +65,19 @@ def test_turn_limit_never_exceeds_the_script():
     assert turn_limit(scripted(["b", "c"], max_turns=10)) == 3
 
 
+def test_turn_limit_of_a_simulated_user_is_max_turns():
+    spec = ConversationSpec.model_validate(
+        {"user": {"mode": "hybrid", "goal": "g", "turns": ["b"]}, "max_turns": 7}
+    )
+    assert turn_limit(spec) == 7
+
+
+def test_turn_limit_refuses_a_simulated_user_without_max_turns():
+    spec = ConversationSpec.model_validate({"user": {"mode": "simulated", "goal": "g"}})
+    with pytest.raises(ValueError, match="simulated mode needs max_turns"):
+        turn_limit(spec)
+
+
 def test_state_starts_empty_and_is_independent():
     first, second = ConversationState(), ConversationState()
     first.messages.append(Message(role="user", content="hi"))
@@ -70,3 +85,11 @@ def test_state_starts_empty_and_is_independent():
     assert second.messages == []
     assert second.run_ids == []
     assert second.replies == []
+
+
+def test_turn_limit_refuses_a_hybrid_user_without_max_turns():
+    spec = ConversationSpec.model_validate(
+        {"user": {"mode": "hybrid", "turns": ["Hi"], "goal": "refund"}}
+    )
+    with pytest.raises(ValueError, match="hybrid mode needs max_turns"):
+        turn_limit(spec)

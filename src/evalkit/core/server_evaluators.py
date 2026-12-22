@@ -5,6 +5,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
+from evalkit.contracts.conversation import SIMULATED_MODES
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, BuiltinEval
 from evalkit.core.judge import JudgeUsage
@@ -78,6 +79,12 @@ def judging_extension_evaluators(
             for name in case.effective_evaluators.get("custom") or {}
             if name in extension_evaluators and extension_evaluators[name].uses_judge
         }
+    )
+
+
+def simulates(cases: Iterable[CaseView]) -> bool:
+    return any(
+        (case.conversation or {}).get("user", {}).get("mode") in SIMULATED_MODES for case in cases
     )
 
 

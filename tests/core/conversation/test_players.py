@@ -5,8 +5,8 @@ from evalkit.core.conversation.players import (
     GoldenPlayer,
     ScriptedPlayer,
     UserTurn,
-    player_for,
 )
+from evalkit.core.conversation.users import player_for
 
 
 async def drain(player, limit=10):

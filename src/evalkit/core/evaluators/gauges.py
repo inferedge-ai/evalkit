@@ -62,6 +62,19 @@ async def gauge_judge_cost_usd(ctx: EvalContext, config: dict[str, Any]) -> list
     )
 
 
+@builtin_gauge("gauge_simulator_cost_usd")
+async def gauge_simulator_cost_usd(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
+    simulator = ctx.conversation.simulator if ctx.conversation else None
+    if simulator is None:
+        return []
+    value = simulator["cost_usd"]
+    return _reading(
+        "gauge_simulator_cost_usd",
+        round(value, 4) if value is not None else None,
+        f"{simulator['input_tokens']} in / {simulator['output_tokens']} out simulated-user tokens",
+    )
+
+
 @builtin_gauge("gauge_total_tool_calls", requires={"trajectory", "tool_calls"})
 async def gauge_total_tool_calls(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     value = len(ctx.trajectory_view.tool_calls()) if ctx.trajectory_view else None

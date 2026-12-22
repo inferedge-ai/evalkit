@@ -15,7 +15,7 @@ from evalkit.contracts.enums import (
     TrajectorySource,
     TrajectoryStatus,
 )
-from evalkit.contracts.settings import JudgeSettings, RemoteEvaluatorSettings
+from evalkit.contracts.settings import JudgeSettings, RemoteEvaluatorSettings, SimulatorSettings
 
 
 @dataclass(frozen=True)
@@ -199,6 +199,7 @@ class ExperimentSnapshot(BaseModel):
 class ExperimentConfig(BaseModel):
     model: str | None = None
     judge: JudgeSettings | None = None
+    simulator: SimulatorSettings | None = None
     selection: Selection
     revision: GitRevision | None = None
     snapshot: ExperimentSnapshot
