@@ -98,6 +98,10 @@ export function erroredNote(report: Report): string | null {
     notes.push(
       `${report.flagged_runs} ${report.flagged_runs === 1 ? "conversation" : "conversations"} flagged: the simulated user broke its scenario; their scores are kept, and pass^k leaves them out.`,
     );
+  if (report.ungrounded_runs)
+    notes.push(
+      `${report.ungrounded_runs} ${report.ungrounded_runs === 1 ? "conversation" : "conversations"} gave a figure or link that what the agent was given contradicts or never mentions; see claim_grounding. Their scores are kept.`,
+    );
   if (report.not_tested_runs)
     notes.push(
       `${report.not_tested_runs} ${report.not_tested_runs === 1 ? "conversation" : "conversations"} not tested: what the case tests never came up, so they neither passed nor failed.`,

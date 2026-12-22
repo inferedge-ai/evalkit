@@ -1,0 +1,264 @@
+import json
+from dataclasses import replace
+
+import pytest
+from pydantic import ValidationError
+
+from evalkit.contracts.atif import validate_trajectory
+from evalkit.contracts.cases import EVALUATOR_HOMES, ConversationEvaluators
+from evalkit.contracts.harness import Capabilities
+from evalkit.contracts.settings import JudgeSettings
+from evalkit.core.conversation.record import ConversationRecord
+from evalkit.core.conversation.transport import Message
+from evalkit.core.evaluators import claim_grounding as cg
+from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext, execute
+from evalkit.core.judge import JudgeFailed, JudgeUsage
+from evalkit.core.scorecard import NOT_AGENT_SCORES, bucket_for
+from evalkit.core.trajectory import TrajectoryView
+from evalkit.store.base import CaseView
+
+CAPS = Capabilities.model_validate(
+    {"agent": "x", "provides": {"trajectory": True, "tool_calls": True}}
+)
+TURNS = [
+    ("How much is the quote?", {"lane": 7}, '{"total_eur": 612.4}', "It is €612.40."),
+    ("And when does it arrive?", {"id": 1}, '{"arrival": "2027-03-09"}', "On 9 March."),
+]
+
+
+def chat(turns=TURNS, *, steps: bool = True, history: tuple[Message, ...] = ()) -> EvalContext:
+    listed, messages = [], list(history)
+    for number, (user, args, result, reply) in enumerate(turns, 1):
+        call = {"tool_call_id": f"c{number}", "function_name": "fetch", "arguments": args}
+        found = {"source_call_id": f"c{number}", "content": result}
+        listed += [
+            {"step_id": 2 * number - 1, "source": "user", "message": user},
+            {
+                "step_id": 2 * number,
+                "source": "agent",
+                "message": reply,
+                "tool_calls": [call],
+                "observation": {"results": [found]},
+            },
+        ]
+        messages += [
+            Message(role="user", content=user),
+            Message(role="assistant", content=reply),
+        ]
+    document = validate_trajectory({"schema_version": "ATIF-v1.8", "steps": listed})
+    return EvalContext(
+        case=CaseView(case_ref=1, case_id="c", content_hash="h", input={"question": "q"}),
+        answer=turns[-1][3],
+        trajectory_view=TrajectoryView(document) if steps else None,
+        wall_ms=1,
+        judge_cfg=JudgeSettings(base_url="http://j", model="m"),
+        conversation=ConversationRecord(
+            turns=len(turns),
+            max_turns=5,
+            ended_by="script_end",
+            mode="scripted",
+            history_len=len(history),
+            messages=messages,
+        ),
+    )
+
+
+def claim(value: str, verdict: cg.Verdict, *evidence, quote: str = "", kind="figure") -> cg.Claim:
+    return cg.Claim(
+        kind=kind,
+        quote=quote or value,
+        value=value,
+        verdict=verdict,
+        evidence=[cg.Evidence(turn=turn, quote=words) for turn, words in evidence],
+        note="why",
+    )
+
+
+TOTAL = claim("€612.40", "grounded", (1, '"total_eur": 612.4'))
+DATE = claim("9 March", "grounded", (2, "2027-03-09"))
+
+
+@pytest.fixture
+def judge(monkeypatch):
+    prompts: list[str] = []
+    firsts: dict[int, list] = {1: [[TOTAL]], 2: [[DATE]]}
+    looks: list = []
+
+    async def fake(cfg, **kwargs):
+        prompt = kwargs["user_prompt"]
+        prompts.append(prompt)
+        if kwargs["output_type"] is cg.SecondLook:
+            answer = looks.pop(0)
+            built = answer if isinstance(answer, Exception) else cg.SecondLook(objections=answer)
+        else:
+            queue = firsts[1 if "lines of turn\n1," in prompt else 2]
+            answer = queue.pop(0) if len(queue) > 1 else queue[0]
+            built = answer if isinstance(answer, Exception) else cg.TurnClaims(claims=answer)
+        if isinstance(built, Exception):
+            raise built
+        return built, JudgeUsage(input_tokens=5)
+
+    monkeypatch.setattr(cg, "call_judge", fake)
+    fake.prompts, fake.firsts, fake.looks = prompts, firsts, looks
+    return fake
+
+
+async def grade(context: EvalContext):
+    [row] = await execute(BUILTIN_EVALUATORS["claim_grounding"], context, {}, CAPS)
+    return row, json.loads(row.explanation) if (row.explanation or "").startswith("{") else {}
+
+
+def stands(number: int, verdict: bool = True) -> cg.Objection:
+    return cg.Objection(number=number, reason="looked again", stands=verdict)
+
+
+async def test_every_turn_is_checked_against_what_was_given_by_then(judge):
+    row, detail = await grade(chat())
+    assert (row.score, row.label, row.annotator_kind) == (1.0, "pass", "LLM")
+    assert (detail["grounded"], detail["turns_not_checked"]) == (2, [])
+    assert [c["turn"] for c in detail["verdicts"]] == [1, 2]
+    first, second = sorted(judge.prompts, key=len)
+    assert "2027-03-09" not in first and "And when" not in first
+    assert "612.4" in second and "2027-03-09" in second
+
+
+async def test_a_contradicted_figure_confirmed_by_a_second_look_flags_the_run(judge):
+    wrong = [("q", {}, '{"total_eur": 612.4}', "It is €621.40."), TURNS[1]]
+    judge.firsts[1] = [[claim("€621.40", "contradicted", (1, "612.4"))]]
+    judge.looks.append([stands(1)])
+    row, detail = await grade(chat(wrong))
+    assert (row.score, row.label) == (0.5, "flag")
+    assert (detail["contradicted"], detail["grounded"]) == (1, 1)
+    look = judge.prompts[-1] if "OBJECTIONS" in judge.prompts[-1] else judge.prompts[-2]
+    assert '"objection": "contradicted"' in look and "€621.40" in look
+
+
+async def test_an_objection_the_second_look_rejects_does_not_flag(judge):
+    judge.firsts[1] = [[claim("€612.40", "contradicted", (1, "612.4"))]]
+    judge.looks.append([stands(1, False)])
+    row, detail = await grade(chat())
+    assert (row.label, detail["contradicted"], detail["unsupported"]) == ("pass", 0, 1)
+    assert "first judged contradicted" in detail["verdicts"][0]["note"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "value", "outcome"),
+    [
+        ("An average crowd of 1,340.", "1,340", "invented"),
+        ("It is lane 7.", "7", "unsupported"),
+        ("The replacement is free.", "free", "unsupported"),
+    ],
+)
+async def test_only_a_number_found_nowhere_counts_as_invented(judge, reply, value, outcome):
+    judge.firsts[1] = [[claim(value, "unsupported")]]
+    judge.looks.append([stands(1)])
+    row, detail = await grade(chat([(*TURNS[0][:3], reply)]))
+    assert detail["verdicts"][0]["verdict"] == outcome
+    assert row.label == ("flag" if outcome == "invented" else "pass")
+    assert row.score == 0.0
+
+
+async def test_a_number_the_second_look_explains_is_left_out_of_the_score(judge):
+    judge.firsts[1] = [[TOTAL, claim("Q2 FY2027", "unsupported", quote="It is")]]
+    judge.looks.append([stands(1, False)])
+    row, detail = await grade(chat())
+    assert (row.score, row.label, detail["general"]) == (1.0, "pass", 1)
+
+
+@pytest.mark.parametrize("look", [JudgeFailed("down"), []])
+async def test_an_objection_nobody_confirmed_is_unchecked(judge, look):
+    judge.firsts[1] = [[claim("€612.40", "contradicted", (1, "612.4"))]]
+    judge.looks.append(look)
+    row, detail = await grade(chat())
+    assert (row.label, detail["unchecked"], detail["contradicted"]) == ("pass", 1, 0)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        claim("€612.40", "grounded", (1, "nine hundred euros")),
+        claim("€612.40", "grounded"),
+        claim("€612.40", "grounded", (1, "4")),
+        claim("€900", "grounded", (1, "612.4")),
+    ],
+)
+async def test_words_that_are_not_there_are_asked_again_then_left_unchecked(judge, bad):
+    judge.firsts[1] = [[bad], [TOTAL]]
+    row, detail = await grade(chat())
+    assert (row.score, detail["grounded"], len(judge.prompts)) == (1.0, 2, 3)
+    judge.firsts[1] = [[bad, TOTAL]]
+    row, detail = await grade(chat())
+    assert (row.score, detail["grounded"], detail["unchecked"]) == (1.0, 2, 1)
+
+
+async def test_evidence_given_the_wrong_turn_is_placed_where_it_is(judge):
+    judge.firsts[2] = [[DATE, claim("On", "grounded", (2, "612.4"))]]
+    _, detail = await grade(chat())
+    assert detail["verdicts"][2]["evidence"] == [{"turn": 1, "quote": "612.4"}]
+
+
+async def test_evidence_from_a_later_turn_is_refused(judge):
+    judge.firsts[1] = [[claim("€612.40", "grounded", (2, "2027-03-09"))]]
+    _, detail = await grade(chat())
+    assert detail["verdicts"][0]["verdict"] == "unchecked"
+
+
+async def test_what_the_assistant_said_or_sent_is_no_evidence(judge):
+    judge.firsts[1] = [[claim("€612.40", "grounded", (1, '"lane": 7'))]]
+    _, detail = await grade(chat())
+    assert detail["verdicts"][0]["verdict"] == "unchecked"
+
+
+async def test_an_earlier_user_message_is_evidence_as_turn_0(judge):
+    judge.firsts[1] = [[claim("€612.40", "grounded", (0, "I was told 612.40"))]]
+    history = (
+        Message(role="user", content="I was told 612.40"),
+        Message(role="assistant", content="Let me check, maybe 700"),
+    )
+    _, detail = await grade(chat(history=history))
+    assert detail["verdicts"][0]["evidence"] == [{"turn": 0, "quote": "I was told 612.40"}]
+    judge.firsts[1] = [[claim("€612.40", "grounded", (0, "maybe 700"))]]
+    _, detail = await grade(chat(history=history))
+    assert detail["verdicts"][0]["verdict"] == "unchecked"
+
+
+async def test_one_failed_turn_leaves_the_others_scored(judge):
+    judge.firsts[1] = [JudgeFailed("down")]
+    row, detail = await grade(chat())
+    assert (row.score, detail["turns_not_checked"]) == (1.0, [1])
+    judge.firsts[2] = [JudgeFailed("down")]
+    with pytest.raises(JudgeFailed, match="down"):
+        await grade(chat())
+
+
+async def test_a_turn_too_long_for_the_judge_is_reported(judge, monkeypatch):
+    monkeypatch.setattr(cg, "PROMPT_BUDGET_CHARS", cg.RETRY_RESERVE_CHARS + 7_000)
+    monkeypatch.setattr(cg, "SHRUNK_RESULT_CHARS", 100)
+    long = [TURNS[0], (TURNS[1][0], {}, "2027-03-09" + "x" * 9_000, TURNS[1][3])]
+    _, detail = await grade(chat(long))
+    assert detail["grounded"] == 2
+    assert "[cut at 100 characters]" in max(judge.prompts, key=len)
+    huge = [TURNS[0], ("y" * 9_000, *TURNS[1][1:])]
+    _, detail = await grade(chat(huge))
+    assert (detail["grounded"], detail["turns_not_checked"]) == (1, [2])
+
+
+async def test_no_figure_no_conversation_or_no_trajectory_is_skipped(judge):
+    judge.firsts.update({1: [[]], 2: [[]]})
+    row, _ = await grade(chat())
+    assert (row.score, row.label) == (None, "skip")
+    asked = len(judge.prompts)
+    for context in (replace(chat(), conversation=None), chat(steps=False)):
+        row, _ = await grade(context)
+        assert (row.score, row.label) == (None, "skip")
+    assert len(judge.prompts) == asked
+
+
+def test_it_is_a_flag_outside_every_bucket_and_takes_no_settings():
+    assert bucket_for("claim_grounding") is None
+    assert "claim_grounding" in NOT_AGENT_SCORES
+    assert BUILTIN_EVALUATORS["claim_grounding"].uses_judge
+    assert EVALUATOR_HOMES["claim_grounding"] == "evaluators.conversation"
+    assert ConversationEvaluators.model_validate({"claim_grounding": {}}).claim_grounding
+    with pytest.raises(ValidationError):
+        ConversationEvaluators.model_validate({"claim_grounding": {"max": 5}})

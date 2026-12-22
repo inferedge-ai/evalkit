@@ -65,6 +65,14 @@ describe("scorecard errors", () => {
     ).toBe(true);
   });
 
+  it("never fails a row on claim_grounding, scored low or errored", () => {
+    expect(rowFailing(row({ scores: { claim_grounding: 0.2 } }))).toBe(false);
+    expect(rowFailing(row({ errors: { claim_grounding: "timeout" } }))).toBe(
+      false,
+    );
+    expect(rowFailing(row({ errors: { presentation_judge: "x" } }))).toBe(true);
+  });
+
   it("leaves invalid runs out when labelling a row errored", () => {
     expect(
       describeErroredRuns(

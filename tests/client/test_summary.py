@@ -251,6 +251,19 @@ def test_summary_counts_flagged_conversations():
     ) in summary_lines(report)
 
 
+def test_summary_counts_conversations_with_an_ungrounded_claim():
+    report = {**REPORT, "ungrounded_runs": 1, "cases": [_case("a", 1.0)]}
+    assert (
+        "cases: 1, 1 conversation gave a figure or link that what the agent was given contradicts"
+        " or never mentions (scores kept; see claim_grounding)"
+    ) in summary_lines(report)
+
+
+def test_a_low_claim_grounding_does_not_make_a_case_failing():
+    report = {**REPORT, "cases": [_case("a", 1.0, claim_grounding=0.0)]}
+    assert not any(line.startswith("failing cases") for line in summary_lines(report))
+
+
 def test_summary_counts_conversations_that_were_not_tested():
     report = {**REPORT, "not_tested_runs": 1, "cases": [_case("a", 1.0)]}
     assert (

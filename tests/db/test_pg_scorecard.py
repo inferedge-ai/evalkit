@@ -177,6 +177,7 @@ EXPECTED = {
             "errored_runs": 0,
             "invalid_runs": 0,
             "flagged_runs": 0,
+            "ungrounded_runs": 0,
             "not_tested_runs": 0,
             "repetitions": 2,
             "overall": pytest.approx(1.6 / 3),
@@ -192,6 +193,7 @@ EXPECTED = {
             "errored_runs": 1,
             "invalid_runs": 0,
             "flagged_runs": 0,
+            "ungrounded_runs": 0,
             "not_tested_runs": 0,
             "repetitions": 2,
             "overall": 1.0,
@@ -338,6 +340,26 @@ async def test_a_case_whose_other_runs_errored_is_errored(session_factory, exper
     q3 = next(row for row in report.cases if row.case_id == "q-3")
     assert (q3.errored_runs, q3.invalid_runs, q3.run_errors) == (1, 1, ["boom"])
     assert (counted.errored, counted.partly_errored, counted.invalid_runs) == (1, 1, 1)
+
+
+async def test_ungrounded_runs_count_and_leave_the_scores_alone(session_factory, experiments):
+    current, _ = experiments
+    good = ev("answer_rubric_score", 1.0, producer="answer_rubric")
+    runs = {
+        ("q-3", 1): (None, [[good, ev("claim_grounding", 0.5, label="flag")]]),
+        ("q-3", 2): (None, [[good, ev("claim_grounding", None, error="boom")]]),
+    }
+    async with session_factory() as s:
+        await _store(s, current, runs)
+        aggregated = await aggregate(s, current)
+        report = assemble_report(aggregated)
+    q3 = next(row for row in report.cases if row.case_id == "q-3")
+    assert (report.ungrounded_runs, q3.ungrounded_runs) == (1, 1)
+    assert (report.flagged_runs, q3.overall) == (0, 1.0)
+    outcomes = [o for o in aggregated.run_outcomes if o.case_id == "q-3"]
+    assert [o.evaluator_errors for o in outcomes] == [0, 0]
+    [stat] = [e for e in report.evaluators if e.name == "claim_grounding"]
+    assert stat.bucket is None
 
 
 async def test_flagged_runs_count(session_factory, experiments):

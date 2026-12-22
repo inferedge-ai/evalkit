@@ -247,6 +247,12 @@ const PASSING = new Set([
   "yes",
   "held",
   "induced",
+  "grounded",
+  "general",
+  "unsupported",
+  "unchecked",
+  "not_exercised",
+  "not_shown",
 ]);
 const SHOWN_CHECKS = 3;
 
@@ -282,7 +288,8 @@ export function failedChecks(explanation: string): {
   const failed = checks(parsed)
     .filter((c) => !PASSING.has(String(c.verdict).toLowerCase()))
     .map(
-      (c) => `${c.verdict}: ${c.rubric ?? c.text ?? c.check ?? c.note ?? ""}`,
+      (c) =>
+        `${c.verdict}: ${c.rubric ?? c.text ?? c.check ?? c.value ?? c.note ?? ""}`,
     );
   return {
     lines: failed.slice(0, SHOWN_CHECKS),

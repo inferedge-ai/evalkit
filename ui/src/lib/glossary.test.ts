@@ -15,6 +15,7 @@ const SCORE_NAMES = [
   "required_tools_called",
   "presentation_judge",
   "simulator_fidelity",
+  "claim_grounding",
   "max_response_time",
 ];
 

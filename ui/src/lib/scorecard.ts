@@ -15,12 +15,12 @@ export function describeErroredRuns(row: CaseRow): string | null {
     : "partly errored";
 }
 
-const NOT_AGENT_SCORES = new Set(["simulator_fidelity"]);
+const NOT_AGENT_SCORES = new Set(["simulator_fidelity", "claim_grounding"]);
 
 export function rowFailing(row: CaseRow): boolean {
   return (
     row.errored_runs > 0 ||
-    Object.keys(row.errors).length > 0 ||
+    Object.keys(row.errors).some((name) => !NOT_AGENT_SCORES.has(name)) ||
     Object.entries(row.scores).some(
       ([name, s]) => !NOT_AGENT_SCORES.has(name) && s !== null && s < 0.8,
     )

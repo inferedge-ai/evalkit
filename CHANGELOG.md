@@ -144,6 +144,16 @@
   also left out of pass^k. `evalkit lint` adds `W-CONVERSATION-GOAL-UNSCORED`
   and `W-IMPORTANCE-ONE-TURN`.
 
+- **Evaluators:** `claim_grounding` (`evaluators.conversation.claim_grounding:
+  {}`) checks every figure and link the agent gave in a conversation against
+  the tool results and user messages it had by that turn, so a false figure
+  that no rubric mentions is seen. One that they contradict, or that comes from
+  nowhere, is confirmed by a second judge call and labels the run `flag`. The
+  score is in no bucket and never makes a case failing. The scorecard's
+  `ungrounded_runs`, the run summary and the experiment page count those
+  conversations. An error of `claim_grounding` or `simulator_fidelity` no
+  longer leaves a run out of pass^k.
+
 - **Evaluators:** In a conversation, `tool_trajectory_match` and
   `required_tools_called` no longer count a call that returned an error
   (`extra.is_error`). Other cases are scored as before.
