@@ -167,6 +167,7 @@ export interface ConversationSpec {
     constraints?: string[];
     difficulty?: string;
   };
+  history?: { role: "user" | "assistant"; content: string }[];
   max_turns?: number | null;
   success_condition?: string | null;
 }
