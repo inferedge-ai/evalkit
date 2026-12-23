@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from evalkit.contracts.atif import Trajectory, validate_trajectory
 from evalkit.contracts.enums import TrajectoryStatus
 from evalkit.core.conversation.trajectory_merge import (
@@ -252,3 +254,74 @@ def test_align_floors_marks_to_the_millisecond():
     read = session([("agent", "a1", at(1)), ("agent", "a2", at(10))])
     aligned = align_turns(read, late_mark)
     assert [t["first_step_id"] for t in aligned.extra["conversation_turns"]] == [1, 3]
+
+
+NAMED = [
+    TurnMark(started=T0, user="hi"),
+    TurnMark(started=T0 + timedelta(seconds=10), user="more"),
+    TurnMark(started=T0 + timedelta(seconds=20), user="bye"),
+]
+
+
+def turns_of(aligned):
+    starts = [t["first_step_id"] for t in aligned.extra["conversation_turns"]]
+    ends = [*starts[1:], len(aligned.steps) + 1]
+    messages = [s.message for s in aligned.steps]
+    return [messages[a - 1 : b - 1] for a, b in zip(starts, ends, strict=True)]
+
+
+@pytest.mark.parametrize("skew", [-2, -0.5, 0, 2, 9.5])
+def test_align_follows_user_messages_when_the_agent_clock_is_off(skew):
+    read = session(
+        [
+            ("user", "hi", None),
+            ("agent", "r1", at(1 + skew)),
+            ("user", "more", None),
+            ("agent", "r2", at(11 + skew)),
+            ("user", "bye", None),
+            ("agent", "r3", at(21 + skew)),
+        ]
+    )
+    assert turns_of(align_turns(read, NAMED)) == [["hi", "r1"], ["more", "r2"], ["bye", "r3"]]
+
+
+def test_align_matches_repeated_user_messages_in_order():
+    read = session(
+        [
+            ("user", "hi", None),
+            ("agent", "r1", at(-1)),
+            ("user", "yes", None),
+            ("agent", "r2", at(9)),
+            ("user", "yes", None),
+            ("agent", "r3", at(19)),
+        ]
+    )
+    assert turns_of(align_turns(read, MARKS)) == [["hi", "r1"], ["yes", "r2"], ["yes", "r3"]]
+
+
+def test_align_does_not_repeat_a_trimmed_user_message():
+    marks = [NAMED[0], TurnMark(started=T0 + timedelta(seconds=10), user=" more\n")]
+    read = session(
+        [("user", "hi", None), ("agent", "r1", at(1)), ("user", "more", None)]
+        + [("agent", "r2", at(11))]
+    )
+    assert turns_of(align_turns(read, marks)) == [["hi", "r1"], ["more", "r2"]]
+
+
+def test_align_uses_timestamps_when_no_user_message_was_recorded():
+    read = session([("agent", "r1", at(1)), ("agent", "r2", at(11)), ("agent", "r3", at(21))])
+    assert turns_of(align_turns(read, NAMED)) == [["hi", "r1"], ["more", "r2"], ["bye", "r3"]]
+
+
+def test_align_ignores_an_agent_s_own_user_message_with_the_same_text():
+    read = session(
+        [
+            ("user", "hi", None),
+            ("agent", "r1", at(1)),
+            ("user", "more", at(2)),
+            ("agent", "r1b", at(3)),
+            ("user", "more", at(10)),
+            ("agent", "r2", at(11)),
+        ]
+    )
+    assert turns_of(align_turns(read, NAMED[:2])) == [["hi", "r1", "more", "r1b"], ["more", "r2"]]

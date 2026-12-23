@@ -162,7 +162,7 @@ class SessionBuilder:
         esf = [span for _, span, _ in kept]
         unmapped = sorted({key for s in esf for key in s.unmapped})
         result = SessionTrajectory(
-            settled=settled(heads, now, settle_seconds),
+            settled=settled(every, now, settle_seconds),
             root_present=root_present(heads),
             span_count=len(heads),
             mapping_version=mapping_version,

@@ -48,7 +48,10 @@
   conversation: the task gets the conversation so far in a new `messages`
   parameter and `metadata["turn"]`, every call shares one session id, a
   `RunResult(ended=True)` ends the conversation, and the run stores it under
-  `metrics.conversation`. `run_experiment` raises `TypeError` when a
+  `metrics.conversation`. A trajectory read from the session's spans waits for
+  the last turn's spans, and is split into turns by the user messages it
+  holds, then by time, so an agent whose clock is off keeps its steps in the
+  right turn when it records the messages. `run_experiment` raises `TypeError` when a
   dataset has conversation cases and the task has no `messages` parameter.
   Agents driven through the Harness API skip conversation cases for now:
   `evalkit run` prints a "skipped N conversation case(s)" line, and

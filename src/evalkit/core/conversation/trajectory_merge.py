@@ -79,17 +79,48 @@ def align_turns(trajectory: Trajectory, marks: Sequence[TurnMark]) -> Trajectory
 
 def _windows(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[list[Step]]:
     starts = [_to_millisecond(mark.started) for mark in marks]
+    bounds = _turn_bounds(steps, marks)
     owner = len(starts) - 1
     owners: list[int] = []
-    for step in reversed(steps):
+    for step, (low, high) in zip(reversed(steps), reversed(bounds), strict=True):
         stamp = _stamp(step.timestamp)
         if stamp is not None:
             owner = max((i for i, start in enumerate(starts) if start <= stamp), default=0)
-        owners.append(owner)
+        owners.append(min(max(owner, low), high))
     windows: list[list[Step]] = [[] for _ in starts]
     for step, index in zip(steps, reversed(owners), strict=True):
         windows[index].append(step)
     return windows
+
+
+def _turn_bounds(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[tuple[int, int]]:
+    """The first and last turn each step can belong to, from the user messages found in order.
+    The agent's clock may differ from the SDK's, so timestamps only decide between these."""
+    found = _user_positions(steps, marks)
+    bounds: list[tuple[int, int]] = []
+    for k in range(len(steps)):
+        low = max((turn for turn, at in found.items() if at <= k), default=0)
+        high = min((turn - 1 for turn, at in found.items() if at > k), default=len(marks) - 1)
+        bounds.append((low, high))
+    return bounds
+
+
+def _user_positions(steps: Sequence[Step], marks: Sequence[TurnMark]) -> dict[int, int]:
+    texts = [_plain(step.message) if step.source == "user" else None for step in steps]
+    wanted = [_plain(mark.user) for mark in marks]
+    after = next((i for i, step in enumerate(steps) if step.source == "agent"), len(steps))
+    found: dict[int, int] = {}
+    for turn in range(1, len(marks)):
+        places = [i for i in range(after, len(steps)) if texts[i] == wanted[turn]]
+        if not places or len(places) > wanted[turn:].count(wanted[turn]):
+            continue
+        found[turn] = places[0]
+        after = places[0] + 1
+    return found
+
+
+def _plain(message: object) -> str | None:
+    return " ".join(message.split()) if isinstance(message, str) else None
 
 
 def _to_millisecond(moment: datetime) -> datetime:
@@ -116,7 +147,7 @@ def _turn_steps(turn: TurnTrajectory) -> list[Step]:
 
 
 def _with_user(own: Sequence[Step], text: str) -> list[Step]:
-    if any(step.source == "user" and step.message == text for step in own):
+    if any(step.source == "user" and _plain(step.message) == _plain(text) for step in own):
         return list(own)
     user = Step(step_id=0, source="user", message=text)
     first_agent = next((i for i, step in enumerate(own) if step.source == "agent"), len(own))
