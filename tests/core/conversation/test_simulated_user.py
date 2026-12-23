@@ -72,10 +72,10 @@ def judge(monkeypatch):
     return install
 
 
-def player(case=None, settings=None):
+def player(case=None, settings=None, question="hi"):
     return SimulatedPlayer(
         case or spec(),
-        "hi",
+        question,
         judge=JUDGE,
         api_key="k",
         settings=settings,
@@ -296,6 +296,21 @@ async def test_revealed_facts_carry_into_the_next_prompt(judge):
     await p.next(ASKED)
     assert "Facts given so far: order_id. Facts not given yet: zip." in fake.calls[1]["user_prompt"]
     assert p._revealed == ["order_id", "zip"]
+
+
+@pytest.mark.parametrize("where", ["question", "scripted turn"])
+async def test_a_fact_the_script_states_is_already_given(judge, where):
+    fake = judge(reply("As I said, A-1. My zip is 10001.", revealed=["order_id", "zip"]))
+    fact = "Order a-1 is late"
+    if where == "question":
+        p = player(question=fact)
+    else:
+        p = player(spec(mode="hybrid", turns=[fact]))
+        await p.next([])
+    await p.next([])
+    await p.next(ASKED)
+    assert "Facts given so far: order_id. Facts not given yet: zip." in fake.calls[0]["user_prompt"]
+    assert len(fake.calls) == 1 and p.record({})["retries"] == 0
 
 
 async def test_usage_is_shared_with_the_judge_call(judge):
