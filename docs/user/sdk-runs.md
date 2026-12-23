@@ -77,7 +77,7 @@ A case with a `conversation` block (see [Case schema](case-schema.md#conversatio
 
 The conversation ends after the last scripted turn, after `max_turns` user messages, when a call returns `RunResult(ended=True)`, or when a call fails (it raises, or returns no answer and no output): the run is then `failed` with the error of that turn, for example `turn 2: RuntimeError: agent down`.
 
-A task that returns its own `RunResult(session_id=...)` must return the same one on every call; otherwise the run fails. A trajectory pushed on every call must hold only that call's steps: evalkit joins them into one; otherwise the SDK reads the trajectory from the session's spans. The run stores the conversation under `metrics.conversation`: the messages, the number of turns, why it ended (`ended_by`) and each call's `evalkit.run` span id.
+A task that returns its own `RunResult(session_id=...)` must return the same one on every call; otherwise the run fails. A trajectory pushed on every call must hold only that call's steps: evalkit joins them into one. If your agent's trajectory holds the whole session each time, declare it with `--provides session_trajectory=true` (see [Capabilities](#capabilities)): the run then keeps the last one pushed, and is `partial` when it holds fewer user messages than completed turns. A task that pushes none has its trajectory read from the session's spans. The run stores the conversation under `metrics.conversation`: the messages, the number of turns, why it ended (`ended_by`) and each call's `evalkit.run` span id.
 
 A dataset with conversation cases needs a task with a `messages` parameter: without one, `run_experiment` raises `TypeError` before it creates the experiment.
 

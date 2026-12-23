@@ -9,7 +9,12 @@ from evalkit.contracts.enums import RunStatus
 from evalkit.core.conversation.loop import ConversationOutcome, drive_conversation
 from evalkit.core.conversation.players import player_for
 from evalkit.core.conversation.record import ConversationState, conversation_record
-from evalkit.core.conversation.trajectory_merge import TurnMark, TurnTrajectory, merge_turns
+from evalkit.core.conversation.trajectory_merge import (
+    TurnMark,
+    TurnTrajectory,
+    check_session_trajectory,
+    merge_turns,
+)
 from evalkit.core.conversation.transport import TurnReply, TurnRequest
 from evalkit.sdk.outcome import Outcome
 
@@ -45,6 +50,7 @@ async def converse(
     *,
     session: str,
     started: datetime,
+    session_trajectory: bool = False,
 ) -> Outcome:
     transport = SdkTransport(call)
     state = ConversationState()
@@ -57,7 +63,9 @@ async def converse(
     )
     turns = transport.outcomes
     users = [m.content for m in result.messages if m.role == "user"][len(spec.history) // 2 :]
-    outcome = _combined(result, turns, session=session, started=started)
+    outcome = _combined(
+        result, turns, session=session, started=started, session_trajectory=session_trajectory
+    )
     outcome.turn_marks = [
         TurnMark(started=turn.started, user=user, answer=turn.answer)
         for turn, user in zip(turns, users, strict=False)
@@ -70,7 +78,12 @@ async def converse(
 
 
 def _combined(
-    result: ConversationOutcome, turns: Sequence[Outcome], *, session: str, started: datetime
+    result: ConversationOutcome,
+    turns: Sequence[Outcome],
+    *,
+    session: str,
+    started: datetime,
+    session_trajectory: bool,
 ) -> Outcome:
     last_error = turns[-1].error if turns else None
     outcome = Outcome(
@@ -92,9 +105,23 @@ def _combined(
         )
         return outcome
     outcome.session_id = sessions[0] if sessions else session
-    if turns and all(t.trajectory is not None for t in turns):
+    if session_trajectory:
+        outcome.trajectory = next((t.trajectory for t in reversed(turns) if t.trajectory), None)
+        outcome.trajectory_note = _missing_turns(outcome.trajectory, turns)
+    elif turns and all(t.trajectory is not None for t in turns):
         outcome.trajectory = _merged(result, turns, outcome.session_id)
     return outcome
+
+
+def _missing_turns(pushed: dict | None, turns: Sequence[Outcome]) -> str | None:
+    if pushed is None:
+        return None
+    try:
+        trajectory = validate_trajectory(pushed)
+    except TrajectoryValidationError:
+        return None
+    completed = sum(1 for turn in turns if turn.status == RunStatus.COMPLETED)
+    return check_session_trajectory(trajectory, completed)
 
 
 def _merged(result: ConversationOutcome, turns: Sequence[Outcome], session_id: str) -> dict:
