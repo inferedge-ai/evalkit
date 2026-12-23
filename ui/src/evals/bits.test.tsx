@@ -23,3 +23,22 @@ test("a rubric table names each item's verdict for a screen reader", () => {
   expect(verdictOf(/late fee/)).toHaveAccessibleName("satisfied");
   expect(verdictOf(/policy/)).toHaveAccessibleName("absent");
 });
+
+test("a field only some items have leaves the other cells empty", () => {
+  render(
+    <ScoreDetail
+      score={{
+        score: 0.5,
+        label: "flag",
+        explanation: null,
+        items: [
+          { value: "30 days", verdict: "grounded" },
+          { value: "12 months", verdict: "unsupported", flagged: true },
+        ],
+      }}
+    />,
+  );
+  const [, first, second] = screen.getAllByRole("row");
+  expect(within(first).getAllByRole("cell").at(-1)).toBeEmptyDOMElement();
+  expect(within(second).getAllByRole("cell").at(-1)).toHaveTextContent("true");
+});

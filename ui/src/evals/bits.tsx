@@ -380,6 +380,7 @@ function HeadCell({
 const LONG_CELL = 240;
 
 function Cell({ value }: { value: unknown }) {
+  if (value === undefined) return null;
   // A judge can nest a whole sub-verdict inside an item field (the citation
   // check rides along in `source`); the shape router draws it as a row of
   // stats rather than a wall of yaml.
