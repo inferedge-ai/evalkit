@@ -204,11 +204,12 @@ async def resolve_runs(
     harness: list[RunListItem] = []
     harness_total = 0
 
-    async def evals(items: list[RunListItem]) -> set[str]:
+    async def covered(items: list[RunListItem]) -> set[str]:
         known = await runs_by_harness_ids(session, record.id, [item.run_id for item in items])
         run_ids = {run_id for run_id, item in known.items() if item.experiment_id is not None}
         sessions = await eval_sessions_among(session, record.id, session_ids(items))
-        return matching_runs(items, run_ids, sessions)
+        matched = matching_runs(items, run_ids, sessions)
+        return matched if source == "app" else matched - run_ids
 
     # Spec "Runs browser": an unreachable harness still lists the stored runs, with a note.
     try:
@@ -220,7 +221,7 @@ async def resolve_runs(
             query=query,
             user_id=user_id,
             org_id=org_id,
-            exclude=evals if source == "app" else None,
+            exclude=covered,
         )
         harness, harness_total = listed.runs, listed.total
         if listed.capped:
@@ -257,6 +258,7 @@ async def list_runs(
     since: datetime | None = None,
     until: datetime | None = None,
     run_id: Annotated[list[str] | None, Query()] = None,
+    session_id: Annotated[list[str] | None, Query()] = None,
 ) -> dict:
     record = await agent_or_404(stores.agents, agent)
     page = await resolve_runs(
@@ -276,9 +278,15 @@ async def list_runs(
         no_session=no_session,
         run_ids=run_id,
     )
-    return page.model_dump(
+    body = page.model_dump(
         mode="json", exclude={"harness_note"} if page.harness_note is None else None
     )
+    if session_id is None:
+        return body
+    return {
+        **body,
+        "eval_sessions": sorted(await eval_sessions_among(session, record.id, session_id)),
+    }
 
 
 async def read_trajectory(
