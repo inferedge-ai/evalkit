@@ -77,7 +77,7 @@ A case with a `conversation` block (see [Case schema](case-schema.md#conversatio
 
 The conversation ends after the last scripted turn, after `max_turns` user messages, when a call returns `RunResult(ended=True)`, or when a call fails (it raises, or returns no answer and no output): the run is then `failed` with the error of that turn, for example `turn 2: RuntimeError: agent down`.
 
-A task that returns its own `RunResult(session_id=...)` must return the same one on every call; otherwise the run fails. A trajectory pushed on every call is merged into one; otherwise the SDK reads the trajectory from the session's spans. The run stores the conversation under `metrics.conversation`: the messages, the number of turns, why it ended (`ended_by`) and each call's `evalkit.run` span id.
+A task that returns its own `RunResult(session_id=...)` must return the same one on every call; otherwise the run fails. A trajectory pushed on every call must hold only that call's steps: evalkit joins them into one; otherwise the SDK reads the trajectory from the session's spans. The run stores the conversation under `metrics.conversation`: the messages, the number of turns, why it ended (`ended_by`) and each call's `evalkit.run` span id.
 
 A dataset with conversation cases needs a task with a `messages` parameter: without one, `run_experiment` raises `TypeError` before it creates the experiment. Agents driven through the Harness API skip conversation cases for now.
 
@@ -96,7 +96,7 @@ The SDK stamps `session.id` and the `evalkit.*` attributes only on spans made in
       return httpx2.post(AGENT_URL, json=input, headers=headers).json()["answer"]
   ```
 
-- **Return the agent's session.** The agent puts its own session id on its root span as `session.id`, and the task returns it. Use this when the trace context cannot reach the agent, for example through a queue. The SDK moves its `evalkit.run` span into that session, so no empty session is left behind, and the trajectory is built from the agent's trace.
+- **Return the agent's session.** The agent puts its own session id on its root span as `session.id`, and the task returns it. Use this when the trace context cannot reach the agent, for example through a queue. The SDK moves its `evalkit.run` span into that session, so no empty session is left behind, and the trajectory is built from the agent's trace. On a conversation case, call `tracing.register` in the task's process too: each `evalkit.run` span tells the server when a turn ended, and without them the last turn's spans can be missed when they arrive late.
 
   ```python
   def task(input: dict) -> RunResult:
