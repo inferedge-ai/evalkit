@@ -285,6 +285,12 @@
 
 ### Improvements
 
+- **Web UI:** The Case tab of a conversation run shows the whole
+  conversation, turn by turn, instead of the first question beside the last
+  answer. Each user message says whether it came from the case or from the
+  simulated user, and the tab shows why the conversation ended and what the
+  simulated user was told. The `gauge_turns` reading is labelled "agent steps",
+  since it counts the agent's steps and not the turns of the conversation.
 - **Web UI:** Settings pages sit in a centred column, with each page's title
   and buttons at the top of the column instead of a bar across the page.
 - **Web UI:** Settings has an App settings section for admins, with

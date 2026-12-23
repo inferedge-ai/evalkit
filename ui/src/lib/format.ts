@@ -169,6 +169,12 @@ export function answerText(answer: unknown): string {
   return JSON.stringify(answer, null, 2);
 }
 
+const GAUGE_LABELS: Record<string, string> = { gauge_turns: "agent steps" };
+
+export function gaugeLabel(name: string): string {
+  return GAUGE_LABELS[name] ?? name.replace(/^gauge_/, "").replaceAll("_", " ");
+}
+
 export function questionText(input: unknown): string {
   if (input && typeof input === "object") {
     const rec = input as Record<string, unknown>;

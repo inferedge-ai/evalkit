@@ -26,6 +26,7 @@ import {
   Tag,
   TimeSpan,
 } from "./bits";
+import { ConversationView } from "./ConversationView";
 import { RunTabs, TRAJECTORY_TABS } from "../runs/RunTabs";
 import { Select } from "../lib/Select";
 import { useFollowWorkspace } from "../shell/workspace";
@@ -228,6 +229,7 @@ export function RunPage() {
 
   const record = run?.agent_run ?? null;
   const scores = run ? toEvalScores(run.evaluations) : {};
+  const conversation = record?.metrics.conversation ?? null;
   const structured = outputText(record?.output);
   const hasAnswer = record?.answer != null;
   const agent = status?.agent;
@@ -363,15 +365,31 @@ export function RunPage() {
         <div className="mt-3 flex min-h-96 flex-1 flex-col">
           {tab === "case" ? (
             <div className="shrink-0">
+              {!example && conversation && (
+                <ConversationView
+                  key={run?.experiment_run_id}
+                  record={conversation}
+                />
+              )}
               {example && (
                 <div className="grid gap-x-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
                   <div className="min-w-0">
-                    <div className="eyebrow">Question</div>
-                    <Card>
-                      <CardContent>
-                        <Markdown text={questionText(example.input)} math />
-                      </CardContent>
-                    </Card>
+                    {conversation ? (
+                      <ConversationView
+                        key={run?.experiment_run_id}
+                        record={conversation}
+                        spec={example.conversation}
+                      />
+                    ) : (
+                      <>
+                        <div className="eyebrow">Question</div>
+                        <Card>
+                          <CardContent>
+                            <Markdown text={questionText(example.input)} math />
+                          </CardContent>
+                        </Card>
+                      </>
+                    )}
                   </div>
                   <div className="min-w-0">
                     <FixtureList files={example.files} />
@@ -390,7 +408,7 @@ export function RunPage() {
                 </>
               )}
 
-              {(hasAnswer || !structured) && (
+              {!conversation && (hasAnswer || !structured) && (
                 <>
                   <div className="eyebrow">Answer</div>
                   <Card className="lg:py-6">

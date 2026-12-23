@@ -1,5 +1,11 @@
 import { erroredNote, selectedCases } from "../lib/experimentStatus";
-import { fmtDelta, fmtGauge, fmtScore, severity } from "../lib/format";
+import {
+  fmtDelta,
+  fmtGauge,
+  fmtScore,
+  gaugeLabel,
+  severity,
+} from "../lib/format";
 import {
   bucketCards,
   compareCards,
@@ -14,9 +20,6 @@ export const HEADLINE_GAUGES = [
   "gauge_agent_cost_usd",
   "gauge_duration_seconds",
 ];
-
-const gaugeLabel = (name: string) =>
-  name.replace(/^gauge_/, "").replaceAll("_", " ");
 
 function Delta({ value }: { value: number | null }) {
   if (value === null || Math.abs(value) < 0.005) return null;
