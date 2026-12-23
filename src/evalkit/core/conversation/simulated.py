@@ -136,14 +136,17 @@ def render_conversation(messages: Sequence[Message]) -> str:
     return cut + "\n".join(reversed(kept))
 
 
-def facts_in(reply: SimulatedReply, known: Mapping[str, str]) -> set[str]:
-    said = reply.message.casefold()
-    stated = {
+def facts_stated(message: str, known: Mapping[str, str]) -> set[str]:
+    said = message.casefold()
+    return {
         key
         for key, value in known.items()
         if len(value) >= FACT_MIN_CHARS and value.casefold() in said
     }
-    return stated | set(reply.revealed)
+
+
+def facts_in(reply: SimulatedReply, known: Mapping[str, str]) -> set[str]:
+    return facts_stated(reply.message, known) | set(reply.revealed)
 
 
 def check_reply(
@@ -204,15 +207,19 @@ class SimulatedPlayer:
 
     async def next(self, messages: Sequence[Message]) -> UserTurn | None:
         if self._sent < len(self._scripted):
+            message = self._scripted[self._sent]
             self._sent += 1
-            return UserTurn(content=self._scripted[self._sent - 1])
+            self._reveal(facts_stated(message, self._spec.user.known))
+            return UserTurn(content=message)
         reply = await self._ask(messages, None)
         if reply.stop is not None:
             return UserTurn(content="", stop=STOPS[reply.stop])
         self._sent += 1
-        given = facts_in(reply, self._spec.user.known)
-        self._revealed.extend(sorted(given - set(self._revealed)))
+        self._reveal(facts_in(reply, self._spec.user.known))
         return UserTurn(content=reply.message.strip())
+
+    def _reveal(self, facts: set[str]) -> None:
+        self._revealed.extend(sorted(facts - set(self._revealed)))
 
     async def _ask(
         self, messages: Sequence[Message], rejected: tuple[SimulatedReply, str] | None
