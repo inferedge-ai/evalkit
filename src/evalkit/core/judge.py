@@ -106,15 +106,16 @@ def explain_failure(api_type: str, exc: openai.APIError) -> str:
     return f"the judge's {api_type} endpoint answered {status}: {message}"
 
 
-FIRST_TRY_SECONDS = 120
-SECOND_TRY_SECONDS = 300
+TRY_SECONDS = 300
 BUSY_STATUSES = frozenset({429, 529})
 BUSY_WAIT_SECONDS = 20
 
 
-async def _answer_or_none(sent: dict[str, Any], seconds: int) -> Any | None:
+async def _answer_or_none(sent: dict[str, Any]) -> Any | None:
     try:
-        return await litellm.acompletion(**sent, timeout=seconds)
+        return await litellm.acompletion(**sent, timeout=TRY_SECONDS)
+    except openai.APITimeoutError:
+        raise
     except openai.APIError as exc:
         status = find_response_status(exc)
         if status is not None and status not in BUSY_STATUSES:
@@ -131,10 +132,10 @@ async def complete(api_type: str, request: dict[str, Any]) -> Any:
     )
     sent = request if client is None else {**request, "client": client}
     try:
-        answer = await _answer_or_none(sent, FIRST_TRY_SECONDS)
+        answer = await _answer_or_none(sent)
         if answer is not None:
             return answer
-        return await litellm.acompletion(**sent, timeout=SECOND_TRY_SECONDS)
+        return await litellm.acompletion(**sent, timeout=TRY_SECONDS)
     except openai.APIError as exc:
         raise JudgeFailed(describe_failure(api_type, exc, request["api_base"])) from exc
     finally:

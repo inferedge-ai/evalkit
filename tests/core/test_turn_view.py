@@ -1,3 +1,4 @@
+import tracemalloc
 from datetime import UTC, datetime
 
 from evalkit.contracts.atif import validate_trajectory
@@ -164,6 +165,32 @@ def test_reply_joining_several_step_texts_is_not_shown_twice():
     )
     assert turn_view is not None
     assert turn_view.turns[0].shown == ("Checking...", "Done.")
+
+
+def test_a_long_turn_is_matched_without_joining_every_run():
+    texts = [f"{i:03d} " + "x" * 996 for i in range(300)]
+    steps = view(
+        {"source": "user", "message": "go"},
+        *({"source": "agent", "message": text} for text in texts),
+    )
+    rec = record(("user", "go"), ("assistant", f"{texts[-2]}\n\n{texts[-1]}"))
+    tracemalloc.start()
+    try:
+        turn_view = build_turn_view(rec, steps)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert turn_view is not None
+    assert turn_view.turns[0].shown == tuple(texts)
+    assert peak < 20_000_000
+
+
+def test_a_cut_reply_longer_than_the_step_texts_is_still_shown():
+    cut = "a" * MAX_MESSAGE_CHARS
+    steps = view({"source": "user", "message": "go"}, {"source": "agent", "message": "a" * 10})
+    turn_view = build_turn_view(record(("user", "go"), ("assistant", cut), truncated=True), steps)
+    assert turn_view is not None
+    assert turn_view.turns[0].shown == ("a" * 10, cut)
 
 
 def test_counts_that_disagree_fall_back_to_the_record():

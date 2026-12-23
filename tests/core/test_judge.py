@@ -8,6 +8,7 @@ from respx import MockResponse
 
 from evalkit.contracts.notes import API_TYPES
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core import judge as judge_core
 from evalkit.core.endpoints import UnsafeUrlPart
 from evalkit.core.judge import (
     OPENAI_CLIENT_API_TYPES,
@@ -376,20 +377,26 @@ async def verdict_from_judge(cfg: JudgeSettings = CFG) -> Verdict:
     return parsed
 
 
-@pytest.mark.parametrize("failure", [httpx.ReadTimeout("slow"), httpx.ConnectError("down")])
-async def test_a_call_that_times_out_or_cannot_connect_is_tried_once_more(llm, failure):
+async def test_a_call_that_cannot_connect_is_tried_once_more_with_the_full_time(llm, monkeypatch):
+    waits = []
+    send = judge_core.litellm.acompletion
+
+    async def spy(**kwargs):
+        waits.append(kwargs["timeout"])
+        return await send(**kwargs)
+
+    monkeypatch.setattr(judge_core.litellm, "acompletion", spy)
     answer = httpx.Response(200, json=completion('{"score": 1, "reason": "ok"}'))
-    route = llm.post(URL).mock(side_effect=[failure, answer])
+    route = llm.post(URL).mock(side_effect=[httpx.ConnectError("down"), answer])
     assert (await verdict_from_judge()).score == 1
-    assert route.call_count == 2
+    assert route.call_count == 2 and waits == [300, 300]
 
 
-async def test_a_second_timeout_fails_the_call(llm):
-    slow = [httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow")]
-    route = llm.post(URL).mock(side_effect=slow)
+async def test_a_call_that_times_out_is_not_sent_again(llm):
+    route = llm.post(URL).mock(side_effect=httpx.ReadTimeout("slow"))
     with pytest.raises(JudgeFailed):
         await verdict_from_judge()
-    assert route.call_count == 2
+    assert route.call_count == 1
 
 
 @pytest.mark.parametrize("status", [429, 529])
