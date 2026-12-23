@@ -29,7 +29,7 @@ def traced():
     return provider, exporter
 
 
-async def run(task, case=None, provider=None):
+async def run(task, case=None, provider=None, **kwargs):
     provider = provider or traced()[0]
     return await run_case(
         task,
@@ -40,6 +40,7 @@ async def run(task, case=None, provider=None):
         exp_id=7,
         model=None,
         provider=provider,
+        **kwargs,
     )
 
 
@@ -109,6 +110,50 @@ async def test_pushed_trajectories_are_merged_only_when_every_turn_pushes():
         return RunResult(answer="x", trajectory=pushed)
 
     assert (await run(some)).trajectory is None
+
+
+def whole_session(messages, metadata):
+    said = [*messages, {"role": "assistant", "content": f"a{metadata['turn']}"}]
+    source = {"user": "user", "assistant": "agent"}
+    return {
+        "schema_version": "ATIF-v1.8",
+        "agent": {"name": "bot"},
+        "steps": [
+            {"step_id": i, "source": source[m["role"]], "message": m["content"]}
+            for i, m in enumerate(said, 1)
+        ],
+        "final_metrics": {"total_prompt_tokens": 10 * metadata["turn"]},
+    }
+
+
+async def test_a_session_trajectory_agent_keeps_only_the_last_one_it_pushed():
+    def task(messages, metadata):
+        return RunResult(
+            answer=f"a{metadata['turn']}", trajectory=whole_session(messages, metadata)
+        )
+
+    outcome = await run(task, session_trajectory=True)
+    assert outcome.trajectory is not None
+    assert [s["message"] for s in outcome.trajectory["steps"]] == [
+        "hi",
+        "a1",
+        "more",
+        "a2",
+        "thanks",
+        "a3",
+    ]
+    assert outcome.trajectory["final_metrics"]["total_prompt_tokens"] == 30
+    assert outcome.trajectory_note is None
+
+
+async def test_a_session_trajectory_that_misses_turns_gets_a_note():
+    def task(messages, metadata):
+        pushed = whole_session(messages, metadata) if metadata["turn"] == 1 else None
+        return RunResult(answer=f"a{metadata['turn']}", trajectory=pushed)
+
+    outcome = await run(task, session_trajectory=True)
+    assert outcome.trajectory is not None
+    assert outcome.trajectory_note == "the session trajectory holds 1 user messages for 3 turns"
 
 
 async def test_an_invalid_pushed_trajectory_is_kept_for_the_run_to_reject():

@@ -18,6 +18,7 @@ class Outcome(BaseModel):
     status: str = "failed"
     session_id: str | None = None
     trajectory: dict[str, Any] | None = None
+    trajectory_note: str | None = None
     wall_ms: int = 0
     ended: bool = False
     span_id: str | None = None

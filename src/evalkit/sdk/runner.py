@@ -315,6 +315,7 @@ async def run_case(
     exp_id: int | None,
     model: str | None,
     provider: Any,
+    session_trajectory: bool = False,
 ) -> Outcome:
     if case.conversation is None:
         return await call_task_traced(
@@ -346,7 +347,12 @@ async def run_case(
 
     conversation = ConversationSpec.model_validate(case.conversation)
     return await converse(
-        turn, conversation, case.input, session=session, started=datetime.now(UTC)
+        turn,
+        conversation,
+        case.input,
+        session=session,
+        started=datetime.now(UTC),
+        session_trajectory=session_trajectory,
     )
 
 
@@ -418,7 +424,8 @@ async def settle_and_record(
     if outcome.trajectory is not None:
         try:
             validate_trajectory(outcome.trajectory)
-            trajectory_doc, status = outcome.trajectory, "valid"
+            trajectory_doc, note = outcome.trajectory, outcome.trajectory_note
+            status = "valid" if note is None else "partial"
         except TrajectoryValidationError as exc:
             status = "invalid"
             deps.progress(f"run {case.case_id} #{repetition}: pushed trajectory invalid: {exc}")
@@ -616,6 +623,7 @@ async def _dry_run(
             exp_id=None,
             model=model,
             provider=provider,
+            session_trajectory=sdk_capabilities(definition).provides.session_trajectory,
         )
         progress(f"dry run {case.case_id}: {outcome.status}")
         progress(f"  answer: {outcome.answer if outcome.answer is not None else outcome.output}")
@@ -623,8 +631,10 @@ async def _dry_run(
             progress(f"  error: {outcome.error}")
         status: str | None = None
         if outcome.trajectory is not None:
-            status = "valid"
+            status = "valid" if outcome.trajectory_note is None else "partial"
             progress(f"  pushed trajectory: {len(outcome.trajectory.get('steps') or [])} steps")
+            if outcome.trajectory_note is not None:
+                progress(f"  {outcome.trajectory_note}")
         elif outcome.session_id is not None:
             assert deps.sessions is not None
             try:
@@ -815,6 +825,7 @@ async def arun_experiment(
                     exp_id=exp.id,
                     model=model,
                     provider=provider,
+                    session_trajectory=sdk_capabilities(definition).provides.session_trajectory,
                 )
             summaries.append(
                 await settle_and_record(

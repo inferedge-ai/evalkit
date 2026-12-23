@@ -80,6 +80,13 @@ def server(tmp_path_factory, stub_judges_module, module_db_url):
             mapping=reference_mapping(),
         )
         await seed_agent(factory, "pushed", "admin", harness_url=None, settings=AgentSettings())
+        await seed_agent(
+            factory,
+            "replaying",
+            "admin",
+            harness_url=None,
+            settings=AgentSettings(provides={"session_trajectory": True}),
+        )
         await seed_agent(factory, "harnessy", "admin", harness_url="http://x")
         await seed_agent(
             factory,
@@ -1004,6 +1011,35 @@ async def test_scripted_conversation_is_one_agent_run(env, tmp_path):
     ]
     doc = json.loads(blob.objects[f"{tenant_prefix('default')}{record.trajectory_key}"])
     assert [t["turn"] for t in doc["extra"]["conversation_turns"]] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(("pushes", "status"), [(3, "valid"), (1, "partial")])
+async def test_an_agent_that_pushes_the_whole_session_is_not_counted_twice(
+    env, tmp_path, pushes, status
+):
+    srv, blob, _ = env
+    name = f"chat-replayed-{pushes}"
+    chat_suite(tmp_path, name, ["more", "thanks"])
+    source = {"user": "user", "assistant": "agent"}
+
+    def task(messages, metadata):
+        said = [*messages, {"role": "assistant", "content": "ok"}]
+        steps = [
+            {"step_id": i, "source": source[m["role"]], "message": m["content"]}
+            for i, m in enumerate(said, 1)
+        ]
+        pushed = {"schema_version": "ATIF-v1.8", "agent": {"name": "bot"}, "steps": steps}
+        return RunResult(answer="ok", trajectory=pushed if metadata["turn"] <= pushes else None)
+
+    result = await arun_experiment(
+        dataset=name, agent="replaying", task=task, trajectory_wait_seconds=0
+    )
+    [summary] = result.runs
+    assert summary.status == "completed" and summary.trajectory_status == status
+    _, [run] = await srv.experiment(result.experiment_id)
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{run.agent_run.trajectory_key}"])
+    assert len(doc["steps"]) == 2 * pushes
+    assert (run.agent_run.trajectory_note is None) == (status == "valid")
 
 
 async def test_otel_conversation_reads_one_trajectory_from_the_shared_session(env, tmp_path):

@@ -53,7 +53,9 @@
   the agent's replies it holds, then by time. When the timestamps show that the
   agent's clock is off, it is corrected by when each reply was written and
   received. An agent step read from spans holds when its model call ended, in
-  `extra.ended_at`. `run_experiment` raises `TypeError` when a
+  `extra.ended_at`. An SDK agent that pushes the whole
+  session's trajectory on every call declares `provides.session_trajectory`,
+  and the run keeps the last one instead of joining them. `run_experiment` raises `TypeError` when a
   dataset has conversation cases and the task has no `messages` parameter.
   Harness runs hold the conversation when the harness declares
   `accepts.conversation` (see the Harness API entry below). Other harness
