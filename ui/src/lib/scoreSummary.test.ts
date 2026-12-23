@@ -272,17 +272,19 @@ describe("failedChecks", () => {
   it("lists the figures claim_grounding flagged, not the harmless ones", () => {
     const text = JSON.stringify({
       contradicted: 1,
-      invented: 1,
+      unsupported: 2,
+      not_checked: 1,
+      claims_not_checked: [{ value: "9 March", note: "the result is cut" }],
       verdicts: [
         { value: "€612.40", verdict: "grounded", note: "" },
-        { value: "€621.40", verdict: "contradicted", note: "it is €612.40" },
-        { value: "1,340", verdict: "invented", note: "nobody gave it" },
+        { value: "€621.40", verdict: "contradicted", flagged: true, note: "" },
+        { value: "1,340", verdict: "unsupported", flagged: true, note: "" },
         { value: "one tin", verdict: "general", note: "" },
         { value: "free", verdict: "unsupported", note: "" },
       ],
     });
     expect(failedChecks(text)).toEqual({
-      lines: ["contradicted: €621.40", "invented: 1,340"],
+      lines: ["contradicted: €621.40", "unsupported: 1,340"],
       more: 0,
     });
   });

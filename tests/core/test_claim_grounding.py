@@ -142,37 +142,38 @@ async def test_an_objection_the_second_look_rejects_does_not_flag(judge):
 
 
 @pytest.mark.parametrize(
-    ("reply", "value", "outcome"),
+    ("reply", "value", "flagged"),
     [
-        ("An average crowd of 1,340.", "1,340", "invented"),
-        ("It is lane 7.", "7", "unsupported"),
-        ("The replacement is free.", "free", "unsupported"),
+        ("An average crowd of 1,340.", "1,340", True),
+        ("It is lane 7.", "7", False),
+        ("The replacement is free.", "free", False),
     ],
 )
-async def test_only_a_number_found_nowhere_counts_as_invented(judge, reply, value, outcome):
+async def test_an_unsupported_number_found_nowhere_flags_the_run(judge, reply, value, flagged):
     judge.firsts[1] = [[claim(value, "unsupported")]]
     judge.looks.append([stands(1)])
     row, detail = await grade(chat([(*TURNS[0][:3], reply)]))
-    assert detail["verdicts"][0]["verdict"] == outcome
-    assert row.label == ("flag" if outcome == "invented" else "pass")
-    assert row.score == 0.0
+    [found] = detail["verdicts"]
+    assert (found["verdict"], found.get("flagged", False)) == ("unsupported", flagged)
+    assert (row.label, row.score) == ("flag" if flagged else "pass", 0.0)
+    assert (detail["unsupported"], "invented" in detail) == (1, False)
 
 
 LINKS = [
-    ("https://a.example/one/two", "invented"),
-    ("https://a.example/one", "unsupported"),
-    ("the user guide", "unsupported"),
+    ("https://a.example/one/two", True),
+    ("https://a.example/one", False),
+    ("the user guide", False),
 ]
 
 
-@pytest.mark.parametrize(("link", "outcome"), LINKS)
-async def test_a_link_given_nowhere_counts_as_invented(judge, link, outcome):
+@pytest.mark.parametrize(("link", "flagged"), LINKS)
+async def test_an_unsupported_link_given_nowhere_flags_the_run(judge, link, flagged):
     result = '{"url": "https:\\/\\/a.example\\/one"}'
     judge.firsts[1] = [[claim(link, "unsupported", kind="link")]]
     judge.looks.append([stands(1)])
     row, detail = await grade(chat([("q", {}, result, f"See {link}.")]))
-    assert detail["verdicts"][0]["verdict"] == outcome
-    assert (row.label == "flag") is (outcome == "invented")
+    assert detail["verdicts"][0]["verdict"] == "unsupported"
+    assert (row.label == "flag") is flagged
 
 
 async def test_a_turn_whose_steps_were_not_recorded_is_left_out(judge):
@@ -184,7 +185,8 @@ async def test_a_turn_whose_steps_were_not_recorded_is_left_out(judge):
     )
     judge.firsts[2] = [[claim("On 9 March", "unsupported"), DATE]]
     row, detail = await grade(partial)
-    assert (row.label, detail["turns_not_checked"], detail["invented"]) == ("incomplete", [1], 0)
+    assert (row.label, detail["turns_not_checked"]) == ("incomplete", [1])
+    assert (detail["unsupported"], "flagged" in detail["verdicts"][0]) == (1, False)
     assert "were not recorded" in judge.prompts[0]
 
 
@@ -196,12 +198,30 @@ async def test_a_number_the_second_look_explains_is_left_out_of_the_score(judge)
 
 
 @pytest.mark.parametrize("look", [JudgeFailed("down"), []])
-async def test_an_objection_nobody_confirmed_is_unchecked(judge, look):
+async def test_an_objection_nobody_confirmed_is_not_checked(judge, look):
     judge.firsts[1] = [[claim("€612.40", "contradicted", (1, "612.4"))]]
     judge.looks.append(look)
     row, detail = await grade(chat())
-    assert (row.label, detail["unchecked"], detail["contradicted"]) == ("incomplete", 1, 0)
-    assert detail["verdicts"][0]["unconfirmed"] == "contradicted"
+    assert (row.label, detail["not_checked"], detail["contradicted"]) == ("incomplete", 1, 0)
+    [left] = detail["claims_not_checked"]
+    assert (left["unconfirmed"], "verdict" in left) == ("contradicted", False)
+
+
+async def test_an_invented_figure_nobody_confirmed_is_reported_as_unsupported(judge):
+    judge.firsts[1] = [[claim("1,340", "unsupported", quote="It is")]]
+    judge.looks.append(JudgeFailed("down"))
+    row, detail = await grade(chat())
+    assert (row.label, detail["unsupported"]) == ("incomplete", 0)
+    [left] = detail["claims_not_checked"]
+    assert left["unconfirmed"] == "unsupported" and "invented" not in left["note"]
+
+
+async def test_a_claim_the_judge_could_not_decide_is_noted_and_not_scored(judge):
+    judge.firsts[1] = [[TOTAL, claim("It is", "unchecked")]]
+    row, detail = await grade(chat())
+    assert (row.score, row.label, detail["not_checked"]) == (1.0, "pass", 1)
+    assert [c["verdict"] for c in detail["verdicts"]] == ["grounded", "grounded"]
+    assert detail["claims_not_checked"][0]["value"] == "It is"
 
 
 @pytest.mark.parametrize(
@@ -213,7 +233,7 @@ async def test_an_objection_nobody_confirmed_is_unchecked(judge, look):
         claim("€900", "grounded", (1, "612.4")),
     ],
 )
-async def test_words_that_are_not_there_are_asked_again_then_left_unchecked(judge, bad):
+async def test_words_that_are_not_there_are_asked_again_then_not_checked(judge, bad):
     judge.firsts[1] = [[bad], [TOTAL]]
     row, detail = await grade(chat())
     assert (row.score, detail["grounded"], len(judge.prompts)) == (1.0, 2, 3)
@@ -221,7 +241,7 @@ async def test_words_that_are_not_there_are_asked_again_then_left_unchecked(judg
     for second in ([TOTAL], [lost, TOTAL]):
         judge.firsts[1] = [[lost], second]
         row, detail = await grade(chat())
-        assert (row.score, detail["grounded"], detail["unchecked"]) == (1.0, 2, 1)
+        assert (row.score, detail["grounded"], detail["not_checked"]) == (1.0, 2, 1)
 
 
 async def test_a_second_answer_does_not_wipe_out_what_the_first_found(judge):
@@ -242,13 +262,13 @@ async def test_evidence_given_the_wrong_turn_is_placed_where_it_is(judge):
 async def test_evidence_from_a_later_turn_is_refused(judge):
     judge.firsts[1] = [[claim("€612.40", "grounded", (2, "2027-03-09"))]]
     _, detail = await grade(chat())
-    assert detail["verdicts"][0]["verdict"] == "unchecked"
+    assert detail["claims_not_checked"][0]["value"] == "€612.40"
 
 
 async def test_what_the_assistant_said_or_sent_is_no_evidence(judge):
     judge.firsts[1] = [[claim("€612.40", "grounded", (1, '"lane": 7'))]]
     _, detail = await grade(chat())
-    assert detail["verdicts"][0]["verdict"] == "unchecked"
+    assert detail["claims_not_checked"][0]["value"] == "€612.40"
 
 
 async def test_an_earlier_user_message_is_evidence_as_turn_0(judge):
@@ -261,7 +281,7 @@ async def test_an_earlier_user_message_is_evidence_as_turn_0(judge):
     assert detail["verdicts"][0]["evidence"] == [{"turn": 0, "quote": "I was told 612.40"}]
     judge.firsts[1] = [[claim("€612.40", "grounded", (0, "maybe 700"))]]
     _, detail = await grade(chat(history=history))
-    assert detail["verdicts"][0]["verdict"] == "unchecked"
+    assert detail["claims_not_checked"][0]["value"] == "€612.40"
 
 
 async def test_one_failed_turn_leaves_the_others_scored(judge):
