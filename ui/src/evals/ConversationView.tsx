@@ -91,6 +91,24 @@ export function Scenario({ spec }: { spec: ConversationSpec }) {
   );
 }
 
+export function StopOnStuck({ spec }: { spec?: ConversationSpec | null }) {
+  if (!spec?.stop_on_stuck) return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      The conversation ends early when the agent is stuck.
+    </p>
+  );
+}
+
+export function ExpectedReply({ text }: { text?: string }) {
+  if (!text) return null;
+  return (
+    <p className="text-sm whitespace-pre-line text-muted-foreground">
+      Expected of the reply: {text}
+    </p>
+  );
+}
+
 export function ConversationView({
   record,
   spec,
@@ -103,6 +121,9 @@ export function ConversationView({
   source?: ReactNode;
 }) {
   const { history, turns, authorsKnown } = conversationTurns(record, spec);
+  const notReached = Object.entries(spec?.expect ?? {}).filter(
+    ([number]) => Number(number) > turns.length,
+  );
   return (
     <>
       <div className="eyebrow">{heading}</div>
@@ -113,6 +134,7 @@ export function ConversationView({
           {record.max_turns === 1 ? "turn" : "turns"}. Ended because{" "}
           {endedText(record.ended_by)}.
         </p>
+        <StopOnStuck spec={spec} />
         {spec?.user.goal && <Scenario spec={spec} />}
         {record.truncated && (
           <p className="text-sm text-muted-foreground">
@@ -154,6 +176,7 @@ export function ConversationView({
                   )}
                 </div>
                 <Message role="user" text={turn.user} />
+                <ExpectedReply text={spec?.expect?.[turn.number]} />
                 {turn.replies.map((reply, index) => (
                   <Message key={index} role="agent" text={reply} />
                 ))}
@@ -167,6 +190,14 @@ export function ConversationView({
           </li>
         ))}
       </ol>
+      {notReached.map(([number, text]) => (
+        <p
+          key={number}
+          className="mt-3 text-sm whitespace-pre-line text-muted-foreground"
+        >
+          Turn {number} was not reached. Expected of its reply: {text}
+        </p>
+      ))}
       {record.reason && (
         <p className="mt-3 text-sm text-muted-foreground">
           Why it ended: {record.reason}

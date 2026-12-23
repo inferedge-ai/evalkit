@@ -195,13 +195,15 @@ function serveChat({
   points = [point],
   runs = () => Response.json([]),
   pinned = refundChat,
+  current = refundChat,
 }: {
   points?: object[];
   runs?: () => Response;
   pinned?: CaseView;
+  current?: CaseView;
 }) {
   serveCase((url) => {
-    if (url.endsWith(CASE_URL)) return Response.json(refundChat);
+    if (url.endsWith(CASE_URL)) return Response.json(current);
     if (url.includes("/scores")) return Response.json({ points });
     if (url.endsWith("/api/experiments/12/runs")) return runs();
     if (url.endsWith("/api/experiments/12/cases"))
@@ -263,6 +265,34 @@ test("a conversation from an earlier version of the case says so", async () => {
   expect(await screen.findByText(/has changed since that run/)).toBeVisible();
   expect(screen.getByText(/messages written in the case/)).toBeVisible();
   expect(screen.getByText("Five working days.")).toBeVisible();
+});
+
+const strictChat: CaseView = {
+  ...refundChat,
+  conversation: {
+    user: { mode: "scripted", turns: ["In days?", "Thanks!"] },
+    stop_on_stuck: true,
+    expect: { "2": "Gives a number of days.", "3": "Closes politely." },
+  },
+};
+
+test("a case that never ran shows what each reply must do", async () => {
+  serveChat({ points: [], current: strictChat });
+  openCase();
+  expect(await screen.findByText(/Gives a number of days/)).toBeVisible();
+  expect(screen.getByText(/Closes politely/)).toBeVisible();
+  expect(screen.getByText(/ends early when the agent is stuck/)).toBeVisible();
+});
+
+test("the latest run shows each expectation at its turn, and those not reached", async () => {
+  serveChat({ runs: chatRun, pinned: strictChat, current: strictChat });
+  openCase();
+  const second = await screen.findByRole("listitem", { name: "Turn 2" });
+  expect(within(second).getByText(/Gives a number of days/)).toBeVisible();
+  expect(
+    screen.getByText(/Turn 3 was not reached.*Closes politely/),
+  ).toBeVisible();
+  expect(screen.getByText(/ends early when the agent is stuck/)).toBeVisible();
 });
 
 test("a latest run without a conversation says so", async () => {
