@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Link } from "react-router-dom";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,7 +11,13 @@ import type {
   ConversationSpec,
   RunDetail,
 } from "../lib/types";
-import { ConversationView, Message, Scenario } from "./ConversationView";
+import {
+  ConversationView,
+  ExpectedReply,
+  Message,
+  Scenario,
+  StopOnStuck,
+} from "./ConversationView";
 
 function PlannedConversation({
   example,
@@ -28,6 +35,7 @@ function PlannedConversation({
         <p className="text-sm text-muted-foreground">
           {PLAYED_BY[mode]}. These are the messages written in the case.
         </p>
+        <StopOnStuck spec={spec} />
         {spec.user.goal && <Scenario spec={spec} />}
       </div>
       <Card>
@@ -40,7 +48,10 @@ function PlannedConversation({
             />
           ))}
           {[questionText(example.input), ...turns].map((text, index) => (
-            <Message key={`user-${index}`} role="user" text={text} />
+            <Fragment key={`user-${index}`}>
+              <Message role="user" text={text} />
+              <ExpectedReply text={spec.expect?.[index + 1]} />
+            </Fragment>
           ))}
           {simulated && (
             <p className="text-sm text-muted-foreground">

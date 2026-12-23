@@ -170,6 +170,9 @@ export interface ConversationSpec {
   history?: { role: "user" | "assistant"; content: string }[];
   max_turns?: number | null;
   success_condition?: string | null;
+  stop_on_stuck?: boolean;
+  // Keyed by the number of the user message; 1 is input.question.
+  expect?: Record<string, string>;
 }
 
 // Mirrors the parts of core/conversation/record.py the run page shows.
