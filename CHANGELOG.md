@@ -149,8 +149,10 @@
   {}`) checks every figure and link the agent gave in a conversation against
   the tool results and user messages it had by that turn, so a false figure
   that no rubric mentions is seen. One that they contradict, or that comes from
-  nowhere, is confirmed by a second judge call and labels the run `flag`. The
-  score is in no bucket and never makes a case failing. The scorecard's
+  nowhere, is confirmed by a second judge call and labels the run `flag`. A
+  claim that could not be decided is counted in `not_checked` and left out of
+  the score. The score is in no bucket and never makes a case failing. The
+  scorecard's
   `ungrounded_runs`, the run summary and the experiment page count those
   conversations. An error of `claim_grounding` or `simulator_fidelity` no
   longer leaves a run out of pass^k.

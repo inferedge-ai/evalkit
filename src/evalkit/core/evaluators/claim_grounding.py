@@ -67,11 +67,11 @@ VERDICTS: tuple[Verdict, ...] = (
 )
 INVENTED = "invented"
 FLAGGED = ("contradicted", INVENTED)
-OUTCOMES = (*VERDICTS[:2], INVENTED, *VERDICTS[2:])
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _LINK = re.compile(r"https?://[^\s)\]>\"'|\\]+")
 INCOMPLETE = "incomplete"
 UNCHECKED: Verdict = "unchecked"
+REPORTED = tuple(verdict for verdict in VERDICTS if verdict != UNCHECKED)
 
 SYSTEM_PROMPT = """\
 You are checking the figures and links an assistant gave a user against what
@@ -370,13 +370,21 @@ async def _second_look(
     return {objection.number: objection for objection in answer.objections}
 
 
+def _reported(entry: dict[str, Any]) -> dict[str, Any]:
+    if entry["verdict"] not in FLAGGED:
+        return entry
+    verdict = "unsupported" if entry["verdict"] == INVENTED else entry["verdict"]
+    return {**entry, "verdict": verdict, "flagged": True}
+
+
 def _settled(entry: dict[str, Any], second: Objection | None) -> dict[str, Any]:
+    first = _reported(entry)["verdict"]
     if second is None:
-        note = f"{entry['note']} (first judged {entry['verdict']}; the second look failed)"
-        return {**entry, "verdict": UNCHECKED, "unconfirmed": entry["verdict"], "note": note}
+        note = f"{entry['note']} (first judged {first}; the second look failed)"
+        return {**entry, "verdict": UNCHECKED, "unconfirmed": first, "note": note}
     if second.stands:
         return entry
-    note = f"{second.reason} (first judged {entry['verdict']}: {entry['note']})"
+    note = f"{second.reason} (first judged {first}: {entry['note']})"
     kept: Verdict = "general" if entry["verdict"] == INVENTED else "unsupported"
     return {**entry, "verdict": kept, "note": note}
 
@@ -418,15 +426,28 @@ async def _check_turn(ctx: EvalContext, view: TurnView, turn: Turn) -> TurnResul
 
 
 def _row(results: Sequence[TurnResult], truncated: bool) -> ScoreRow:
-    claims = [claim for result in results for claim in result.claims]
+    claims = [_reported(claim) for result in results for claim in result.claims]
+    decided = [claim for claim in claims if claim["verdict"] != UNCHECKED]
+    undecided = [
+        {key: value for key, value in claim.items() if key != "verdict"}
+        for claim in claims
+        if claim["verdict"] == UNCHECKED
+    ]
     counts: dict[str, int] = {
-        v: sum(1 for claim in claims if claim["verdict"] == v) for v in OUTCOMES
+        v: sum(1 for claim in decided if claim["verdict"] == v) for v in REPORTED
     }
     unread = [result.turn for result in results if result.error or result.skipped]
-    body = {**counts, "turns_not_checked": unread, "verdicts": claims, "truncated": truncated}
+    body = {
+        **counts,
+        "not_checked": len(undecided),
+        "claims_not_checked": undecided,
+        "turns_not_checked": unread,
+        "verdicts": decided,
+        "truncated": truncated,
+    }
     explanation = json.dumps(body, ensure_ascii=False)
-    judged = len(claims) - counts[UNCHECKED] - counts["general"]
-    open_ended = bool(unread) or any("unconfirmed" in claim for claim in claims)
+    judged = len(decided) - counts["general"]
+    open_ended = bool(unread) or any("unconfirmed" in claim for claim in undecided)
     if judged == 0:
         label = INCOMPLETE if open_ended else "skip"
         return ScoreRow(name=CLAIM_GROUNDING, score=None, label=label, explanation=explanation)
@@ -434,7 +455,7 @@ def _row(results: Sequence[TurnResult], truncated: bool) -> ScoreRow:
     return ScoreRow(
         name=CLAIM_GROUNDING,
         score=counts["grounded"] / judged,
-        label=FLAG_LABEL if any(counts[v] for v in FLAGGED) else clean,
+        label=FLAG_LABEL if any("flagged" in claim for claim in decided) else clean,
         explanation=explanation,
         annotator_kind="LLM",
     )

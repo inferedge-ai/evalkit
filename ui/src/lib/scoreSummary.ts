@@ -250,7 +250,6 @@ const PASSING = new Set([
   "grounded",
   "general",
   "unsupported",
-  "unchecked",
   "not_exercised",
   "not_shown",
 ]);
@@ -286,7 +285,10 @@ export function failedChecks(explanation: string): {
   const parsed = parseJson(explanation);
   if (parsed === undefined) return { lines: [explanation], more: 0 };
   const failed = checks(parsed)
-    .filter((c) => !PASSING.has(String(c.verdict).toLowerCase()))
+    .filter(
+      (c) =>
+        c.flagged === true || !PASSING.has(String(c.verdict).toLowerCase()),
+    )
     .map(
       (c) =>
         `${c.verdict}: ${c.rubric ?? c.text ?? c.check ?? c.value ?? c.note ?? ""}`,
