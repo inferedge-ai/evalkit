@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -163,8 +162,32 @@ class AgentStore:
             raise UnknownAgent(str(agent_id))
         return _definition(found[0], found[1])
 
-    async def create(self, workspace: WorkspaceRef, name: str, **fields: Any) -> AgentDefinition:
-        agent, created = await self.find_or_create(workspace, name, **fields)
+    async def create(
+        self,
+        workspace: WorkspaceRef,
+        name: str,
+        *,
+        harness_url: str | None = None,
+        trajectory_source: TrajectorySource = TrajectorySource.ATIF,
+        repo_url: str | None = None,
+        settings: AgentSettings | None = None,
+        created_by: int | None = None,
+        mapping: dict | None = None,
+        api_key_encrypted: bytes | None = None,
+        app_runs_since: datetime | None = None,
+    ) -> AgentDefinition:
+        agent, created = await self.find_or_create(
+            workspace,
+            name,
+            harness_url=harness_url,
+            trajectory_source=trajectory_source,
+            repo_url=repo_url,
+            settings=settings,
+            created_by=created_by,
+            mapping=mapping,
+            api_key_encrypted=api_key_encrypted,
+            app_runs_since=app_runs_since,
+        )
         if not created:
             raise AgentExists(agent.ref)
         return agent
