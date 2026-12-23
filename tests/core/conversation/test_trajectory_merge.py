@@ -285,6 +285,76 @@ def test_align_follows_user_messages_when_the_agent_clock_is_off(skew):
     assert turns_of(align_turns(read, NAMED)) == [["hi", "r1"], ["more", "r2"], ["bye", "r3"]]
 
 
+ANSWERED = [
+    mark.model_copy(update={"answer": answer})
+    for mark, answer in zip(NAMED, ["r1", "r2", "r3"], strict=True)
+]
+
+
+@pytest.mark.parametrize("skew", [-2, 0, 9.5])
+def test_align_follows_the_replies_when_no_user_message_was_recorded(skew):
+    read = session(
+        [
+            ("agent", "r1", at(1 + skew)),
+            ("agent", "look up", at(11 + skew)),
+            ("agent", " r2\n", at(12 + skew)),
+            ("agent", "r3", at(21 + skew)),
+        ]
+    )
+    assert turns_of(align_turns(read, ANSWERED)) == [
+        ["hi", "r1"],
+        ["more", "look up", " r2\n"],
+        ["bye", "r3"],
+    ]
+
+
+def test_align_keeps_work_after_a_reply_in_its_turn():
+    read = session(
+        [
+            ("agent", "r1", at(1)),
+            ("agent", "follow-ups", at(3)),
+            ("agent", "r2", at(11)),
+            ("agent", "r3", at(21)),
+        ]
+    )
+    assert turns_of(align_turns(read, ANSWERED)) == [
+        ["hi", "r1", "follow-ups"],
+        ["more", "r2"],
+        ["bye", "r3"],
+    ]
+
+
+def test_align_lets_a_user_message_end_the_turn_after_its_reply():
+    read = session(
+        [
+            ("user", "hi", None),
+            ("agent", "r1", at(-1)),
+            ("agent", "follow-ups", at(1)),
+            ("user", "more", None),
+            ("agent", "r2", at(9)),
+        ]
+    )
+    assert turns_of(align_turns(read, ANSWERED[:2])) == [
+        ["hi", "r1", "follow-ups"],
+        ["more", "r2"],
+    ]
+
+
+def test_align_matches_the_same_reply_in_several_turns_only_when_each_is_there():
+    marks = [mark.model_copy(update={"answer": "ok"}) for mark in NAMED]
+    each = session([("agent", "ok", at(-1)), ("agent", "ok", at(9)), ("agent", "ok", at(19))])
+    assert turns_of(align_turns(each, marks)) == [["hi", "ok"], ["more", "ok"], ["bye", "ok"]]
+    one_missing = session([("agent", "ok", at(11)), ("agent", "ok", at(21))])
+    assert turns_of(align_turns(one_missing, marks)) == [["hi"], ["more", "ok"], ["bye", "ok"]]
+    last_missing = session([("agent", "ok", at(1)), ("agent", "ok", at(11))])
+    assert turns_of(align_turns(last_missing, marks)) == [["hi", "ok"], ["more", "ok"], ["bye"]]
+
+
+def test_align_uses_timestamps_when_the_reply_was_reworded():
+    read = session([("agent", "draft", at(1)), ("agent", "r2", at(11)), ("agent", "r3", at(21))])
+    assert turns_of(align_turns(read, ANSWERED)) == [["hi", "draft"], ["more", "r2"], ["bye", "r3"]]
+
+
 def test_align_matches_repeated_user_messages_in_order():
     read = session(
         [
