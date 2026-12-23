@@ -10,7 +10,13 @@ import type { ConversationRecord, ConversationSpec } from "../lib/types";
 
 const FOLD_ABOVE_CHARS = 2_000;
 
-function Message({ role, text }: { role: "user" | "agent"; text: string }) {
+export function Message({
+  role,
+  text,
+}: {
+  role: "user" | "agent";
+  text: string;
+}) {
   const long = text.length > FOLD_ABOVE_CHARS;
   const [open, setOpen] = useState(false);
   const folded = long && !open;
@@ -52,7 +58,7 @@ function Detail({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Scenario({ spec }: { spec: ConversationSpec }) {
+export function Scenario({ spec }: { spec: ConversationSpec }) {
   const { user } = spec;
   const known = Object.entries(user.known ?? {});
   return (
@@ -88,15 +94,20 @@ function Scenario({ spec }: { spec: ConversationSpec }) {
 export function ConversationView({
   record,
   spec,
+  heading = "Conversation",
+  source,
 }: {
   record: ConversationRecord;
   spec?: ConversationSpec | null;
+  heading?: string;
+  source?: ReactNode;
 }) {
   const { history, turns, authorsKnown } = conversationTurns(record, spec);
   return (
     <>
-      <div className="eyebrow">Conversation</div>
+      <div className="eyebrow">{heading}</div>
       <div className="mb-3 flex flex-col gap-2">
+        {source && <p className="text-sm text-muted-foreground">{source}</p>}
         <p className="text-sm text-muted-foreground">
           {PLAYED_BY[record.mode]}. {record.turns} of at most {record.max_turns}{" "}
           {record.max_turns === 1 ? "turn" : "turns"}. Ended because{" "}

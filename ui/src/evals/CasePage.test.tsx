@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -178,4 +178,105 @@ test("when its changelog and comments cannot load, the case page says so", async
   openCase();
   expect(await screen.findByText(/events unavailable/)).toBeInTheDocument();
   expect(await screen.findByText(/comments unavailable/)).toBeInTheDocument();
+});
+
+const refundChat: CaseView = {
+  ...revenue,
+  input: { question: "How long do refunds take?" },
+  conversation: {
+    user: { mode: "hybrid", turns: ["In days?"], goal: "Learn the delay." },
+    max_turns: 5,
+  },
+};
+
+const point = { experiment_id: 12, number: 3, repetitions: 1, scores: {} };
+
+function serveChat({
+  points = [point],
+  runs = () => Response.json([]),
+  pinned = refundChat,
+}: {
+  points?: object[];
+  runs?: () => Response;
+  pinned?: CaseView;
+}) {
+  serveCase((url) => {
+    if (url.endsWith(CASE_URL)) return Response.json(refundChat);
+    if (url.includes("/scores")) return Response.json({ points });
+    if (url.endsWith("/api/experiments/12/runs")) return runs();
+    if (url.endsWith("/api/experiments/12/cases"))
+      return Response.json([pinned]);
+  });
+}
+
+const chatRun = () =>
+  Response.json([
+    { case_id: "another-case", agent_run: { metrics: {} } },
+    {
+      experiment_run_id: 40,
+      case_id: "acme-revenue",
+      repetition: 1,
+      agent_run: {
+        metrics: {
+          conversation: {
+            turns: 2,
+            max_turns: 5,
+            ended_by: "user_done",
+            mode: "hybrid",
+            messages: [
+              { role: "user", content: "How long do refunds take?" },
+              { role: "assistant", content: "About a week." },
+              { role: "user", content: "In days?" },
+              { role: "assistant", content: "Five working days." },
+            ],
+          },
+        },
+      },
+    },
+  ]);
+
+test("a conversation case shows every turn of its latest run", async () => {
+  serveChat({ runs: chatRun });
+  openCase();
+  const second = await screen.findByRole("listitem", { name: "Turn 2" });
+  expect(within(second).getByText("Five working days.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "experiment #3" })).toHaveAttribute(
+    "href",
+    "/experiments/12/acme-revenue",
+  );
+  expect(screen.queryByText("Question")).toBeNull();
+  expect(screen.queryByText(/has changed since/)).toBeNull();
+});
+
+test("a conversation case that never ran shows the messages it sends", async () => {
+  serveChat({ points: [] });
+  openCase();
+  expect(await screen.findByText(/has not run yet/)).toBeInTheDocument();
+  expect(screen.getByText("How long do refunds take?")).toBeInTheDocument();
+  expect(screen.getByText("In days?")).toBeInTheDocument();
+  expect(screen.getByText(/up to 5 turns in all/)).toBeInTheDocument();
+});
+
+test("a conversation from an earlier version of the case says so", async () => {
+  serveChat({ runs: chatRun, pinned: { ...refundChat, content_hash: "old" } });
+  openCase();
+  expect(await screen.findByText(/has changed since that run/)).toBeVisible();
+  expect(screen.getByText(/messages written in the case/)).toBeVisible();
+  expect(screen.getByText("Five working days.")).toBeVisible();
+});
+
+test("a latest run without a conversation says so", async () => {
+  serveChat({});
+  openCase();
+  expect(await screen.findByText(/saved no conversation/)).toBeInTheDocument();
+  expect(screen.getByText("In days?")).toBeInTheDocument();
+});
+
+test("when the latest run cannot load, the case's own messages still show", async () => {
+  serveChat({ runs: () => failure("store unavailable") });
+  openCase();
+  expect(
+    await screen.findByText(/latest run could not be loaded/),
+  ).toBeInTheDocument();
+  expect(screen.getByText("In days?")).toBeInTheDocument();
 });

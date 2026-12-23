@@ -264,6 +264,10 @@
   simulated user, and the tab shows why the conversation ended and what the
   simulated user was told. The `gauge_turns` reading is labelled "agent steps",
   since it counts the agent's steps and not the turns of the conversation.
+- **Web UI:** The page of a conversation case in a dataset shows the whole
+  conversation of the case's latest run, with a link to that run, instead of
+  only the first question. A case that has not run, or that changed since its
+  latest run, shows the messages written in the case.
 - **Web UI:** Settings pages sit in a centred column, with each page's title
   and buttons at the top of the column instead of a bar across the page.
 - **Web UI:** Settings has an App settings section for admins, with
