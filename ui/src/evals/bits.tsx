@@ -47,7 +47,7 @@ import type {
   LintFinding,
 } from "../lib/types";
 import { CodeBlock, CopyButton, InfoTip } from "../lib/ui";
-import { fmtGauge, toYaml } from "../lib/format";
+import { fmtGauge, gaugeLabel, toYaml } from "../lib/format";
 import { gaugeRows } from "../lib/scores";
 import { downloadFile, serverNow } from "../lib/api";
 import { fixtureEntries } from "../lib/fixtures";
@@ -1079,8 +1079,7 @@ export function GaugeReadings({ rows }: { rows: EvaluationRow[] }) {
           className="inline-flex items-center gap-1"
           title={g.explanation ?? g.name}
         >
-          {g.name.replace(/^gauge_/, "").replaceAll("_", " ")}{" "}
-          {fmtGauge(g.name, g.value)}
+          {gaugeLabel(g.name)} {fmtGauge(g.name, g.value)}
           <InfoTip term={g.name} />
         </span>
       ))}

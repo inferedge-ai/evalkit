@@ -152,6 +152,36 @@ export interface CaseFile {
   context: string;
 }
 
+// ── Conversation cases (mirrors contracts/conversation.py) ──────────────
+export type UserMode = "scripted" | "golden" | "simulated" | "hybrid";
+
+export interface ConversationSpec {
+  user: {
+    mode: UserMode;
+    turns?: string[];
+    persona?: string | null;
+    goal?: string | null;
+    known?: Record<string, string>;
+    unknown?: string[];
+    constraints?: string[];
+    difficulty?: string;
+  };
+  max_turns?: number | null;
+  success_condition?: string | null;
+}
+
+// Mirrors the parts of core/conversation/record.py the run page shows.
+export interface ConversationRecord {
+  turns: number;
+  max_turns: number;
+  ended_by: string;
+  reason?: string | null;
+  mode: UserMode;
+  history_len?: number;
+  messages: { role: "user" | "assistant"; content: string }[];
+  truncated?: boolean;
+}
+
 export interface CaseView {
   case_ref: number;
   case_id: string;
@@ -167,7 +197,7 @@ export interface CaseView {
   review_state: string | null;
   review?: ReviewSummary | null;
   twin?: TwinStatus | null;
-  conversation?: Record<string, unknown> | null;
+  conversation?: ConversationSpec | null;
 }
 
 export interface TwinStatus {
@@ -594,7 +624,9 @@ export interface AgentRunRecord {
   trajectory_key: string | null;
   trajectory_status: string | null;
   trajectory_note?: string | null;
-  metrics: Record<string, unknown>;
+  metrics: Record<string, unknown> & {
+    conversation?: ConversationRecord | null;
+  };
   title: string | null;
 }
 

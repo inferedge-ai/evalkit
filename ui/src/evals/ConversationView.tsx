@@ -1,0 +1,166 @@
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Markdown } from "@/components/widgets/Markdown";
+import { cn } from "@/lib/utils";
+import { conversationTurns, endedText, PLAYED_BY } from "../lib/conversation";
+import type { ConversationRecord, ConversationSpec } from "../lib/types";
+
+const FOLD_ABOVE_CHARS = 2_000;
+
+function Message({ role, text }: { role: "user" | "agent"; text: string }) {
+  const long = text.length > FOLD_ABOVE_CHARS;
+  const [open, setOpen] = useState(false);
+  const folded = long && !open;
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      <Badge variant={role === "user" ? "secondary" : "outline"}>
+        {role === "user" ? "User" : "Agent"}
+      </Badge>
+      <div
+        className={cn(
+          "w-full min-w-0",
+          folded &&
+            "max-h-96 overflow-hidden mask-b-from-70% focus-within:max-h-none focus-within:mask-none",
+        )}
+      >
+        <Markdown text={text} math />
+      </div>
+      {long && (
+        <Button
+          variant="link"
+          size="sm"
+          className="px-0"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Show less" : "Show the whole message"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function Detail({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 whitespace-pre-line">{children}</dd>
+    </>
+  );
+}
+
+function Scenario({ spec }: { spec: ConversationSpec }) {
+  const { user } = spec;
+  const known = Object.entries(user.known ?? {});
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer text-muted-foreground">
+        What the simulated user was told
+      </summary>
+      <dl className="mt-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2">
+        {user.persona && <Detail label="Persona">{user.persona}</Detail>}
+        {user.goal && <Detail label="Goal">{user.goal}</Detail>}
+        {known.length > 0 && (
+          <Detail label="Knows">
+            {known.map(([key, value]) => `${key}: ${value}`).join("\n")}
+          </Detail>
+        )}
+        {(user.unknown ?? []).length > 0 && (
+          <Detail label="Doesn't know">{user.unknown?.join("\n")}</Detail>
+        )}
+        {(user.constraints ?? []).length > 0 && (
+          <Detail label="Constraints">{user.constraints?.join("\n")}</Detail>
+        )}
+        {user.difficulty && (
+          <Detail label="Difficulty">{user.difficulty}</Detail>
+        )}
+        {spec.success_condition && (
+          <Detail label="Success condition">{spec.success_condition}</Detail>
+        )}
+      </dl>
+    </details>
+  );
+}
+
+export function ConversationView({
+  record,
+  spec,
+}: {
+  record: ConversationRecord;
+  spec?: ConversationSpec | null;
+}) {
+  const { history, turns, authorsKnown } = conversationTurns(record, spec);
+  return (
+    <>
+      <div className="eyebrow">Conversation</div>
+      <div className="mb-3 flex flex-col gap-2">
+        <p className="text-sm text-muted-foreground">
+          {PLAYED_BY[record.mode]}. {record.turns} of at most {record.max_turns}{" "}
+          {record.max_turns === 1 ? "turn" : "turns"}. Ended because{" "}
+          {endedText(record.ended_by)}.
+        </p>
+        {spec?.user.goal && <Scenario spec={spec} />}
+        {record.truncated && (
+          <p className="text-sm text-muted-foreground">
+            Some long messages were cut when they were saved.
+          </p>
+        )}
+      </div>
+      {history.length > 0 && (
+        <details className="mb-3 text-sm">
+          <summary className="cursor-pointer text-muted-foreground">
+            Earlier messages, fixed by the case ({history.length})
+          </summary>
+          <Card className="mt-2">
+            <CardContent className="flex flex-col gap-4">
+              {history.map((message, index) => (
+                <Message
+                  key={index}
+                  role={message.role === "user" ? "user" : "agent"}
+                  text={message.content}
+                />
+              ))}
+            </CardContent>
+          </Card>
+        </details>
+      )}
+      <ol className="flex flex-col gap-3">
+        {turns.map((turn) => (
+          <li key={turn.number} aria-label={`Turn ${turn.number}`}>
+            <Card>
+              <CardContent className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-meta">
+                  <span className="font-medium">Turn {turn.number}</span>
+                  {authorsKnown && (
+                    <span className="text-muted-foreground">
+                      {turn.byCase
+                        ? "Message from the case"
+                        : "Message by the simulated user"}
+                    </span>
+                  )}
+                </div>
+                <Message role="user" text={turn.user} />
+                {turn.replies.map((reply, index) => (
+                  <Message key={index} role="agent" text={reply} />
+                ))}
+                {turn.replies.length === 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    The agent did not reply.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          </li>
+        ))}
+      </ol>
+      {record.reason && (
+        <p className="mt-3 text-sm text-muted-foreground">
+          Why it ended: {record.reason}
+        </p>
+      )}
+    </>
+  );
+}

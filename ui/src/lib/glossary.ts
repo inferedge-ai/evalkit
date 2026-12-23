@@ -69,7 +69,8 @@ export const GLOSSARY: Record<string, string> = {
   gauge_total_tool_calls: "Tool calls the agent made during the run.",
   gauge_errored_tool_calls: "Tool calls whose result came back as an error.",
   gauge_subagents: "Subagent trajectories the run spawned.",
-  gauge_turns: "Assistant turns in the trajectory.",
+  gauge_turns:
+    "Steps the agent took: its assistant messages in the trajectory, several per user message when it calls tools.",
 };
 
 export function describeTerm(name: string): string | undefined {

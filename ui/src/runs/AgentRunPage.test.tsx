@@ -232,5 +232,5 @@ test("a stored run shows its gauge readings under the header", async () => {
       : undefined,
   );
   openRun();
-  expect(await screen.findByText(/turns 3/)).toBeInTheDocument();
+  expect(await screen.findByText(/agent steps 3/)).toBeInTheDocument();
 });
