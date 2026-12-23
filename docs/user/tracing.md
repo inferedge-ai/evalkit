@@ -185,7 +185,7 @@ One call is one run. The app-run pass decides it once the trace has settled (see
 - Traces without an LLM span, such as health checks, keep no session. A trace with a session id on any span keeps that session.
 - This holds for named agents too, and for agents that import from a trace source.
 - Until the trace settles and a pass runs, it shows under "no session" on the agent's Runs page.
-- A span that arrives after the trace got its session joins it, and the next pass builds the run again.
+- A child span that arrives after the trace got its session joins it, and the next pass builds the run again. A root span that arrives after that pass stays out of the run.
 
 ## Deployed agents
 

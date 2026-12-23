@@ -220,8 +220,9 @@ def register(agent: str | None = None, only: SpanFilter | None = None) -> None:
         agent: The agent every span belongs to, e.g. `myagent` or `myagent@dev`. Leave
             it out when the process runs several agents, and wrap each agent's work in
             `tracing.agent(name)`. Without it, a span that names no agent, by itself or
-            through its parent span, is exported as it is, and the server stores it under
-            an agent it names from `service.name` and the trace's root span.
+            through its parent span, is exported as it is. The server keeps only the LLM,
+            agent and RAG spans of a trace with an LLM span, under an agent it names from
+            `service.name` and the trace's earliest LLM span, and refuses the rest.
         only: Export only the spans this function returns `True` for.
     """
     span_processor = processor(agent, only)
