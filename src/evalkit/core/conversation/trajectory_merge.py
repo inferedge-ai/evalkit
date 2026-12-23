@@ -22,6 +22,7 @@ class TurnMark(BaseModel):
 
     started: datetime
     user: str
+    answer: str | None = None
 
 
 class TurnTrajectory(BaseModel):
@@ -85,7 +86,7 @@ def _windows(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[list[Step
     for step, (low, high) in zip(reversed(steps), reversed(bounds), strict=True):
         stamp = _stamp(step.timestamp)
         if stamp is not None:
-            owner = max((i for i, start in enumerate(starts) if start <= stamp), default=0)
+            owner = _turn_at(stamp, starts)
         owners.append(min(max(owner, low), high))
     windows: list[list[Step]] = [[] for _ in starts]
     for step, index in zip(steps, reversed(owners), strict=True):
@@ -93,8 +94,12 @@ def _windows(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[list[Step
     return windows
 
 
+def _turn_at(stamp: datetime, starts: Sequence[datetime]) -> int:
+    return max((i for i, start in enumerate(starts) if start <= stamp), default=0)
+
+
 def _turn_bounds(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[tuple[int, int]]:
-    """The first and last turn each step can belong to, from the user messages found in order.
+    """The first and last turn each step can belong to, from the messages found in order.
     The agent's clock may differ from the SDK's, so timestamps only decide between these."""
     found = _user_positions(steps, marks)
     bounds: list[tuple[int, int]] = []
@@ -102,7 +107,49 @@ def _turn_bounds(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[tuple
         low = max((turn for turn, at in found.items() if at <= k), default=0)
         high = min((turn - 1 for turn, at in found.items() if at > k), default=len(marks) - 1)
         bounds.append((low, high))
-    return bounds
+    return _bounds_from_replies(steps, marks, bounds)
+
+
+def _bounds_from_replies(
+    steps: Sequence[Step], marks: Sequence[TurnMark], bounds: Sequence[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """An agent may go on working after its reply, so a reply ends its turn only when the
+    timestamps are known to be wrong: some reply is stamped outside its own turn."""
+    found = {
+        turn: at
+        for turn, at in _reply_positions(steps, marks).items()
+        if bounds[at][0] <= turn <= bounds[at][1]
+    }
+    starts = [_to_millisecond(mark.started) for mark in marks]
+    stamps = {turn: _stamp(steps[at].timestamp) for turn, at in found.items()}
+    clock_off = any(
+        stamp is not None and _turn_at(stamp, starts) != turn for turn, stamp in stamps.items()
+    )
+    narrowed: list[tuple[int, int]] = []
+    for k, (low, high) in enumerate(bounds):
+        last = min((turn for turn, at in found.items() if at >= k), default=high)
+        first = max(
+            (turn + 1 if clock_off and at < k else turn for turn, at in found.items() if at <= k),
+            default=low,
+        )
+        high = min(high, last)
+        narrowed.append((min(max(low, first), high), high))
+    return narrowed
+
+
+def _reply_positions(steps: Sequence[Step], marks: Sequence[TurnMark]) -> dict[int, int]:
+    texts = [_plain(step.message) if step.source == "agent" else None for step in steps]
+    wanted = [_plain(mark.answer) for mark in marks]
+    found: dict[int, int] = {}
+    after = 0
+    for turn, reply in enumerate(wanted):
+        if not reply or texts.count(reply) != wanted.count(reply):
+            continue
+        at = next((i for i in range(after, len(texts)) if texts[i] == reply), None)
+        if at is not None:
+            found[turn] = at
+            after = at + 1
+    return found
 
 
 def _user_positions(steps: Sequence[Step], marks: Sequence[TurnMark]) -> dict[int, int]:

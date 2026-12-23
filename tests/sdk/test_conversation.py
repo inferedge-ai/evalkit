@@ -228,5 +228,6 @@ async def test_turn_marks_start_at_each_turn_s_root_span():
     outcome = await run(lambda messages: "ok", provider=provider)
     roots = [s for s in exporter.get_finished_spans() if s.name == ROOT_SPAN_NAME]
     assert [m.user for m in outcome.turn_marks] == ["hi", "more", "thanks"]
+    assert [m.answer for m in outcome.turn_marks] == ["ok", "ok", "ok"]
     marks = [m.started.timestamp() * 1e6 for m in outcome.turn_marks]
     assert all(abs(m - s.start_time / 1000) <= 1 for m, s in zip(marks, roots, strict=True))

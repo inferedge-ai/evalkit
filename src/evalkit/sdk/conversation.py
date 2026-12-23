@@ -59,7 +59,8 @@ async def converse(
     users = [m.content for m in result.messages if m.role == "user"][len(spec.history) // 2 :]
     outcome = _combined(result, turns, session=session, started=started)
     outcome.turn_marks = [
-        TurnMark(started=turn.started, user=user) for turn, user in zip(turns, users, strict=False)
+        TurnMark(started=turn.started, user=user, answer=turn.answer)
+        for turn, user in zip(turns, users, strict=False)
     ]
     record = conversation_record(
         spec, state, ended_by=result.ended_by, session_id=outcome.session_id
