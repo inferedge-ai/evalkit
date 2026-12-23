@@ -342,14 +342,19 @@ def _shown(steps: Sequence[Step], recorded: Sequence[str]) -> tuple[str, ...]:
 
 def _present(reply: str, normals: Sequence[str]) -> bool:
     wanted = _normal(reply)
-    runs = [
-        " ".join(normals[start:end])
-        for start in range(len(normals))
-        for end in range(start + 1, len(normals) + 1)
-    ]
-    if len(reply) < MAX_MESSAGE_CHARS:
-        return wanted in runs
-    return any(run.startswith(wanted) for run in runs)
+    joined = " ".join(normals)
+    starts: list[int] = []
+    ends: set[int] = set()
+    at = 0
+    for text in normals:
+        starts.append(at)
+        ends.add(at + len(text))
+        at += len(text) + 1
+    was_cut = len(reply) >= MAX_MESSAGE_CHARS
+    return any(
+        joined.startswith(wanted, start) and (was_cut or start + len(wanted) in ends)
+        for start in starts
+    )
 
 
 def trajectory_tool_calls(trajectory: Trajectory) -> tuple[ToolCallView, ...]:

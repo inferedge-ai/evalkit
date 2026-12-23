@@ -129,10 +129,10 @@
   `turn_wall_ms` for each turn, and a joined trajectory's `extra` records
   where each turn starts, so scores can say in which turn something happened.
 
-- **Evaluators:** A judge call that gets no answer (a timeout or a refused
-  connection) is tried once more. The first try gives up after 120 seconds,
-  the second after 300. A judge that answers it is busy (429 or 529) is asked
-  again after 20 seconds. Any other answered error is not tried again.
+- **Evaluators:** A judge call that cannot connect is tried once more, and a
+  judge that answers it is busy (429 or 529) is asked again after 20 seconds.
+  A call that times out after 300 seconds, or gets any other error, is not
+  tried again.
 
 - **Evaluators:** In a conversation case, `answer_rubrics` and
   `presentation_judge` read everything the agent showed the user (without
@@ -166,7 +166,9 @@
   {}`) checks every figure and link the agent gave in a conversation against
   the tool results and user messages it had by that turn, so a false figure
   that no rubric mentions is seen. One that they contradict, or that comes from
-  nowhere, is confirmed by a second judge call and labels the run `flag`. A
+  nowhere, is confirmed by a second judge call and labels the run `flag`. Each
+  turn's call reads the conversation up to it, so the judge's input grows with
+  the square of the number of turns. A
   claim that could not be decided is counted in `not_checked` and left out of
   the score. The score is in no bucket and never makes a case failing. The
   scorecard's
