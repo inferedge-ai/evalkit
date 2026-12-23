@@ -639,6 +639,21 @@ async def test_app_runs_leave_out_every_run_of_an_eval_session(
             await client.get("/api/agents/fake@canonical/runs", params={"source": "app"})
         ).json()
         assert [r["run_id"] for r in listed["runs"]] == ["a1"]
+        everything = (await client.get("/api/agents/fake@canonical/runs")).json()
+        assert sorted(r["run_id"] for r in everything["runs"]) == ["a1", "t9"]
+
+
+async def test_listed_runs_answer_which_sessions_belong_to_eval_runs(api):
+    client, _ = api
+    exp = await create(client)
+    await record(client, exp, session_id="conv-1")
+    params = [("run_id", "t1"), ("session_id", "conv-1"), ("session_id", "chat-2")]
+    asked = (await client.get("/api/agents/fake@admin/runs", params=params)).json()
+    assert asked["runs"] == [] and asked["eval_sessions"] == ["conv-1"]
+    other = (await client.get("/api/agents/fake@alice/runs", params=params)).json()
+    assert other["eval_sessions"] == []
+    unasked = (await client.get("/api/agents/fake@admin/runs", params=params[:1])).json()
+    assert "eval_sessions" not in unasked
 
 
 async def test_a_harness_capping_its_page_size_is_paged_at_that_size(

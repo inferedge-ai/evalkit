@@ -30,8 +30,10 @@ from evalkit.core.pull import (
     bundle_files,
     index_row,
     list_harness_runs,
+    matching_runs,
     merge_index,
     safe_dir,
+    session_ids,
 )
 
 runs_app = typer.Typer(no_args_is_help=True, help="List and pull an agent's runs (app or eval).")
@@ -124,6 +126,21 @@ def _known(client: ApiClient, agent: str, run_ids: list[str]) -> set[str]:
     return known
 
 
+def _covered(client: ApiClient, agent: str, items: list[RunListItem]) -> set[str]:
+    run_ids: set[str] = set()
+    sessions: set[str] = set()
+    # Each run adds up to two ids to the query string, so a request takes half a page.
+    size = MAX_PULL // 2
+    for start in range(0, len(items), size):
+        chunk = items[start : start + size]
+        params = [("run_id", item.run_id) for item in chunk]
+        params += [("session_id", session_id) for session_id in session_ids(chunk)]
+        body = client.get(f"/api/agents/{encode(agent)}/runs", params=params).json()
+        run_ids |= {row["run_id"] for row in body["runs"]}
+        sessions |= set(body.get("eval_sessions", []))
+    return matching_runs(items, run_ids, sessions)
+
+
 def _unzip(content: bytes) -> tuple[dict, dict[str, bytes]]:
     archive = zipfile.ZipFile(io.BytesIO(content))
     files = {m.filename: archive.read(m) for m in archive.infolist() if not m.is_dir()}
@@ -194,7 +211,7 @@ def unignored_in_git(target: Path) -> bool:
 
 async def _harness_rows(
     harness: HarnessClient,
-    known: Callable[[list[str]], set[str]],
+    covered: Callable[[list[RunListItem]], set[str]],
     since: datetime | None,
     until: datetime | None,
     session_since: datetime | None,
@@ -202,7 +219,7 @@ async def _harness_rows(
     wanted: int,
 ) -> tuple[list[RunListItem], int, str | None]:
     async def exclude(items: list[RunListItem]) -> set[str]:
-        return known([item.run_id for item in items])
+        return covered(items)
 
     try:
         listed = await list_harness_runs(
@@ -273,7 +290,7 @@ def _local_rows(
             listed, extra_total, note = asyncio.run(
                 _harness_rows(
                     harness(definition),
-                    lambda run_ids: _known(client, agent, run_ids),
+                    lambda items: _covered(client, agent, items),
                     parse_when(filters["since"]),
                     parse_when(filters["until"]),
                     parse_when(filters["session_since"]),

@@ -103,7 +103,11 @@
   other runs of an eval run's session as app runs, for a harness that keeps
   several runs in one session. Every run of an eval run's session is now left
   out, and recording an eval run removes the app runs already stored for its
-  session.
+  session. `evalkit runs list` and `evalkit runs pull` follow the same rule for
+  a personal agent, also when the scored run itself is outside
+  `--since`/`--until` or no longer on the harness. `GET /api/agents/{agent}/runs`
+  takes repeated `session_id` parameters and answers `eval_sessions`, the ones
+  that belong to eval runs.
 
 - **Server:** Fixed stored app runs losing the `user_id` and `org_id` their
   harness lists. They are stored with the run, shown, and used by the user and
