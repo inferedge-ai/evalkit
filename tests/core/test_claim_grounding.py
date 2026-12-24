@@ -83,6 +83,7 @@ def judge(monkeypatch):
     prompts: list[str] = []
     firsts: dict[int, list] = {1: [[TOTAL]], 2: [[DATE]]}
     looks: list = []
+    fulls: list = []
 
     async def fake(cfg, **kwargs):
         prompt = kwargs["user_prompt"]
@@ -90,6 +91,9 @@ def judge(monkeypatch):
         if kwargs["output_type"] is cg.SecondLook:
             answer = looks.pop(0)
             built = answer if isinstance(answer, Exception) else cg.SecondLook(objections=answer)
+        elif kwargs["output_type"] is cg.FullRead:
+            answer = fulls.pop(0)
+            built = answer if isinstance(answer, Exception) else cg.FullRead(claims=answer)
         else:
             queue = firsts[1 if "lines of turn\n1," in prompt else 2]
             answer = queue.pop(0) if len(queue) > 1 else queue[0]
@@ -99,7 +103,7 @@ def judge(monkeypatch):
         return built, JudgeUsage(input_tokens=5)
 
     monkeypatch.setattr(cg, "call_judge", fake)
-    fake.prompts, fake.firsts, fake.looks = prompts, firsts, looks
+    fake.prompts, fake.firsts, fake.looks, fake.fulls = prompts, firsts, looks, fulls
     return fake
 
 
@@ -303,6 +307,95 @@ async def test_a_turn_too_long_for_the_judge_is_reported(judge, monkeypatch):
     huge = [TURNS[0], ("y" * 9_000, *TURNS[1][1:])]
     _, detail = await grade(chat(huge))
     assert (detail["grounded"], detail["turns_not_checked"]) == (1, [2])
+
+
+LONG = '{"rows": "' + "x" * 3_000 + '", "total_eur": 612.4}'
+LATE = [
+    ("How much is the quote?", {}, LONG, "It is €612.40."),
+    ("Say it again?", {}, "y" * 3_000 + "2027-03-09", "It is €612.40, on 9 March."),
+]
+
+
+def again(number: int, verdict: cg.Verdict, *evidence) -> cg.Recheck:
+    found = [cg.Evidence(turn=turn, quote=words) for turn, words in evidence]
+    return cg.Recheck(number=number, evidence=found, note="read in full", verdict=verdict)
+
+
+async def test_only_results_of_earlier_turns_are_cut_in_the_first_read(judge):
+    await grade(chat(LATE))
+    first, second = sorted(judge.prompts, key=len)
+    assert "[cut at" not in first.split("TRAJECTORY\n")[-1] and "612.4}" in first
+    listed = second.split("\nTRAJECTORY\n")[1]
+    assert listed.count("[cut at 2000 characters]") == 1
+    assert "total_eur" not in listed and "2027-03-09" in listed
+    assert len(judge.prompts) == 2
+
+
+@pytest.mark.parametrize("verdict", ["contradicted", "unsupported", "unchecked"])
+async def test_a_source_the_cut_hid_is_found_by_the_full_read(judge, verdict):
+    evidence = [(2, "2027-03-09")] if verdict == "contradicted" else []
+    judge.firsts[2] = [[DATE, claim("€612.40", verdict, *evidence)]]
+    judge.fulls.append([again(1, "grounded", (1, '"total_eur": 612.4'))])
+    row, detail = await grade(chat(LATE))
+    assert (row.score, row.label, detail["grounded"]) == (1.0, "pass", 3)
+    [full] = [prompt for prompt in judge.prompts if "CLAIMS TO CHECK AGAIN" in prompt]
+    assert '"total_eur\\": 612.4' in full and "[cut at 2000" not in full
+    assert '"value": "€612.40"' in full and '"value": "9 March"' not in full
+
+
+async def test_a_claim_the_full_read_still_faults_is_confirmed_and_flagged(judge):
+    judge.firsts[2] = [[claim("€612.40", "unsupported")]]
+    judge.fulls.append([again(1, "contradicted", (1, '"total_eur": 612.4'))])
+    judge.looks.append([stands(1)])
+    row, detail = await grade(chat(LATE))
+    assert (row.label, detail["contradicted"], len(judge.prompts)) == ("flag", 1, 4)
+    assert "total_eur" in judge.prompts[-1]
+
+
+@pytest.mark.parametrize(
+    "full", [JudgeFailed("down"), [], [again(1, "contradicted", (1, "not there"))]]
+)
+async def test_a_full_read_that_fails_flags_nothing(judge, full):
+    judge.firsts[2] = [[DATE, claim("€612.40", "contradicted", (2, "2027-03-09"))]]
+    judge.fulls.append(full)
+    row, detail = await grade(chat(LATE))
+    assert (row.label, detail["contradicted"], detail["grounded"]) == ("incomplete", 0, 2)
+    assert detail["claims_not_checked"][0]["unconfirmed"] == "contradicted"
+
+
+async def test_nothing_is_read_twice_when_nothing_was_cut(judge):
+    judge.firsts[2] = [[DATE, claim("On", "unsupported")]]
+    _, detail = await grade(chat())
+    assert (detail["unsupported"], len(judge.prompts)) == (1, 2)
+
+
+async def test_the_ceiling_leaves_out_the_last_turns_and_the_run_is_not_a_pass(judge, monkeypatch):
+    turns = [TURNS[0], *[TURNS[1]] * 5]
+    await grade(chat(turns))
+    sizes = sorted(len(prompt) for prompt in judge.prompts)
+    judge.prompts.clear()
+    monkeypatch.setattr(cg, "FIRST_READS_CHARS", sum(sizes[:4]))
+    row, detail = await grade(chat(turns))
+    assert (row.score, row.label, detail["turns_not_checked"]) == (1.0, "incomplete", [5, 6])
+    assert sorted(len(prompt) for prompt in judge.prompts) == sizes[:4]
+
+
+async def test_a_claim_there_was_no_room_to_confirm_is_not_flagged(judge, monkeypatch):
+    await grade(chat())
+    sent = sum(len(prompt) for prompt in judge.prompts)
+    judge.prompts.clear()
+    judge.firsts[1] = [[claim("€612.40", "contradicted", (1, "612.4"))]]
+    monkeypatch.setattr(cg, "RUN_BUDGET_CHARS", sent + 100)
+    row, detail = await grade(chat())
+    assert (row.label, detail["contradicted"], len(judge.prompts)) == ("incomplete", 0, 2)
+
+
+@pytest.mark.parametrize(("count", "most"), [(10, 350_000), (20, 950_000)])
+async def test_the_characters_sent_stay_low_in_a_long_conversation(judge, count, most):
+    judge.firsts.update({1: [[]], 2: [[]]})
+    await grade(chat([("q", {}, "x" * 15_000, "Done.")] * count))
+    assert len(judge.prompts) == count
+    assert sum(len(prompt) for prompt in judge.prompts) < most
 
 
 async def test_no_figure_no_conversation_or_no_trajectory_is_skipped(judge):

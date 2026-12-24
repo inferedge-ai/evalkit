@@ -167,8 +167,10 @@
   the tool results and user messages it had by that turn, so a false figure
   that no rubric mentions is seen. One that they contradict, or that comes from
   nowhere, is confirmed by a second judge call and labels the run `flag`. Each
-  turn's call reads the conversation up to it, so the judge's input grows with
-  the square of the number of turns. A
+  turn's call reads the conversation up to it, with the tool results of earlier
+  turns cut to 2,000 characters; claims that this leaves unsettled are read
+  again with the results in full. One run sends the judge at most 3 million
+  characters, and turns past that are listed in `turns_not_checked`. A
   claim that could not be decided is counted in `not_checked` and left out of
   the score. The score is in no bucket and never makes a case failing. The
   scorecard's

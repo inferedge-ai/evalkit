@@ -31,6 +31,8 @@ LOGGER = logging.getLogger(__name__)
 SHRUNK_RESULT_CHARS = 2_000
 RETRY_RESERVE_CHARS = 10_000
 MIN_EVIDENCE_CHARS = 3
+RUN_BUDGET_CHARS = 3_000_000
+FIRST_READS_CHARS = 2_000_000
 CONCURRENCY = 4
 
 _SECOND_LOOK_LEGEND = """\
@@ -57,6 +59,16 @@ the objection does not stand.
 
 {objections}"""
 
+_FULL_READ_LEGEND = """\
+CLAIMS TO CHECK AGAIN
+These claims are from the "role": "assistant" lines of turn {turn}. They could
+not be settled from a shorter version of the TRAJECTORY, in which long results
+of other turns were cut. Find what the assistant had been given about each by
+the end of turn {turn}, quote that as evidence, and only then give the verdict.
+Answer once for every number.
+
+{claims}"""
+
 Verdict = Literal["grounded", "contradicted", "unsupported", "general", "unchecked"]
 VERDICTS: tuple[Verdict, ...] = (
     "grounded",
@@ -71,6 +83,7 @@ _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _LINK = re.compile(r"https?://[^\s)\]>\"'|\\]+")
 INCOMPLETE = "incomplete"
 UNCHECKED: Verdict = "unchecked"
+FULL_READ_FAILED = "reading the earlier results in full failed"
 REPORTED = tuple(verdict for verdict in VERDICTS if verdict != UNCHECKED)
 
 SYSTEM_PROMPT = """\
@@ -166,6 +179,17 @@ class TurnClaims(BaseModel):
     claims: list[Claim] = Field(default_factory=list)
 
 
+class Recheck(BaseModel):
+    number: int = Field(description="The number of the claim.")
+    evidence: list[Evidence] = Field(default_factory=list)
+    note: str = Field(default="", description="One line comparing the claim with the evidence.")
+    verdict: Verdict
+
+
+class FullRead(BaseModel):
+    claims: list[Recheck] = Field(default_factory=list)
+
+
 class Objection(BaseModel):
     number: int = Field(description="The number of the objection.")
     reason: str = Field(description="One line on what was given for exactly this value.")
@@ -174,6 +198,20 @@ class Objection(BaseModel):
 
 class SecondLook(BaseModel):
     objections: list[Objection] = Field(default_factory=list)
+
+
+class BudgetSpent(JudgeFailed):
+    pass
+
+
+@dataclass
+class Budget:
+    left: int
+
+    def spend(self, prompt: str) -> None:
+        if len(prompt) > self.left:
+            raise BudgetSpent("the conversation is too long to read again")
+        self.left -= len(prompt)
 
 
 @dataclass(frozen=True)
@@ -232,41 +270,50 @@ def _given(view: TurnView, upto: int) -> Given:
     )
 
 
-def _trajectory(view: TurnView, upto: int, result_cap: int) -> str:
+@dataclass(frozen=True)
+class Caps:
+    current: int
+    others: int
+
+
+def _trajectory(view: TurnView, upto: int, caps: Caps) -> str:
     lines: list[dict[str, Any]] = [
         {"history": True, "role": m.role, "content": m.content} for m in view.history
     ]
     for turn in view.turns:
         if turn.index <= upto:
-            lines += turn_lines(turn, include_subagents=True, result_cap=result_cap)
-    lines += unplaced_lines(view, include_subagents=True, result_cap=result_cap)
+            cap = caps.current if turn.index == upto else caps.others
+            lines += turn_lines(turn, include_subagents=True, result_cap=cap)
+    lines += unplaced_lines(view, include_subagents=True, result_cap=caps.others)
     return "\n".join(json.dumps(line, ensure_ascii=False) for line in lines)
 
 
-def _prompt(view: TurnView, turn: int, result_cap: int, asked: str) -> str:
-    sections = [
-        _TRAJECTORY_LEGEND,
-        "",
-        "TRAJECTORY",
-        _trajectory(view, turn, result_cap),
-        "",
-        asked,
-    ]
+def _prompt(view: TurnView, turn: int, caps: Caps, asked: str) -> str | None:
+    sections = [_TRAJECTORY_LEGEND, "", "TRAJECTORY", _trajectory(view, turn, caps), "", asked]
     if view.truncated:
         sections += ["", "Some long messages were cut short when they were recorded."]
-    return "\n".join(sections)
+    prompt = "\n".join(sections)
+    return prompt if len(prompt) <= PROMPT_BUDGET_CHARS - RETRY_RESERVE_CHARS else None
 
 
 def _claims_asked(turn: int) -> str:
     return f"{_CLAIMS_LEGEND.format(turn=turn)}\n\n{_VERDICTS_LEGEND.format(turn=turn)}"
 
 
-def _fitting_prompt(view: TurnView, turn: int, asked: str) -> str | None:
-    for cap in (RESULT_CAP_CHARS, SHRUNK_RESULT_CHARS):
-        prompt = _prompt(view, turn, cap, asked)
-        if len(prompt) <= PROMPT_BUDGET_CHARS - RETRY_RESERVE_CHARS:
-            return prompt
-    return None
+def _short_prompt(view: TurnView, turn: int, asked: str) -> str | None:
+    return _prompt(view, turn, Caps(RESULT_CAP_CHARS, SHRUNK_RESULT_CHARS), asked) or _prompt(
+        view, turn, Caps(SHRUNK_RESULT_CHARS, SHRUNK_RESULT_CHARS), asked
+    )
+
+
+def _full_prompt(view: TurnView, turn: int, asked: str) -> str | None:
+    return _prompt(view, turn, Caps(RESULT_CAP_CHARS, RESULT_CAP_CHARS), asked)
+
+
+def _others_cut(view: TurnView, turn: int) -> bool:
+    steps = [step for before in view.turns if before.index < turn for step in before.steps]
+    results = _results([*steps, *view.unassigned_steps])
+    return any(len(result) > SHRUNK_RESULT_CHARS for result in results)
 
 
 def claim_problem(claim: Claim, turn: Turn, given: Given) -> str | None:
@@ -353,14 +400,19 @@ def _objection(number: int, entry: dict[str, Any]) -> str:
 
 
 async def _second_look(
-    ctx: EvalContext, view: TurnView, turn: int, entries: Sequence[dict[str, Any]]
+    ctx: EvalContext,
+    view: TurnView,
+    turn: int,
+    entries: Sequence[dict[str, Any]],
+    budget: Budget,
 ) -> dict[int, Objection]:
     listed = "\n".join(_objection(number, entry) for number, entry in enumerate(entries, 1))
     asked = _SECOND_LOOK_LEGEND.format(turn=turn, objections=listed)
-    prompt = _fitting_prompt(view, turn, asked)
+    prompt = _full_prompt(view, turn, asked) or _short_prompt(view, turn, asked)
     if prompt is None:
         return {}
     try:
+        budget.spend(prompt)
         answer = await _ask(ctx, prompt, SecondLook)
     except (JudgeFailed, ValidationError) as exc:
         LOGGER.warning(
@@ -368,6 +420,74 @@ async def _second_look(
         )
         return {}
     return {objection.number: objection for objection in answer.objections}
+
+
+def _undecided(entry: dict[str, Any], why: str) -> dict[str, Any]:
+    first = _reported(entry)["verdict"]
+    note = f"{entry['note']} (first judged {first}; {why})"
+    return {**entry, "verdict": UNCHECKED, "unconfirmed": first, "note": note}
+
+
+def _open(entry: dict[str, Any], turn: Turn) -> bool:
+    settled = entry["verdict"] in ("grounded", "general")
+    return not settled and quote_found(entry["quote"], "\n".join(turn.shown))
+
+
+def _reread(
+    turn: Turn, entry: dict[str, Any], answer: Recheck | None, given: Given
+) -> dict[str, Any]:
+    if answer is None:
+        return _undecided(entry, FULL_READ_FAILED)
+    claim = Claim(
+        kind=entry["kind"],
+        quote=entry["quote"],
+        value=entry["value"],
+        evidence=answer.evidence,
+        note=answer.note,
+        verdict=answer.verdict,
+    )
+    if claim_problem(claim, turn, given) is not None:
+        return _undecided(entry, FULL_READ_FAILED)
+    return _entry(turn, claim, given)
+
+
+async def _full_read(
+    ctx: EvalContext,
+    view: TurnView,
+    turn: Turn,
+    entries: tuple[dict[str, Any], ...],
+    given: Given,
+    budget: Budget,
+) -> tuple[dict[str, Any], ...]:
+    numbers = {i: n for n, i in enumerate((i for i, e in enumerate(entries) if _open(e, turn)), 1)}
+    if not numbers or not _others_cut(view, turn.index):
+        return entries
+    listed = "\n".join(
+        json.dumps(
+            {"number": n, **{key: entries[i][key] for key in ("kind", "value", "quote")}},
+            ensure_ascii=False,
+        )
+        for i, n in numbers.items()
+    )
+    asked = _FULL_READ_LEGEND.format(turn=turn.index, claims=listed)
+    rules = _VERDICTS_LEGEND.format(turn=turn.index)
+    prompt = _full_prompt(view, turn.index, f"{asked}\n\n{rules}")
+    if prompt is None:
+        return entries
+    answers: dict[int, Recheck] = {}
+    try:
+        budget.spend(prompt)
+        answers = {c.number: c for c in (await _ask(ctx, prompt, FullRead)).claims}
+    except (JudgeFailed, ValidationError) as exc:
+        LOGGER.warning(
+            "evals.claim_grounding.full_read_failed turn=%s error=%s",
+            turn.index,
+            type(exc).__name__,
+        )
+    return tuple(
+        _reread(turn, entry, answers.get(numbers[i]), given) if i in numbers else entry
+        for i, entry in enumerate(entries)
+    )
 
 
 def _reported(entry: dict[str, Any]) -> dict[str, Any]:
@@ -378,34 +498,54 @@ def _reported(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _settled(entry: dict[str, Any], second: Objection | None) -> dict[str, Any]:
-    first = _reported(entry)["verdict"]
     if second is None:
-        note = f"{entry['note']} (first judged {first}; the second look failed)"
-        return {**entry, "verdict": UNCHECKED, "unconfirmed": first, "note": note}
+        return _undecided(entry, "the second look failed")
     if second.stands:
         return entry
+    first = _reported(entry)["verdict"]
     note = f"{second.reason} (first judged {first}: {entry['note']})"
     kept: Verdict = "general" if entry["verdict"] == INVENTED else "unsupported"
     return {**entry, "verdict": kept, "note": note}
 
 
 async def _confirmed(
-    ctx: EvalContext, view: TurnView, turn: int, entries: tuple[dict[str, Any], ...]
+    ctx: EvalContext,
+    view: TurnView,
+    turn: int,
+    entries: tuple[dict[str, Any], ...],
+    budget: Budget,
 ) -> tuple[dict[str, Any], ...]:
     accused = [entry for entry in entries if entry["verdict"] in FLAGGED]
     if not accused:
         return entries
-    looks = await _second_look(ctx, view, turn, accused)
+    looks = await _second_look(ctx, view, turn, accused, budget)
     settled = iter([_settled(entry, looks.get(n)) for n, entry in enumerate(accused, 1)])
     return tuple(next(settled) if e["verdict"] in FLAGGED else e for e in entries)
 
 
-async def _check_turn(ctx: EvalContext, view: TurnView, turn: Turn) -> TurnResult:
-    if not turn.steps_recorded:
-        return TurnResult(turn.index, skipped=True)
-    prompt = _fitting_prompt(view, turn.index, _claims_asked(turn.index))
+def _first_prompts(view: TurnView, turns: Sequence[Turn], budget: Budget) -> dict[int, str]:
+    prompts: dict[int, str] = {}
+    first_reads = Budget(min(FIRST_READS_CHARS, budget.left))
+    for turn in turns:
+        if not turn.steps_recorded:
+            continue
+        prompt = _short_prompt(view, turn.index, _claims_asked(turn.index))
+        if prompt is None:
+            LOGGER.warning("evals.claim_grounding.over_budget turn=%s", turn.index)
+            continue
+        if len(prompt) > first_reads.left:
+            LOGGER.warning("evals.claim_grounding.run_over_budget from_turn=%s", turn.index)
+            break
+        first_reads.spend(prompt)
+        budget.spend(prompt)
+        prompts[turn.index] = prompt
+    return prompts
+
+
+async def _check_turn(
+    ctx: EvalContext, view: TurnView, turn: Turn, prompt: str | None, budget: Budget
+) -> TurnResult:
     if prompt is None:
-        LOGGER.warning("evals.claim_grounding.over_budget turn=%s", turn.index)
         return TurnResult(turn.index, skipped=True)
     given = _given(view, turn.index)
     try:
@@ -413,7 +553,9 @@ async def _check_turn(ctx: EvalContext, view: TurnView, turn: Turn) -> TurnResul
         problems = [p for claim in claims if (p := claim_problem(claim, turn, given))]
         if problems:
             LOGGER.warning("evals.claim_grounding.recheck turn=%s", turn.index)
-            second = (await _ask(ctx, _again(prompt, problems), TurnClaims)).claims
+            retry = _again(prompt, problems)
+            budget.spend(retry)
+            second = (await _ask(ctx, retry, TurnClaims)).claims
             sound = [claim for claim in claims if claim_problem(claim, turn, given) is None]
             claims = _merged(sound, second, [claim for claim in claims if claim not in sound])
     except (JudgeFailed, ValidationError) as exc:
@@ -422,7 +564,8 @@ async def _check_turn(ctx: EvalContext, view: TurnView, turn: Turn) -> TurnResul
         )
         return TurnResult(turn.index, error=exc)
     entries = tuple(_entry(turn, claim, given) for claim in claims)
-    return TurnResult(turn.index, claims=await _confirmed(ctx, view, turn.index, entries))
+    entries = await _full_read(ctx, view, turn, entries, given, budget)
+    return TurnResult(turn.index, claims=await _confirmed(ctx, view, turn.index, entries, budget))
 
 
 def _row(results: Sequence[TurnResult], truncated: bool) -> ScoreRow:
@@ -469,13 +612,16 @@ async def claim_grounding(ctx: EvalContext, config: dict[str, Any]) -> list[Scor
     view = conversation_view(ctx)
     if view.alignment == "no_trajectory":
         return [neutral_skip(CLAIM_GROUNDING, "no trajectory to check the figures against")]
+    turns = [turn for turn in view.turns if turn.shown]
+    budget = Budget(RUN_BUDGET_CHARS)
+    prompts = _first_prompts(view, turns, budget)
     slots = asyncio.Semaphore(CONCURRENCY)
 
     async def check(turn: Turn) -> TurnResult:
         async with slots:
-            return await _check_turn(ctx, view, turn)
+            return await _check_turn(ctx, view, turn, prompts.get(turn.index), budget)
 
-    results = await asyncio.gather(*(check(turn) for turn in view.turns if turn.shown))
+    results = await asyncio.gather(*(check(turn) for turn in turns))
     errors = [result.error for result in results if result.error is not None]
     if errors and len(errors) == len(results):
         raise errors[0]
