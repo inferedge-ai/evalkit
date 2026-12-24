@@ -1258,7 +1258,7 @@
 </ul>
 <h2 id="let-your-coding-agent-drive">Let your coding agent drive<a class="headerlink" href="#let-your-coding-agent-drive" title="Permanent link">&para;</a></h2>
 <p>Open your coding agent in your agent's project folder and tell it:</p>
-<div class="highlight"><pre><span></span><code>Install evalkit-py==0.11.0 into this project, run `evalkit skills install`, then use the getting-started skill to set up evalkit for this agent.
+<div class="highlight"><pre><span></span><code>Install evalkit-py==0.12.0 into this project, run `evalkit skills install`, then use the getting-started skill to set up evalkit for this agent.
 </code></pre></div>
 <p>On a server you run yourself, add: <code>Log in to http://localhost:8020.</code></p>
 <p>It runs every step below. It stops only when it needs you: how fast to go, which path you take, the sign-in in your browser, your trace store's URL and project and the name of the environment variable that holds its API key, and your OK on the plan for the cases.</p>
@@ -1269,15 +1269,15 @@
 <div class="tabbed-content">
 <div class="tabbed-block">
 <p>In the virtualenv your agent uses:</p>
-<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"evalkit-py==0.11.0"</span>
+<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"evalkit-py==0.12.0"</span>
 </code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>add<span class="w"> </span><span class="s2">"evalkit-py==0.11.0"</span>
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>add<span class="w"> </span><span class="s2">"evalkit-py==0.12.0"</span>
 </code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="highlight"><pre><span></span><code>poetry<span class="w"> </span>add<span class="w"> </span><span class="s2">"evalkit-py==0.11.0"</span>
+<div class="highlight"><pre><span></span><code>poetry<span class="w"> </span>add<span class="w"> </span><span class="s2">"evalkit-py==0.12.0"</span>
 </code></pre></div>
 </div>
 </div>
@@ -1310,7 +1310,7 @@
 <p>For Langfuse, the env var holds the public key and secret key joined with a colon, and the agent uses the <code>langfuse</code> preset in step 2. See <a href="../tracing/#langfuse">Tracing</a>:</p>
 <div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>trace-sources<span class="w"> </span>create<span class="w"> </span>langfuse<span class="w"> </span>--provider<span class="w"> </span>langfuse<span class="w"> </span>--url<span class="w"> </span>https://cloud.langfuse.com<span class="w"> </span>--api-key-env<span class="w"> </span>LANGFUSE_KEYS
 </code></pre></div>
-<p>In the UI: Settings › Organization › Trace sources.</p>
+<p>In the UI: Settings › App settings › Trace sources.</p>
 <p><img alt="The Trace sources page with a trace source named phoenix" src="../images/quickstart-trace-source.png" /></p>
 <p>Point your agent at its project there:</p>
 <div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>agents<span class="w"> </span>edit<span class="w"> </span>myagent<span class="w"> </span>--trace-source<span class="w"> </span>phoenix<span class="w"> </span>--project<span class="w"> </span>&lt;project&gt;
@@ -1331,13 +1331,15 @@
 <p>Does your agent start its own trace? Read <a href="../sdk-runs/#an-agent-with-its-own-trace-store">An agent with its own trace store</a> before step 5.</p>
 </div>
 <div class="tabbed-block">
-<p>Make your agent a token for sending traces:</p>
-<div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>tokens<span class="w"> </span>create<span class="w"> </span>--agent<span class="w"> </span>myagent
+<p>Make a <a href="../tracing/#tracing-tokens">tracing token</a> for sending traces. It covers every agent in your personal workspace:</p>
+<div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>tokens<span class="w"> </span>create<span class="w"> </span>--name<span class="w"> </span>laptop
 </code></pre></div>
-<p>On hosted evalkit you can also make it in the UI: Settings › API keys.</p>
-<p>Export it in every shell that runs your agent:</p>
-<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">EVALKIT_OTEL_TOKEN</span><span class="o">=</span>&lt;token&gt;
+<p>In the UI: Settings › Workspace › Tracing tokens, then New token.</p>
+<p>The command prints the token once, with two variables to set. Export them in every shell that runs your agent:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</span><span class="o">=</span>http://localhost:8020/api/otel/v1/traces
+<span class="nb">export</span><span class="w"> </span><span class="nv">OTEL_EXPORTER_OTLP_TRACES_HEADERS</span><span class="o">=</span><span class="s1">'Authorization=Bearer%20&lt;token&gt;'</span>
 </code></pre></div>
+<p>Keep the <code>%20</code> after <code>Bearer</code>: the variable is URL-encoded.</p>
 <p>Add the OpenTelemetry instrumentor for your framework. The Instrumentation column of <a href="../framework-mappings/">Framework mappings</a> names it.</p>
 <p>Turn tracing on where your agent starts, in code that also runs when <code>run_evals.py</code> imports your agent:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">evalkit.sdk</span><span class="w"> </span><span class="kn">import</span> <span class="n">tracing</span>

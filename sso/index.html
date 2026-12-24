@@ -1579,8 +1579,8 @@ the UI, the CLI and MCP hosts only request the scopes listed there.</p>
   CI machine client request them at the IdP. It does not ask for the rest of
   <code>scopes</code>, because IdPs such as Okta refuse <code>openid</code> and <code>offline_access</code>
   there.</li>
-<li>Password login tokens and agent tokens are not checked. An empty list (the
-  default) turns the check off.</li>
+<li>Password login tokens, tracing tokens and older agent tokens are not
+  checked. An empty list (the default) turns the check off.</li>
 </ul>
 <h3 id="several-organisations">Several organisations<a class="headerlink" href="#several-organisations" title="Permanent link">&para;</a></h3>
 <p>Everyone who signs in lands in one tenant. A deployment that serves several
@@ -1619,7 +1619,7 @@ subject are promoted and demoted as before. Unset (the default),
 registration never changes the flag, and admins are promoted with <code>evalkit
 users promote</code>. An admin's powers stay inside their tenant: users,
 workspaces and members, LLM providers and the default judge, trace sources
-and agent tokens of that tenant only.</p>
+and tracing tokens of that tenant only.</p>
 <p><code>mcp.oauth</code> is gone: <code>/mcp</code> verifies tokens with the same settings as <code>/api</code>,
 and an IdP token is an evalkit user there too.</p>
 <h2 id="signing-in-to-the-web-ui">Signing in to the web UI<a class="headerlink" href="#signing-in-to-the-web-ui" title="Permanent link">&para;</a></h2>

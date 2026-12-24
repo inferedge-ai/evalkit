@@ -1364,7 +1364,7 @@ same.</p>
 <h3 id="without-docker">Without Docker<a class="headerlink" href="#without-docker" title="Permanent link">&para;</a></h3>
 <p>evalkit is on PyPI as <code>evalkit-py</code> and needs Python 3.12 or newer. Install it with the server extra, then
 let <code>evalkit init-server</code> set up the rest:</p>
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--reinstall<span class="w"> </span><span class="s2">"evalkit-py[server]==0.11.0"</span><span class="w">   </span><span class="c1"># or: pip install "evalkit-py[server]==0.11.0"</span>
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--reinstall<span class="w"> </span><span class="s2">"evalkit-py[server]==0.12.0"</span><span class="w">   </span><span class="c1"># or: pip install "evalkit-py[server]==0.12.0"</span>
 evalkit<span class="w"> </span>init-server
 <span class="nb">cd</span><span class="w"> </span>evalkit-try
 evalkit<span class="w"> </span>serve
@@ -1449,10 +1449,10 @@ every start.</p>
 </tbody>
 </table>
 <h2 id="1-install-the-cli-and-log-in">1. Install the CLI and log in<a class="headerlink" href="#1-install-the-cli-and-log-in" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--reinstall<span class="w"> </span><span class="s2">"evalkit-py==0.11.0"</span><span class="w">   </span><span class="c1"># with Docker only</span>
+<div class="highlight"><pre><span></span><code>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--reinstall<span class="w"> </span><span class="s2">"evalkit-py==0.12.0"</span><span class="w">   </span><span class="c1"># with Docker only</span>
 evalkit<span class="w"> </span>login<span class="w"> </span>--url<span class="w"> </span>http://localhost:8020<span class="w"> </span>--username<span class="w"> </span>admin<span class="w"> </span>--password<span class="w"> </span>evalkit-admin
 </code></pre></div>
-<p><code>0.11.0</code> is the server's version; <code>curl http://localhost:8020/api/cli</code>
+<p><code>0.12.0</code> is the server's version; <code>curl http://localhost:8020/api/cli</code>
 prints it.</p>
 <p><code>evalkit login</code> replaces any login you already saved. To keep it, skip
 <code>evalkit login</code> and give this shell a token for the try-it server instead
@@ -1472,6 +1472,15 @@ mapping: which span attribute holds the model, the messages, the tokens and
 each tool call. The sample agent's spans follow the GenAI semantic
 conventions, so evalkit's <code>gen_ai</code> mapping preset reads them as it is:</p>
 <div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>agents<span class="w"> </span>create<span class="w"> </span>analyst<span class="w"> </span>--trajectory-source<span class="w"> </span>otel<span class="w"> </span>--mapping<span class="w"> </span>gen_ai
+</code></pre></div>
+<p><code>run.py</code> sends the agent's spans with a tracing token. Make one for your
+personal workspace, where <code>analyst</code> lives:</p>
+<div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>tokens<span class="w"> </span>create<span class="w"> </span>--name<span class="w"> </span>try
+</code></pre></div>
+<p>It prints the token once, with two variables. Export them in the terminal
+that runs <code>run.py</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</span><span class="o">=</span>http://localhost:8020/api/otel/v1/traces
+<span class="nb">export</span><span class="w"> </span><span class="nv">OTEL_EXPORTER_OTLP_TRACES_HEADERS</span><span class="o">=</span><span class="s1">'Authorization=Bearer%20&lt;token&gt;'</span>
 </code></pre></div>
 <p>Run one case without creating an experiment:</p>
 <div class="highlight"><pre><span></span><code>uv<span class="w"> </span>run<span class="w"> </span>run.py<span class="w"> </span>--dry-run
@@ -1529,7 +1538,8 @@ raw sessions.</p>
    judge. To judge with your own key instead, see <a href="../config/">Config</a>.</li>
 <li><strong>Script.</strong> Copy <code>run.py</code>. Pin evalkit in its header to your evalkit
    server's version (<code>evalkit-py==&lt;version&gt;</code>), call
-   <code>tracing.register(agent="myagent")</code>, and write a <code>task</code> that calls your
+   <code>tracing.register(agent="myagent")</code> with a tracing token in the
+   environment as in step 2, and write a <code>task</code> that calls your
    agent with the case input. <code>uv run run.py</code> builds an environment from the
    header alone, so add your agent's packages to its <code>dependencies</code>. If your
    agent lives in a uv project, you can instead add evalkit to the project
