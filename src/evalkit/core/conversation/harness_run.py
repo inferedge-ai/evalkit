@@ -68,7 +68,7 @@ async def converse_on_harness(
         state,
         ended_by="timeout" if transport.timed_out else result.ended_by,
         session_id=transport.session_id,
-        notes=transport.notes,
+        notes=[*transport.notes, *player.notes],
         simulator=player.record(simulator.cost_map) if simulator else None,
     )
     metrics: dict = {"conversation": record.model_dump(mode="json")}

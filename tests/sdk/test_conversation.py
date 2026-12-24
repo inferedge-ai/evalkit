@@ -301,6 +301,7 @@ async def test_a_simulated_user_plays_the_sdk_conversation_in_its_session(monkey
         return next(replies), kwargs["usage"]
 
     monkeypatch.setattr(simulated, "call_judge", fake)
+    monkeypatch.setattr(simulated, "CONVERSATION_CHARS", 10)
     case = CaseView(
         case_ref=1,
         case_id="sim",
@@ -331,5 +332,8 @@ async def test_a_simulated_user_plays_the_sdk_conversation_in_its_session(monkey
     assert outcome.conversation is not None
     assert outcome.conversation["ended_by"] == "user_done"
     assert outcome.conversation["simulator"]["calls"] == 2
+    assert outcome.conversation["notes"] == [
+        "the conversation was too long to show the simulated user in full from message 2 on"
+    ]
     assert outcome.conversation["simulator"]["cost_usd"] == pytest.approx(0.02)
     assert sessions == [outcome.session_id, outcome.session_id]

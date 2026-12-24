@@ -22,6 +22,8 @@ class UserTurn(BaseModel):
 
 
 class UserPlayer(Protocol):
+    notes: list[str]
+
     async def next(self, messages: Sequence[Message]) -> UserTurn | None: ...
 
     def record(self, cost_map: dict) -> dict: ...
@@ -31,6 +33,7 @@ class ScriptedPlayer:
     def __init__(self, question: str, turns: Sequence[str]) -> None:
         self._lines = (question, *turns)
         self._sent = 0
+        self.notes: list[str] = []
 
     async def next(self, messages: Sequence[Message]) -> UserTurn | None:
         if self._sent >= len(self._lines):

@@ -10,6 +10,7 @@ from evalkit.core.conversation.record import ConversationState
 from evalkit.core.conversation.simulated import (
     CONVERSATION_CHARS,
     PROMPT_SHA,
+    SHORTENED_CHARS,
     SYSTEM_PROMPT,
     SimulatedPlayer,
     SimulatedReply,
@@ -111,18 +112,63 @@ def test_prompt_fences_conversation_and_has_role_lock_first_line():
     assert '"done_when": "the address is changed"' in prompt
 
 
-def test_prompt_cuts_the_conversation_from_the_front():
-    long = [Message(role="assistant", content="x" * CONVERSATION_CHARS), ASKED[1]]
-    body = user_prompt(spec(), long, [], 2, 6).split("<conversation>\n")[1]
-    assert body.startswith("[earlier messages cut]\n<assistant>Order id?</assistant>")
-    assert "x" * 10 not in body
+def shown(messages):
+    return user_prompt(spec(), messages, [], 2, 6).split("<conversation>\n")[1]
 
 
-def test_prompt_cuts_one_long_message_from_its_front():
-    long = [Message(role="assistant", content="x" * CONVERSATION_CHARS + "END")]
-    body = user_prompt(spec(), long, [], 2, 6).split("<conversation>\n")[1]
-    assert body.startswith("<assistant>[cut] xxx")
+def chat(turns, reply_chars):
+    return [
+        message
+        for n in range(1, turns + 1)
+        for message in (
+            Message(role="user", content=f"question {n}"),
+            Message(role="assistant", content=f"START{n} {'x' * reply_chars} END{n}"),
+        )
+    ]
+
+
+def test_prompt_shows_a_normal_conversation_in_full():
+    body = shown(chat(10, 5_000))
+    assert body.count("x") == 50_000
+    assert "[cut]" not in body and "[earlier messages cut]" not in body
+
+
+def test_prompt_shortens_long_replies_before_dropping_messages():
+    messages = chat(10, 50_000)
+    body = shown(messages)
+    assert len(body) <= CONVERSATION_CHARS + 100
+    assert "[earlier messages cut]" not in body
+    for n in range(1, 11):
+        assert f"<user>question {n}</user>" in body
+        assert f"<assistant>START{n} " in body and f" END{n}</assistant>" in body
+
+
+def test_prompt_drops_the_oldest_messages_when_short_ones_do_not_fit():
+    turns = CONVERSATION_CHARS // SHORTENED_CHARS + 10
+    body = shown(chat(turns, SHORTENED_CHARS * 2))
+    assert len(body) <= CONVERSATION_CHARS + 100
+    assert body.startswith("[earlier messages cut]\n")
+    assert "question 1<" not in body
+    assert f" END{turns}</assistant>" in body
+
+
+def test_prompt_shows_one_message_longer_than_the_limit():
+    body = shown([Message(role="assistant", content=f"START{'x' * CONVERSATION_CHARS}END")])
+    assert body.startswith("<assistant>STARTxxx") and " [cut] " in body
     assert body.endswith("END</assistant>\n</conversation>")
+
+
+async def test_a_shortened_conversation_is_noted_once(judge):
+    judge(reply("one"), reply("two"), reply("three"))
+    p = player()
+    await p.next([])
+    await p.next(chat(1, 100))
+    assert p.notes == []
+    await p.next(chat(10, 50_000))
+    await p.next(chat(11, 50_000))
+    assert p.notes == [
+        "the conversation was too long to show the simulated user in full from message 3 on"
+    ]
 
 
 def test_prompt_lists_given_and_hidden_facts():

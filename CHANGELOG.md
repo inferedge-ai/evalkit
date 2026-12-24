@@ -83,6 +83,9 @@
   server answers 400. Each run stores what the simulated user cost under
   `metrics.conversation.simulator` (model, prompt hash, calls, retries,
   tokens, `cost_usd`), and the new gauge `gauge_simulator_cost_usd` reads it.
+  The simulated user reads the conversation in full up to 300,000 characters;
+  past that, long messages lose their middle, then the oldest are left out,
+  and `metrics.conversation.notes` says so.
   A conversation ends with `ended_by` `user_done`, `transfer` or
   `out_of_scope` when the simulated user stops it. When the simulated user
   breaks its rules twice in a row or the judge call fails, the run fails with

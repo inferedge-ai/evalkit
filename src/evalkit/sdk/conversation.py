@@ -84,6 +84,7 @@ async def converse(
         state,
         ended_by=result.ended_by,
         session_id=outcome.session_id,
+        notes=player.notes,
         simulator=player.record(simulator.cost_map) if simulator else None,
     )
     outcome.conversation = record.model_dump(mode="json")

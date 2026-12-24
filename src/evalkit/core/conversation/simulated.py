@@ -51,7 +51,8 @@ Answer with JSON only: {"message": ..., "stop": ..., "reason": ..., "revealed": 
 
 PROMPT_SHA = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:12]
 
-CONVERSATION_CHARS = 6000
+CONVERSATION_CHARS = 300_000
+SHORTENED_CHARS = 4000
 ERROR_CHARS = 300
 ECHO_RATIO = 0.9
 ECHO_MIN_CHARS = 40
@@ -116,24 +117,50 @@ def user_prompt(
     return (
         f"<scenario>\n{json.dumps(scenario, indent=1)}\n</scenario>\n"
         f"<progress>\n{progress}\n</progress>\n"
-        f"<conversation>\n{render_conversation(messages)}\n</conversation>"
+        f"<conversation>\n{render_conversation(messages).text}\n</conversation>"
     )
 
 
-def render_conversation(messages: Sequence[Message]) -> str:
-    kept: list[str] = []
-    room = CONVERSATION_CHARS
-    for message in reversed(messages):
-        block = f"<{message.role}>{escape(message.content, quote=False)}</{message.role}>"
-        if len(block) > room:
-            if not kept:
-                text = escape(message.content, quote=False)[-room:]
-                kept.append(f"<{message.role}>[cut] {text}</{message.role}>")
-            break
-        kept.append(block)
-        room -= len(block) + 1
-    cut = "[earlier messages cut]\n" if len(kept) < len(messages) else ""
-    return cut + "\n".join(reversed(kept))
+@dataclass(frozen=True)
+class RenderedConversation:
+    text: str
+    cut: bool
+
+
+def render_conversation(messages: Sequence[Message]) -> RenderedConversation:
+    """Long messages lose their middle before the oldest messages are left out."""
+    limit = CONVERSATION_CHARS
+    blocks = _blocks(messages, limit)
+    while _size(blocks) > CONVERSATION_CHARS and limit > SHORTENED_CHARS:
+        limit = max(limit // 2, SHORTENED_CHARS)
+        blocks = _blocks(messages, limit)
+    first = 0
+    size = _size(blocks)
+    while size > CONVERSATION_CHARS and first < len(blocks) - 1:
+        size -= len(blocks[first]) + 1
+        first += 1
+    dropped = "[earlier messages cut]\n" if first else ""
+    return RenderedConversation(
+        text=dropped + "\n".join(blocks[first:]),
+        cut=first > 0 or blocks != _blocks(messages, None),
+    )
+
+
+def _blocks(messages: Sequence[Message], limit: int | None) -> list[str]:
+    return [f"<{m.role}>{shorten(m.content, limit)}</{m.role}>" for m in messages]
+
+
+def _size(blocks: Sequence[str]) -> int:
+    return sum(len(block) + 1 for block in blocks)
+
+
+def shorten(text: str, limit: int | None) -> str:
+    """The text escaped for a prompt, without its middle when it is over `limit`."""
+    escaped = escape(text, quote=False)
+    if limit is None or len(escaped) <= limit:
+        return escaped
+    half = limit // 2
+    return f"{escaped[:half]} [cut] {escaped[-half:]}"
 
 
 def facts_stated(message: str, known: Mapping[str, str]) -> set[str]:
@@ -204,6 +231,7 @@ class SimulatedPlayer:
         self._usage = JudgeUsage()
         self._calls = 0
         self._retries = 0
+        self.notes: list[str] = []
 
     async def next(self, messages: Sequence[Message]) -> UserTurn | None:
         if self._sent < len(self._scripted):
@@ -211,6 +239,8 @@ class SimulatedPlayer:
             self._sent += 1
             self._reveal(facts_stated(message, self._spec.user.known))
             return UserTurn(content=message)
+        if not self.notes and render_conversation(messages).cut:
+            self.notes.append(cut_note("simulated user", f"message {self._sent + 1}"))
         reply = await self._ask(messages, None)
         if reply.stop is not None:
             return UserTurn(content="", stop=STOPS[reply.stop])
@@ -293,6 +323,10 @@ def rejection(reply: SimulatedReply, problem: str) -> str:
         f"\n<rejected>\nYour last reply was rejected: {problem}. It was:\n{said}\n"
         "Write a new reply that follows the rules.\n</rejected>"
     )
+
+
+def cut_note(reader: str, since: str) -> str:
+    return f"the conversation was too long to show the {reader} in full from {since} on"
 
 
 def clip(message: str) -> str:
