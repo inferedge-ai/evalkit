@@ -83,9 +83,27 @@ rubric states its own band. Grade every rubric independently of the others."""
 
 
 def trajectory_json(trajectory: Trajectory) -> str:
-    return json.dumps(
-        trajectory.model_dump(exclude_none=True), ensure_ascii=False, separators=(",", ":")
-    )
+    document = _without_step_ends(trajectory.model_dump(exclude_none=True))
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+
+
+def _without_step_ends(document: dict[str, Any]) -> dict[str, Any]:
+    """`extra.ended_at` is there to split a session into turns; the judge has no use for it."""
+    shown = {**document, "steps": [_without_end(step) for step in document["steps"]]}
+    if document.get("subagent_trajectories"):
+        shown["subagent_trajectories"] = [
+            _without_step_ends(nested) for nested in document["subagent_trajectories"]
+        ]
+    return shown
+
+
+def _without_end(step: dict[str, Any]) -> dict[str, Any]:
+    extra = step.get("extra")
+    if not isinstance(extra, dict) or "ended_at" not in extra:
+        return step
+    kept = {key: value for key, value in extra.items() if key != "ended_at"}
+    rest = {key: value for key, value in step.items() if key != "extra"}
+    return {**rest, "extra": kept} if kept else rest
 
 
 def user_prompt(question: str, rubrics: list[str], trajectory: str, answer: str) -> str:
