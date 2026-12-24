@@ -25,6 +25,8 @@ class HarnessConversation:
     answer: str | None
     output: dict | None
     error: str | None
+    invalid_reason: str | None
+    conversation: dict
     model: str | None
     metrics: dict
     trajectory: Trajectory | None
@@ -76,7 +78,7 @@ async def converse_on_harness(
         simulator=player.record(costs) or None,
         stop_judge=checker.record(costs) if checker else None,
     )
-    metrics: dict = {"conversation": record.model_dump(mode="json")}
+    metrics: dict = {}
     last = transport.last_status
     if last is not None and last.artifacts:
         metrics["artifacts"] = [a.model_dump(exclude_none=True) for a in last.artifacts]
@@ -87,6 +89,8 @@ async def converse_on_harness(
         answer=result.answer,
         output=result.output,
         error=result.error,
+        invalid_reason=result.invalid_reason,
+        conversation=record.model_dump(mode="json"),
         model=next(
             (r.model for r in reversed(state.replies) if r.status is RunStatus.COMPLETED),
             None,

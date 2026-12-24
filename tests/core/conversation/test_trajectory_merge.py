@@ -236,6 +236,80 @@ def test_align_leaves_a_trajectory_without_timestamps_alone():
     assert align_turns(read, MARKS) == read
 
 
+SAID = [
+    TurnMark(started=T0, user="hi", answer="a1"),
+    TurnMark(started=T0 + timedelta(seconds=10), user="more", answer="a2"),
+]
+
+
+def untimed(*steps):
+    return session([(source, message, None) for source, message in steps])
+
+
+def placed(trajectory):
+    firsts = [t["first_step_id"] for t in trajectory.extra["conversation_turns"]]
+    return firsts, trajectory.extra.get("conversation_unassigned_step_ids")
+
+
+def test_align_without_timestamps_ignores_a_user_step_the_agent_added():
+    read = untimed(
+        ("user", "hi"),
+        ("agent", "looking"),
+        ("user", "<reminder> stay brief"),
+        ("agent", "a1"),
+        ("user", "more"),
+        ("agent", "a2"),
+    )
+    aligned = align_turns(read, SAID)
+    assert [s.message for s in aligned.steps] == [s.message for s in read.steps]
+    assert placed(aligned) == ([1, 5], None)
+
+
+def test_align_without_timestamps_uses_replies_when_a_message_is_missing():
+    read = untimed(("user", "hi"), ("agent", "a1"), ("agent", "tool loop"), ("agent", "a2"))
+    aligned = align_turns(read, SAID)
+    assert [s.message for s in aligned.steps] == ["hi", "a1", "more", "tool loop", "a2"]
+    assert placed(aligned) == ([1, 3], None)
+
+
+def test_align_without_timestamps_counts_user_steps_the_agent_reworded():
+    marks = [mark.model_copy(update={"answer": None}) for mark in SAID]
+    read = untimed(("user", "Q: hi"), ("agent", "x"), ("user", "Q: more"), ("agent", "y"))
+    aligned = align_turns(read, marks)
+    assert placed(aligned)[1] is None
+    second = aligned.steps[placed(aligned)[0][1] - 1 :]
+    assert [s.message for s in second if s.source == "agent"] == ["y"]
+
+
+def test_align_without_timestamps_does_not_guess_from_a_wrong_count():
+    marks = [mark.model_copy(update={"answer": None}) for mark in SAID]
+    read = untimed(("user", "Q: hi"), ("user", "note"), ("agent", "x"), ("user", "Q: more"))
+    assert align_turns(read, marks) == read
+
+
+def test_align_leaves_earlier_messages_of_the_session_before_the_first_turn():
+    read = untimed(
+        ("user", "earlier"),
+        ("agent", "before"),
+        ("user", "hi"),
+        ("agent", "a1"),
+        ("user", "more"),
+        ("agent", "a2"),
+    )
+    assert placed(align_turns(read, SAID)) == ([3, 5], None)
+
+
+def test_align_marks_a_turn_with_no_steps_as_missing_and_keeps_its_reply():
+    aligned = align_turns(untimed(("user", "hi"), ("agent", "a1")), SAID)
+    assert [(s.source, s.message) for s in aligned.steps] == [
+        ("user", "hi"),
+        ("agent", "a1"),
+        ("user", "more"),
+        ("agent", "a2"),
+    ]
+    assert aligned.extra["conversation_missing_turns"] == [2]
+
+
 def test_align_treats_a_bad_timestamp_as_none():
     read = session([("agent", "a1", "not a time"), ("agent", "a2", at(11))])
     aligned = align_turns(read, MARKS[:2])
@@ -382,9 +456,13 @@ def test_align_matches_the_same_reply_in_several_turns_only_when_each_is_there()
     each = session([("agent", "ok", at(-1)), ("agent", "ok", at(9)), ("agent", "ok", at(19))])
     assert turns_of(align_turns(each, marks)) == [["hi", "ok"], ["more", "ok"], ["bye", "ok"]]
     one_missing = session([("agent", "ok", at(11)), ("agent", "ok", at(21))])
-    assert turns_of(align_turns(one_missing, marks)) == [["hi"], ["more", "ok"], ["bye", "ok"]]
+    aligned = align_turns(one_missing, marks)
+    assert turns_of(aligned) == [["hi", "ok"], ["more", "ok"], ["bye", "ok"]]
+    assert aligned.extra["conversation_missing_turns"] == [1]
     last_missing = session([("agent", "ok", at(1)), ("agent", "ok", at(11))])
-    assert turns_of(align_turns(last_missing, marks)) == [["hi", "ok"], ["more", "ok"], ["bye"]]
+    aligned = align_turns(last_missing, marks)
+    assert turns_of(aligned) == [["hi", "ok"], ["more", "ok"], ["bye", "ok"]]
+    assert aligned.extra["conversation_missing_turns"] == [3]
 
 
 def test_align_uses_timestamps_when_the_reply_was_reworded():

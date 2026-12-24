@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 
 from pydantic import BaseModel, ConfigDict
 
@@ -161,31 +162,54 @@ def _renamed_result(result: ObservationResult, renames: dict[str, str]) -> Obser
 
 
 def align_turns(trajectory: Trajectory, marks: Sequence[TurnMark]) -> Trajectory:
-    """For a conversation read from one session's spans. The converter drops a user message
-    whose text it has already seen, so a turn missing its message gets it back here."""
-    if all(parse_stamp(step.timestamp) is None for step in trajectory.steps):
-        return trajectory
-    steps: list[Step] = []
+    """For a trajectory that covers a whole session. An agent may add user steps of its own, and
+    the span converter drops a user message whose text it has already seen, so turns are found
+    from what was said, and a turn missing its message gets it back here."""
+    earlier = _earlier_exchange(trajectory.steps, marks)
+    own = trajectory.steps[earlier:]
+    untimed = all(parse_stamp(step.timestamp) is None for step in own)
+    users = _user_positions(own, marks)
+    if untimed:
+        users = _with_counted(own, marks, users)
+        if len(marks) > 1 and not users and not _reply_positions(own, marks):
+            return trajectory
+    steps: list[Step] = list(trajectory.steps[:earlier])
     boundaries: list[dict] = []
-    windows, left = _windows(trajectory.steps, marks)
-    for n, (mark, window) in enumerate(zip(marks, windows, strict=True)):
-        boundaries.append({"turn": n + 1, "run_id": None, "first_step_id": len(steps) + 1})
+    missing: list[int] = []
+    windows, left = _windows(own, marks, users, untimed=untimed)
+    for n, (mark, window) in enumerate(zip(marks, windows, strict=True), 1):
+        boundaries.append({"turn": n, "run_id": None, "first_step_id": len(steps) + 1})
         steps.extend(_with_user(window, mark.user))
+        if not left and all(step.source != "agent" for step in window):
+            missing.append(n)
+            steps.extend(_reply_step(mark.answer))
     placed = len(steps)
     renumbered = [
         step.model_copy(update={"step_id": i}) for i, step in enumerate([*steps, *left], 1)
     ]
     extra = {**_without_turn_keys(trajectory.extra), "conversation_turns": boundaries}
+    if missing:
+        extra[MISSING_TURNS] = missing
     if left:
         extra["conversation_unassigned_step_ids"] = list(range(placed + 1, len(renumbered) + 1))
     return trajectory.model_copy(update={"steps": renumbered, "extra": extra})
 
 
+def _earlier_exchange(steps: Sequence[Step], marks: Sequence[TurnMark]) -> int:
+    """How many steps come from before the conversation, such as the case's history."""
+    opening = _plain(marks[0].user) if marks else None
+    places = [i for i, s in enumerate(steps) if s.source == "user" and _plain(s.message) == opening]
+    if not places or len(places) > sum(1 for mark in marks if _plain(mark.user) == opening):
+        return 0
+    before = {step.source for step in steps[: places[0]]}
+    return places[0] if {"user", "agent"} <= before else 0
+
+
 def _windows(
-    steps: Sequence[Step], marks: Sequence[TurnMark]
+    steps: Sequence[Step], marks: Sequence[TurnMark], users: dict[int, int], *, untimed: bool
 ) -> tuple[list[list[Step]], list[Step]]:
     starts = [_to_millisecond(mark.started) for mark in marks]
-    bounds = _user_bounds(steps, marks)
+    bounds = _user_bounds(len(steps), len(marks), users)
     replies = {
         turn: at
         for turn, at in _reply_positions(steps, marks).items()
@@ -203,7 +227,7 @@ def _windows(
     left: list[Step] = []
     for step, turn, low, high, bound in zip(steps, turns, before, after, bounds, strict=True):
         low, high = _within(low, bound), _within(high, bound)
-        owner = turn if turn is not None else _unstamped_owner(step, low, high)
+        owner = turn if turn is not None else _unstamped_owner(step, low, high, untimed=untimed)
         if owner is None:
             left.append(step)
         else:
@@ -226,8 +250,8 @@ def _carried(turns: Sequence[int | None], default: int) -> list[int]:
     return carried
 
 
-def _unstamped_owner(step: Step, low: int, high: int) -> int | None:
-    if step.source != "agent" or low == high:
+def _unstamped_owner(step: Step, low: int, high: int, *, untimed: bool) -> int | None:
+    if low == high or (step.source != "agent" and not untimed):
         return high
     return None
 
@@ -236,14 +260,13 @@ def _within[T: (int, int | None)](turn: T, bound: tuple[int, int]) -> T:
     return turn if turn is None else min(max(turn, bound[0]), bound[1])
 
 
-def _user_bounds(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[tuple[int, int]]:
+def _user_bounds(steps: int, turns: int, found: dict[int, int]) -> list[tuple[int, int]]:
     """The first and last turn each step can belong to, from the user messages found in order.
     The agent's clock may differ from the SDK's, so timestamps only decide between these."""
-    found = _user_positions(steps, marks)
     bounds: list[tuple[int, int]] = []
-    for k in range(len(steps)):
+    for k in range(steps):
         low = max((turn for turn, at in found.items() if at <= k), default=0)
-        high = min((turn - 1 for turn, at in found.items() if at > k), default=len(marks) - 1)
+        high = min((turn - 1 for turn, at in found.items() if at > k), default=turns - 1)
         bounds.append((low, high))
     return bounds
 
@@ -287,8 +310,10 @@ def _bounds_from_replies(
     bounds: Sequence[tuple[int, int]],
 ) -> list[tuple[int, int]]:
     """An agent may go on working after its reply, so a reply ends its turn only when the
-    timestamps are known to be wrong: some reply is stamped outside its own turn."""
-    clock_off = any(_turn_at(stamps[at], starts) not in (None, turn) for turn, at in found.items())
+    timestamps cannot tell: there are none, or some reply is stamped outside its own turn."""
+    clock_off = all(stamp is None for stamp in stamps) or any(
+        _turn_at(stamps[at], starts) not in (None, turn) for turn, at in found.items()
+    )
     narrowed: list[tuple[int, int]] = []
     for k, (low, high) in enumerate(bounds):
         last = min((turn for turn, at in found.items() if at >= k), default=high)
@@ -330,6 +355,26 @@ def _user_positions(steps: Sequence[Step], marks: Sequence[TurnMark]) -> dict[in
     return found
 
 
+def _with_counted(
+    steps: Sequence[Step], marks: Sequence[TurnMark], found: dict[int, int]
+) -> dict[int, int]:
+    """An agent may reword the messages it was sent. Between two messages that were found, the
+    user steps are the turns still missing when there are as many of them."""
+    users = [i for i, step in enumerate(steps) if step.source == "user"]
+    known = [(-1, -1), *sorted(found.items()), (len(marks), len(steps))]
+    filled = dict(found)
+    for (turn, at), (next_turn, next_at) in pairwise(known):
+        between = [i for i in users if at < i < next_at]
+        if len(between) == next_turn - turn - 1:
+            filled.update(zip(range(turn + 1, next_turn), between, strict=True))
+    filled.pop(0, None)
+    bounds = _user_bounds(len(steps), len(marks), filled)
+    replies = _reply_positions(steps, marks)
+    if any(not bounds[at][0] <= turn <= bounds[at][1] for turn, at in replies.items()):
+        return found
+    return filled
+
+
 def _plain(message: object) -> str | None:
     return " ".join(message.split()) if isinstance(message, str) else None
 
@@ -350,11 +395,12 @@ def parse_stamp(timestamp: str | None) -> datetime | None:
 
 def _turn_steps(turn: TurnTrajectory) -> list[Step]:
     if turn.trajectory is None:
-        user = Step(step_id=0, source="user", message=turn.user)
-        if turn.answer is None:
-            return [user]
-        return [user, Step(step_id=0, source="agent", message=turn.answer)]
+        return [Step(step_id=0, source="user", message=turn.user), *_reply_step(turn.answer)]
     return _with_user(turn.trajectory.steps, turn.user)
+
+
+def _reply_step(answer: str | None) -> list[Step]:
+    return [] if answer is None else [Step(step_id=0, source="agent", message=answer)]
 
 
 def _with_user(own: Sequence[Step], text: str) -> list[Step]:

@@ -220,21 +220,18 @@ const chatRun = (caseId = "acme-revenue") =>
       experiment_run_id: 40,
       case_id: caseId,
       repetition: 1,
-      agent_run: {
-        metrics: {
-          conversation: {
-            turns: 2,
-            max_turns: 5,
-            ended_by: "user_done",
-            mode: "hybrid",
-            messages: [
-              { role: "user", content: "How long do refunds take?" },
-              { role: "assistant", content: "About a week." },
-              { role: "user", content: "In days?" },
-              { role: "assistant", content: "Five working days." },
-            ],
-          },
-        },
+      agent_run: { metrics: {} },
+      conversation: {
+        turns: 2,
+        max_turns: 5,
+        ended_by: "user_done",
+        mode: "hybrid",
+        messages: [
+          { role: "user", content: "How long do refunds take?" },
+          { role: "assistant", content: "About a week." },
+          { role: "user", content: "In days?" },
+          { role: "assistant", content: "Five working days." },
+        ],
       },
     },
   ]);

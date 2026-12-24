@@ -314,11 +314,9 @@ async def test_errored_follows_the_run_status_and_answer(
 
 async def test_an_invalid_run_is_neither_scored_nor_errored(session_factory, experiments):
     current, _ = experiments
-    run = run_record(
-        RunStatus.INVALID, answer="half", output={"total": 1}, error="simulated user failed"
-    )
+    run = run_record(RunStatus.CANCELLED, answer="half", output={"total": 1})
     async with session_factory() as s:
-        await record_run(s, current, "q-3", 1, run, None)
+        await record_run(s, current, "q-3", 1, run, None, invalid_reason="simulated user failed")
         report = assemble_report(await aggregate(s, current))
         scored = {r.case.case_id for r in await runs_to_score(s, current, force=True)}
         counted = await progress(s, current)
@@ -330,10 +328,10 @@ async def test_an_invalid_run_is_neither_scored_nor_errored(session_factory, exp
 
 async def test_a_case_whose_other_runs_errored_is_errored(session_factory, experiments):
     current, _ = experiments
-    invalid = run_record(RunStatus.INVALID, error="stop judge failed")
+    invalid = run_record(RunStatus.CANCELLED)
     async with session_factory() as s:
         await record_run(s, current, "q-3", 1, run_record(RunStatus.FAILED, error="boom"), None)
-        await record_run(s, current, "q-3", 2, invalid, None)
+        await record_run(s, current, "q-3", 2, invalid, None, invalid_reason="stop judge failed")
         report = assemble_report(await aggregate(s, current))
         counted = await progress(s, current)
     assert (report.errored_cases, report.invalid_runs) == (1, 1)
@@ -480,9 +478,11 @@ async def test_case_history_newest_first(session_factory, experiments):
 
 async def test_run_outcomes_per_repetition(session_factory, experiments):
     current, _ = experiments
-    invalid = run_record(RunStatus.INVALID, error="simulated user failed")
+    invalid = run_record(RunStatus.CANCELLED)
     async with session_factory() as s:
-        await record_run(s, current, "q-3", 1, invalid, None)
+        await record_run(
+            s, current, "q-3", 1, invalid, None, invalid_reason="simulated user failed"
+        )
         await record_run(s, current, "q-2", 2, run_record(RunStatus.RUNNING), None)
         await _store(
             s,

@@ -52,7 +52,7 @@ def test_flow_20_a_conversation_case_is_one_eval_run_and_no_app_runs(cli):
         assert agent_run["status"] == "completed"
         assert agent_run["harness_run_id"] == turn_runs[-1]
         assert agent_run["session_id"] == session_id
-        conversation = agent_run["metrics"]["conversation"]
+        conversation = run["conversation"]
         assert conversation["turns"] == 3
         assert conversation["ended_by"] == "script_end"
         assert conversation["turn_run_ids"] == turn_runs

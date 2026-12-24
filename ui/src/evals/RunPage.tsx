@@ -229,7 +229,7 @@ export function RunPage() {
 
   const record = run?.agent_run ?? null;
   const scores = run ? toEvalScores(run.evaluations) : {};
-  const conversation = record?.metrics.conversation ?? null;
+  const conversation = run?.conversation ?? null;
   const structured = outputText(record?.output);
   const hasAnswer = record?.answer != null;
   const agent = status?.agent;
@@ -315,6 +315,12 @@ export function RunPage() {
 
         {record?.error && (
           <div className="pane-status error">run error: {record.error}</div>
+        )}
+
+        {run?.invalid_reason && (
+          <div className="pane-status error">
+            invalid run, not counted: {run.invalid_reason}
+          </div>
         )}
 
         {run && <GaugeReadings rows={run.evaluations} />}

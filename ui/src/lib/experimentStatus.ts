@@ -34,7 +34,6 @@ export const RUN_STATUS_TONE: Record<string, BadgeVariant> = {
   failed: "fail",
   timeout: "fail",
   cancelled: "secondary",
-  invalid: "partial",
 };
 
 export function progressLabel(progress: Progress): string {

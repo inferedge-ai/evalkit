@@ -288,17 +288,15 @@ function serveConversation(
           agent_run: {
             ...run.agent_run,
             answer: "You're welcome.",
-            metrics: {
-              conversation: {
-                turns: messages.filter((m) => m.role === "user").length,
-                max_turns: 5,
-                ended_by: "goal_met",
-                reason: "The agent named the delay.",
-                mode: "hybrid",
-                history_len: 0,
-                messages,
-              },
-            },
+          },
+          conversation: {
+            turns: messages.filter((m) => m.role === "user").length,
+            max_turns: 5,
+            ended_by: "goal_met",
+            reason: "The agent named the delay.",
+            mode: "hybrid",
+            history_len: 0,
+            messages,
           },
         },
       ]);
@@ -332,6 +330,21 @@ test("a conversation run shows every turn and who wrote each user message", asyn
   expect(screen.getByText("Learn the delay.")).toBeInTheDocument();
   expect(screen.queryByText("Answer")).toBeNull();
   expect(screen.queryByText("Question")).toBeNull();
+});
+
+test("an invalid run says why it is not counted", async () => {
+  serveRun((url) => {
+    if (url.endsWith(RUNS_URL))
+      return Response.json([
+        { ...run, invalid_reason: "simulated user failed: judge is down" },
+      ]);
+  });
+  openRun();
+  expect(
+    await screen.findByText(
+      "invalid run, not counted: simulated user failed: judge is down",
+    ),
+  ).toBeInTheDocument();
 });
 
 test("a turn the agent never answered says so", async () => {

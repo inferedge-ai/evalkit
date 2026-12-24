@@ -95,6 +95,8 @@ class HttpStore:
         repetition: int,
         run: AgentRunRecord,
         *,
+        invalid_reason: str | None = None,
+        conversation: dict | None = None,
         holder: str | None = None,
     ) -> RunRef:
         resp = await self._api.post(
@@ -103,6 +105,8 @@ class HttpStore:
                 "case_id": case_id,
                 "repetition": repetition,
                 "run": run.model_dump(mode="json"),
+                "invalid_reason": invalid_reason,
+                "conversation": conversation,
                 "holder": holder,
             },
         )

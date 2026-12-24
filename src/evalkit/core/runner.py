@@ -350,6 +350,8 @@ class DrivenRun:
     answer: str | None = None
     output: dict | None = None
     error: str | None = None
+    invalid_reason: str | None = None
+    conversation: dict | None = None
     run_status: RunStatus = RunStatus.FAILED
     metrics: dict = field(default_factory=dict)
     reported_model: str | None = None
@@ -472,6 +474,8 @@ async def _drive_conversation(
         answer=talk.answer,
         output=talk.output,
         error=talk.error,
+        invalid_reason=talk.invalid_reason,
+        conversation=talk.conversation,
         run_status=talk.status,
         metrics=talk.metrics,
         reported_model=talk.model,
@@ -502,6 +506,7 @@ async def _record_one(
         driven.session_id = None
         driven.run_status = RunStatus.FAILED
         driven.error = used
+        driven.invalid_reason = None
         driven.trajectory = None
         driven.trajectory_status = TrajectoryStatus.UNAVAILABLE
         driven.metrics.pop("artifacts", None)
@@ -546,7 +551,13 @@ async def _record_one(
     )
     driven.metrics = record.metrics
     await deps.store.record_run(
-        exp.id, driven.case.case_id, driven.repetition, record, holder=holder
+        exp.id,
+        driven.case.case_id,
+        driven.repetition,
+        record,
+        invalid_reason=driven.invalid_reason,
+        conversation=driven.conversation,
+        holder=holder,
     )
     deps.progress(f"run {driven.case.case_id} #{driven.repetition} {driven.run_status}")
     if caps.provides.workspace and driven.metrics.get("artifacts"):
@@ -1119,6 +1130,7 @@ async def _evaluate_run(
         run.case,
         judge,
         judge_api_key,
+        conversation=run.conversation,
         user_facing=UserFacingTools.declared(caps.provides),
     )
     answer = ctx.answer

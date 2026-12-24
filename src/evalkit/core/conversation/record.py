@@ -35,7 +35,7 @@ EndedBy = Literal[
 
 
 class ConversationRecord(BaseModel):
-    """What a conversation run stores under `metrics.conversation`.
+    """What a conversation run stores in `experiment_runs.conversation`.
 
     Scorers read the user and assistant text from `messages` only. The first `history_len`
     messages are golden history, not written by the agent.

@@ -57,7 +57,7 @@ async def test_harness_conversation_records_one_eval_run_per_case(
     assert run.harness_run_id == "sess-3"
     assert run.session_id == "conv-1"
     assert run.answer == "reply 3: Thanks."
-    conversation = run.metrics["conversation"]
+    conversation = detail.conversation
     assert conversation["turns"] == 3
     assert conversation["ended_by"] == "script_end"
     assert conversation["turn_run_ids"] == ["sess-1", "sess-2", "sess-3"]
@@ -107,7 +107,7 @@ async def test_a_turn_without_a_session_fails_the_conversation(
     assert run.harness_run_id == "sess-1"
     assert run.session_id is None
     assert run.error == "turn 1: harness protocol violation: turn 1 returned no session_id"
-    assert run.metrics["conversation"]["turns"] == 1
+    assert detail.conversation["turns"] == 1
     assert fake.stop_calls == ["sess-1"]
 
 
@@ -176,8 +176,8 @@ async def test_a_failed_turn_ends_the_conversation_on_that_run(
     run = detail.agent_run
     assert fake.sessions == {"conv-1": ["sess-1", "sess-2"]}
     assert (run.status, run.harness_run_id, run.session_id) == ("failed", "sess-2", "conv-1")
-    assert run.metrics["conversation"]["turns"] == 2
-    assert run.metrics["conversation"]["ended_by"] == "error"
+    assert detail.conversation["turns"] == 2
+    assert detail.conversation["ended_by"] == "error"
 
 
 def play_user(monkeypatch, *replies):
@@ -230,7 +230,7 @@ async def test_simulated_case_records_the_simulator(
     [detail] = await env.details(exp.id)
     run = detail.agent_run
     assert run.status == "completed"
-    conversation = run.metrics["conversation"]
+    conversation = detail.conversation
     assert conversation["ended_by"] == "user_done"
     assert conversation["turns"] == 2
     simulator = conversation["simulator"]
@@ -285,10 +285,13 @@ async def test_simulator_failure_invalidates_the_run_with_its_reason(
 
     [detail] = await env.details(exp.id)
     run = detail.agent_run
-    assert run.status == "invalid"
+    assert run.status == "cancelled"
+    assert run.error is None
     assert detail.evaluations == []
-    assert run.error == ("simulated user failed: the judge's openai endpoint answered 500: down")
-    conversation = run.metrics["conversation"]
+    assert detail.invalid_reason == (
+        "simulated user failed: the judge's openai endpoint answered 500: down"
+    )
+    conversation = detail.conversation
     assert conversation["ended_by"] == "simulator_error"
     assert conversation["turns"] == 2
     assert conversation["simulator"]["calls"] == 1
@@ -326,7 +329,7 @@ async def test_a_stuck_agent_ends_the_run_with_the_stop_judges_reason(
     [detail] = await env.details(exp.id)
     run = detail.agent_run
     assert run.status == "completed"
-    conversation = run.metrics["conversation"]
+    conversation = detail.conversation
     assert (conversation["ended_by"], conversation["turns"]) == ("agent_stuck", 2)
     assert conversation["reason"] == "it lost the order"
     assert conversation["simulator"] is None

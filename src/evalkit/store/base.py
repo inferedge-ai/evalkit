@@ -283,6 +283,8 @@ class RunEvalContext(BaseModel):
     experiment_id: int
     repetition: int
     case: CaseView
+    invalid_reason: str | None = None
+    conversation: dict | None = None
     evaluations: list[EvaluationRow]
 
 
@@ -292,6 +294,7 @@ class RunForScoring(BaseModel):
     repetition: int
     agent_run: AgentRunRecord
     agent_run_id: int
+    conversation: dict | None = None
     done: set[str]
 
 
@@ -301,6 +304,8 @@ class RunDetail(BaseModel):
     repetition: int
     agent_run_id: int
     agent_run: AgentRunRecord
+    invalid_reason: str | None = None
+    conversation: dict | None = None
     evaluations: list[EvaluationRow] = Field(default_factory=list)
 
 
@@ -410,6 +415,8 @@ class Store(Protocol):
         repetition: int,
         run: AgentRunRecord,
         *,
+        invalid_reason: str | None = None,
+        conversation: dict | None = None,
         holder: str | None = None,
     ) -> RunRef: ...
 

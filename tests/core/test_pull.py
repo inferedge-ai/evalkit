@@ -160,6 +160,19 @@ async def test_exclude_is_given_the_listed_runs():
     assert [run.run_id for run in listed.runs] == ["t1", "b1"]
 
 
+def test_a_conversation_run_pulls_its_record_and_invalid_reason():
+    bundle = eval_bundle()
+    assert "runs/r_1/conversation.json" not in bundle_files(bundle)
+    assert index_row(bundle)["invalid_reason"] is None
+    assert bundle.eval is not None
+    context = bundle.eval.model_copy(
+        update={"conversation": {"turns": 2}, "invalid_reason": "simulated user failed: down"}
+    )
+    chat = bundle.model_copy(update={"eval": context})
+    assert json.loads(bundle_files(chat)["runs/r_1/conversation.json"]) == {"turns": 2}
+    assert index_row(chat)["invalid_reason"] == "simulated user failed: down"
+
+
 def test_case_json_carries_the_conversation():
     bundle = eval_bundle()
     assert json.loads(bundle_files(bundle)["runs/r_1/case.json"])["conversation"] is None

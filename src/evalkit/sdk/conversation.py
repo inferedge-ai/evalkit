@@ -13,6 +13,7 @@ from evalkit.core.conversation.stop_judge import stop_judge_for
 from evalkit.core.conversation.trajectory_merge import (
     TurnMark,
     TurnTrajectory,
+    align_turns,
     check_session_trajectory,
     merge_turns,
 )
@@ -70,10 +71,7 @@ async def converse(
     turns = transport.outcomes
     costs = simulator.cost_map if simulator else {}
     users = [m.content for m in result.messages if m.role == "user"][len(spec.history) // 2 :]
-    outcome = _combined(
-        result, turns, session=session, started=started, session_trajectory=session_trajectory
-    )
-    outcome.turn_marks = [
+    marks = [
         TurnMark(
             started=turn.started,
             user=user,
@@ -83,6 +81,15 @@ async def converse(
         )
         for turn, user in zip(turns, users, strict=False)
     ]
+    outcome = _combined(
+        result,
+        turns,
+        marks,
+        session=session,
+        started=started,
+        session_trajectory=session_trajectory,
+    )
+    outcome.turn_marks = marks
     record = conversation_record(
         spec,
         state,
@@ -100,6 +107,7 @@ async def converse(
 def _combined(
     result: ConversationOutcome,
     turns: Sequence[Outcome],
+    marks: Sequence[TurnMark],
     *,
     session: str,
     started: datetime,
@@ -113,12 +121,14 @@ def _combined(
         output=result.output,
         model=next((t.model for t in reversed(turns) if t.model), None),
         error=result.error or last_error,
+        invalid_reason=result.invalid_reason,
         status=result.status.value,
         wall_ms=result.wall_ms,
     )
     sessions = sorted({t.session_id or session for t in turns})
     if len(sessions) > 1:
         outcome.status = RunStatus.FAILED.value
+        outcome.invalid_reason = None
         outcome.error = (
             f"a conversation is one session, but its turns used session ids "
             f"{', '.join(sessions)}; return the same RunResult.session_id on every turn"
@@ -126,22 +136,26 @@ def _combined(
         return outcome
     outcome.session_id = sessions[0] if sessions else session
     if session_trajectory:
-        outcome.trajectory = next((t.trajectory for t in reversed(turns) if t.trajectory), None)
-        outcome.trajectory_note = _missing_turns(outcome.trajectory, turns)
+        pushed = next((t.trajectory for t in reversed(turns) if t.trajectory), None)
+        outcome.trajectory, outcome.trajectory_note = _aligned(pushed, turns, marks)
     elif turns and all(t.trajectory is not None for t in turns):
         outcome.trajectory = _merged(result, turns, outcome.session_id)
     return outcome
 
 
-def _missing_turns(pushed: dict | None, turns: Sequence[Outcome]) -> str | None:
+def _aligned(
+    pushed: dict | None, turns: Sequence[Outcome], marks: Sequence[TurnMark]
+) -> tuple[dict | None, str | None]:
     if pushed is None:
-        return None
+        return None, None
     try:
         trajectory = validate_trajectory(pushed)
     except TrajectoryValidationError:
-        return None
+        return pushed, None
     completed = sum(1 for turn in turns if turn.status == RunStatus.COMPLETED)
-    return check_session_trajectory(trajectory, completed)
+    aligned = align_turns(trajectory, marks)
+    note = check_session_trajectory(trajectory, completed)
+    return aligned.model_dump(mode="json", exclude_none=True), note
 
 
 def _merged(result: ConversationOutcome, turns: Sequence[Outcome], session_id: str) -> dict:

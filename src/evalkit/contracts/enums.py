@@ -87,7 +87,6 @@ class RunStatus(StrEnum):
     FAILED = "failed"
     CANCELLED = "cancelled"
     TIMEOUT = "timeout"
-    INVALID = "invalid"
 
 
 class TrajectoryStatus(StrEnum):

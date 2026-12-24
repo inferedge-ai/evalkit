@@ -851,8 +851,12 @@ def register(mcp: FastMCP, state: State) -> None:
                 )
                 for e in run.evaluations
             ]
-            failed = run.agent_run.error is not None or any(
-                e.kind == "score" and e.value is not None and e.value < 1 for e in evaluations
+            failed = (
+                run.agent_run.error is not None
+                or run.invalid_reason is not None
+                or any(
+                    e.kind == "score" and e.value is not None and e.value < 1 for e in evaluations
+                )
             )
             if failed_only and not failed:
                 continue
@@ -863,6 +867,7 @@ def register(mcp: FastMCP, state: State) -> None:
                     repetition=run.repetition,
                     status=run.agent_run.status,
                     error=run.agent_run.error,
+                    invalid_reason=run.invalid_reason,
                     answer=clip(run.agent_run.answer, 2000),
                     started_at=run.agent_run.started_at,
                     ended_at=run.agent_run.ended_at,

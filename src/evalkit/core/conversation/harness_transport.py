@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import IO
 
 import httpx2
@@ -21,7 +22,9 @@ from evalkit.contracts.harness import (
 )
 from evalkit.contracts.harness import RunStatus as HarnessStatus
 from evalkit.core.conversation.trajectory_merge import (
+    TurnMark,
     TurnTrajectory,
+    align_turns,
     check_session_trajectory,
     merge_turns,
 )
@@ -61,6 +64,7 @@ class HarnessTransport:
         self._completed_turns = 0
         self._first_model: tuple[int, str] | None = None
         self._turns: list[TurnTrajectory] = []
+        self._marks: list[TurnMark] = []
         self.session_id: str | None = None
         self.run_ids: list[str] = []
         self.last_status: HarnessStatus | None = None
@@ -68,7 +72,7 @@ class HarnessTransport:
         self.notes: list[str] = []
 
     async def send_turn(self, request: TurnRequest) -> TurnReply:
-        clock = time.monotonic()
+        started, clock = datetime.now(UTC), time.monotonic()
         if self._deadline is not None and clock >= self._deadline:
             self.timed_out = True
             return self._failed(self._timeout_error, clock, status=RunStatus.TIMEOUT)
@@ -87,14 +91,18 @@ class HarnessTransport:
         self.session_id = created.session_id
         self.run_ids.append(created.run_id)
         reply = await self._poll(created.run_id, request.turn, clock)
+        user = request.messages[-1].content
         self._turns.append(
             TurnTrajectory(
                 turn=request.turn,
                 run_id=created.run_id,
-                user=request.messages[-1].content,
+                user=user,
                 answer=reply.answer,
                 trajectory=None,
             )
+        )
+        self._marks.append(
+            TurnMark(started=started, user=user, answer=reply.answer, finished=datetime.now(UTC))
         )
         if reply.status == RunStatus.COMPLETED:
             self._completed_turns += 1
@@ -233,7 +241,7 @@ class HarnessTransport:
             return None, TrajectoryStatus.UNAVAILABLE, None
         note = check_session_trajectory(trajectory, self._completed_turns)
         status = TrajectoryStatus.VALID if note is None else TrajectoryStatus.PARTIAL
-        return trajectory, status, note
+        return align_turns(trajectory, self._marks), status, note
 
     async def _turn_trajectory(self, turn: TurnTrajectory, run_id: str) -> TurnTrajectory:
         try:

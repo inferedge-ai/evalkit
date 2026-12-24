@@ -415,6 +415,10 @@ async def test_a_failed_simulator_invalidates_the_conversation(judge):
         Echo(), player(), spec(), state=ConversationState(), conversation_timeout_s=None
     )
     assert outcome.ended_by == "simulator_error"
-    assert outcome.status is RunStatus.INVALID
-    assert outcome.error == "simulated user failed: the judge's openai endpoint answered 500: down"
+    assert outcome.status is RunStatus.CANCELLED
+    assert outcome.error is None
+    assert (
+        outcome.invalid_reason
+        == "simulated user failed: the judge's openai endpoint answered 500: down"
+    )
     assert outcome.answer == "ok"

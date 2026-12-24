@@ -122,8 +122,7 @@ class RunSummary(BaseModel):
     Attributes:
         case_id: The case.
         repetition: 1 for the first repetition, 2 for the second, and so on.
-        status: `completed`, `failed`, `cancelled`, `timeout` or `invalid` (a
-            conversation whose simulated user or stop judge failed: not scored).
+        status: `completed`, `failed`, `cancelled` or `timeout`.
         trajectory_status: `valid`, `partial`, `invalid` or `unavailable`, or `None`
             when no trajectory was read.
         session_id: The session the run's spans belong to.
@@ -132,6 +131,9 @@ class RunSummary(BaseModel):
         url: The run's page in the web UI: the experiment's page for its case, or after
             a dry run the agent run's page; `None` when a dry run pushed its trajectory
             or has no session id, because the server then holds no run.
+        invalid_reason: Why the run does not count: the simulated user or the stop judge
+            of its conversation failed. It is not scored and `resume` runs it again.
+            `None` for every other run.
     """
 
     case_id: str
@@ -141,6 +143,7 @@ class RunSummary(BaseModel):
     session_id: str | None
     trajectory_note: str | None = None
     url: str | None = None
+    invalid_reason: str | None = None
 
 
 class ExperimentResult(BaseModel):
@@ -419,6 +422,7 @@ async def settle_and_record(
                 "each run needs its own session id"
             )
             outcome.status = "failed"
+            outcome.invalid_reason = None
             outcome.session_id = None
             outcome.trajectory = None
         else:
@@ -428,6 +432,7 @@ async def settle_and_record(
         if used is not None:
             outcome.error = used
             outcome.status = "failed"
+            outcome.invalid_reason = None
             outcome.session_id = None
             outcome.trajectory = None
     trajectory_doc: dict[str, Any] | None = None
@@ -471,8 +476,6 @@ async def settle_and_record(
             exclude_none=True
         )
     metrics.setdefault("duration_ms", outcome.wall_ms)
-    if outcome.conversation is not None:
-        metrics["conversation"] = outcome.conversation
     await deps.store.record_run(
         exp.id,
         case.case_id,
@@ -491,6 +494,8 @@ async def settle_and_record(
             metrics=metrics,
             title=case_title(case.input),
         ),
+        invalid_reason=outcome.invalid_reason,
+        conversation=outcome.conversation,
         holder=holder,
     )
     deps.progress(f"run {case.case_id} #{repetition} {outcome.status} (trajectory {status})")
@@ -503,6 +508,7 @@ async def settle_and_record(
         trajectory_status=status,
         session_id=outcome.session_id,
         trajectory_note=note,
+        invalid_reason=outcome.invalid_reason,
     )
 
 
@@ -976,6 +982,7 @@ async def aevaluate_experiment(
                 else None,
                 session_id=r.agent_run.harness_run_id,
                 url=links.build_eval_run_url(active.url, experiment_id, r.case_id),
+                invalid_reason=r.invalid_reason,
             )
             for r in await store.run_details(experiment_id)
         ]

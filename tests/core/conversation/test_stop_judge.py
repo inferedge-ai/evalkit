@@ -177,8 +177,9 @@ async def test_goal_met_is_ignored_without_a_success_condition(judge):
 async def test_judge_failure_invalidates_the_conversation(judge):
     judge(JudgeFailed("judge HTTP 500"))
     outcome, transport = await drive(scripted(stop_on_stuck=True))
-    assert (outcome.ended_by, outcome.status) == ("stop_judge_error", RunStatus.INVALID)
-    assert outcome.error == "stop judge failed: judge HTTP 500"
+    assert (outcome.ended_by, outcome.status) == ("stop_judge_error", RunStatus.CANCELLED)
+    assert outcome.error is None
+    assert outcome.invalid_reason == "stop judge failed: judge HTTP 500"
     assert transport.turns == 1
 
 
@@ -189,8 +190,10 @@ async def test_judge_reply_off_schema_fails_the_conversation(monkeypatch):
     monkeypatch.setattr(stop_judge, "call_judge", bad)
     outcome, _ = await drive(scripted(stop_on_stuck=True))
     assert outcome.ended_by == "stop_judge_error"
-    assert outcome.error is not None
-    assert outcome.error.startswith("stop judge failed: the stop judge's reply did not fit")
+    assert outcome.invalid_reason is not None
+    assert outcome.invalid_reason.startswith(
+        "stop judge failed: the stop judge's reply did not fit"
+    )
 
 
 async def test_goal_met_ends_the_driven_conversation(judge):

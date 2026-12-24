@@ -186,6 +186,8 @@ async def record_run(
     run: AgentRunRecord,
     created_by: int | None,
     *,
+    invalid_reason: str | None = None,
+    conversation: dict | None = None,
     holder: str | None = None,
 ) -> RunRef:
     exp = await _leased_experiment(session, exp_id, holder)
@@ -227,12 +229,16 @@ async def record_run(
             case_ref=case_ref,
             repetition=repetition,
             agent_run_id=agent_run_id,
+            invalid_reason=invalid_reason,
+            conversation=conversation,
         )
         session.add(experiment_run)
         await session.flush()
     else:
         experiment_run = current[0]
         experiment_run.agent_run_id = agent_run_id
+        experiment_run.invalid_reason = invalid_reason
+        experiment_run.conversation = conversation
         await session.flush()
     return RunRef(experiment_run_id=experiment_run.id, agent_run_id=agent_run_id)
 
@@ -331,6 +337,7 @@ async def runs_to_score(
             repetition=er.repetition,
             agent_run=_record(ar),
             agent_run_id=ar.id,
+            conversation=er.conversation,
             done=done.get(ar.id, set()),
         )
         for er, ar, _ in rows
@@ -437,6 +444,8 @@ async def run_details(
             repetition=er.repetition,
             agent_run_id=ar.id,
             agent_run=_record(ar),
+            invalid_reason=er.invalid_reason,
+            conversation=er.conversation,
             evaluations=evaluations.get(ar.id, []),
         )
         for er, ar, run_case_id in rows
@@ -449,13 +458,12 @@ FINISHED = frozenset(
         RunStatus.FAILED,
         RunStatus.TIMEOUT,
         RunStatus.CANCELLED,
-        RunStatus.INVALID,
     }
 )
 
 
 def is_invalid_run() -> ColumnElement[bool]:
-    return models.AgentRun.status == RunStatus.INVALID.value
+    return models.ExperimentRun.invalid_reason.is_not(None)
 
 
 def is_scorable_run() -> ColumnElement[bool]:
@@ -738,6 +746,8 @@ async def eval_context(
         experiment_id=exp.id,
         repetition=experiment_run.repetition,
         case=view.model_copy(update={"effective_evaluators": pinned.effective_evaluators}),
+        invalid_reason=experiment_run.invalid_reason,
+        conversation=experiment_run.conversation,
         evaluations=[_evaluation(e) for e in found.all()],
     )
 

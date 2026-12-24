@@ -270,19 +270,20 @@ async def _case_facts(
             AgentRun.status,
             is_scorable_run(),
             has_evaluation,
+            is_invalid_run(),
         )
         .join(Case, Case.id == ExperimentRun.case_ref)
         .join(AgentRun, AgentRun.id == ExperimentRun.agent_run_id)
         .where(ExperimentRun.experiment_id.in_(exp_ids))
     )
     facts: dict[tuple[int, str], list[RunFacts]] = {}
-    for exp_id, case_id, status, scorable, evaluated in runs.all():
+    for exp_id, case_id, status, scorable, evaluated, invalid in runs.all():
         facts.setdefault((exp_id, case_id), []).append(
             RunFacts(
                 RunStatus(status) in FINISHED,
                 bool(scorable),
                 bool(evaluated),
-                RunStatus(status) is RunStatus.INVALID,
+                invalid,
             )
         )
     out: dict[int, dict[str, RunState]] = {exp_id: {} for exp_id in exp_ids}

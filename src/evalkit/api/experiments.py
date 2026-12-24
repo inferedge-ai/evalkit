@@ -37,6 +37,7 @@ from evalkit.core.access import (
 )
 from evalkit.core.agents import AgentDefinition, explicit, server_may_drive
 from evalkit.core.blob import trajectory_key
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.endpoints import check_llm_provider_endpoint, check_model_name
 from evalkit.core.errors import error_text
@@ -119,6 +120,8 @@ class RunPost(BaseModel):
     case_id: str
     repetition: int
     run: AgentRunRecord
+    invalid_reason: str | None = None
+    conversation: ConversationRecord | None = None
     holder: str
 
 
@@ -492,6 +495,10 @@ async def record_run(
             body.repetition,
             body.run,
             actor.id,
+            invalid_reason=body.invalid_reason,
+            conversation=(
+                None if body.conversation is None else body.conversation.model_dump(mode="json")
+            ),
             holder=body.holder,
         )
     except InvalidRun as exc:
@@ -598,6 +605,7 @@ async def score_on_server(
         run.case,
         resolved,
         api_key,
+        conversation=run.conversation,
         user_facing=UserFacingTools.declared(caps.provides),
     )
     if extension is not None and custom_config is not None:

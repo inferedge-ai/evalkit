@@ -152,6 +152,20 @@ async def test_a_session_trajectory_agent_keeps_only_the_last_one_it_pushed():
     assert outcome.trajectory_note is None
 
 
+async def test_a_session_trajectory_is_split_by_the_messages_sent():
+    def task(messages, metadata):
+        pushed = whole_session(messages, metadata)
+        reminder = {"step_id": 0, "source": "user", "message": "<reminder>"}
+        steps = [pushed["steps"][0], reminder, *pushed["steps"][1:]]
+        pushed["steps"] = [{**step, "step_id": i} for i, step in enumerate(steps, 1)]
+        return RunResult(answer=f"a{metadata['turn']}", trajectory=pushed)
+
+    outcome = await run(task, session_trajectory=True)
+    assert outcome.trajectory is not None
+    turns = outcome.trajectory["extra"]["conversation_turns"]
+    assert [t["first_step_id"] for t in turns] == [1, 4, 6]
+
+
 async def test_a_session_trajectory_that_misses_turns_gets_a_note():
     def task(messages, metadata):
         pushed = whole_session(messages, metadata) if metadata["turn"] == 1 else None

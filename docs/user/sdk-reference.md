@@ -419,6 +419,7 @@ class RunSummary:
     session_id: str | None
     trajectory_note: str | None = None
     url: str | None = None
+    invalid_reason: str | None = None
 ```
 
 One run of an experiment.
@@ -427,8 +428,9 @@ One run of an experiment.
 
 - `case_id` (`str`): The case.
 - `repetition` (`int`): 1 for the first repetition, 2 for the second, and so on.
-- `status` (`str`): `completed`, `failed`, `cancelled`, `timeout` or `invalid` (a conversation whose simulated user or stop judge failed: not scored).
+- `status` (`str`): `completed`, `failed`, `cancelled` or `timeout`.
 - `trajectory_status` (`str | None`): `valid`, `partial`, `invalid` or `unavailable`, or `None` when no trajectory was read.
 - `session_id` (`str | None`): The session the run's spans belong to.
 - `trajectory_note` (`str | None`): Why the trajectory is partial or unavailable, or a note on a valid one whose mapping read no LLM or tool steps; `None` otherwise.
 - `url` (`str | None`): The run's page in the web UI: the experiment's page for its case, or after a dry run the agent run's page; `None` when a dry run pushed its trajectory or has no session id, because the server then holds no run.
+- `invalid_reason` (`str | None`): Why the run does not count: the simulated user or the stop judge of its conversation failed. It is not scored and `resume` runs it again. `None` for every other run.

@@ -49,7 +49,7 @@ async def test_the_run_notes_a_conversation_the_simulated_user_did_not_see_in_fu
     monkeypatch.setattr(simulated, "call_judge", fake)
     monkeypatch.setattr(simulated, "CONVERSATION_CHARS", 10)
     run = await converse({"user": {"mode": "simulated", "goal": "fix my order"}, "max_turns": 3})
-    conversation = run.metrics["conversation"]
+    conversation = run.conversation
     assert conversation["ended_by"] == "user_done"
     assert conversation["notes"] == [
         "the conversation was too long to show the simulated user in full from message 2 on"
@@ -63,7 +63,7 @@ async def test_the_run_notes_a_reply_the_stop_judge_did_not_see_in_full(monkeypa
     monkeypatch.setattr(stop_judge, "call_judge", fake)
     monkeypatch.setattr(stop_judge, "LAST_CHARS", 1)
     run = await converse({"user": {"mode": "scripted", "turns": ["more"]}, "stop_on_stuck": True})
-    conversation = run.metrics["conversation"]
+    conversation = run.conversation
     assert conversation["ended_by"] == "agent_stuck"
     assert conversation["notes"] == [
         "the conversation was too long to show the stop judge in full from turn 1 on"

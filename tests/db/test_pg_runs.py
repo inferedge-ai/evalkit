@@ -14,6 +14,7 @@ from evalkit.db.runs import (
     publish_agent_run_evaluations,
     publish_evaluations,
     record_run,
+    run_details,
     runs_to_score,
 )
 from evalkit.store.base import AgentRunRecord, CaseRep, Conflict, EvaluationRow, InvalidRun
@@ -124,16 +125,24 @@ async def test_pending_runs_after_one_completed_and_one_failed(session_factory, 
 
 
 async def test_an_invalid_run_is_pending_and_replaced_on_resume(session_factory, exp_id):
-    invalid = attempt("h1", RunStatus.INVALID, "simulated user failed: down")
+    invalid = attempt("h1", RunStatus.CANCELLED)
+    reason = "simulated user failed: down"
+    talk = {"turns": 1}
     async with session_factory() as s:
-        first = await record_run(s, exp_id, "q-1", 1, invalid, None)
+        first = await record_run(
+            s, exp_id, "q-1", 1, invalid, None, invalid_reason=reason, conversation=talk
+        )
+        [stored] = await run_details(s, exp_id)
         for n, (case_id, rep) in enumerate([("q-1", 2), ("q-2", 1), ("q-2", 2)]):
             done = attempt(f"done-{n}", RunStatus.COMPLETED)
             await record_run(s, exp_id, case_id, rep, done, None)
         pending = await pending_runs(s, exp_id)
         left = await has_pending_runs(s, exp_id)
         retry = await record_run(s, exp_id, "q-1", 1, attempt("h2", RunStatus.COMPLETED), None)
+        replaced = (await run_details(s, exp_id, case_id="q-1"))[0]
         await s.commit()
+    assert (stored.invalid_reason, stored.conversation) == (reason, talk)
+    assert (replaced.invalid_reason, replaced.conversation) == (None, None)
     assert (pending, left) == ([CaseRep(case_id="q-1", repetition=1)], True)
     assert retry.experiment_run_id == first.experiment_run_id
 

@@ -1052,7 +1052,7 @@ async def test_scripted_conversation_is_one_agent_run(env, tmp_path):
     _, [run] = await srv.experiment(result.experiment_id)
     record = run.agent_run
     assert record.answer == "a3"
-    conversation = record.metrics["conversation"]
+    conversation = run.conversation
     assert conversation["turns"] == 3
     assert conversation["ended_by"] == "script_end"
     assert [m["content"] for m in conversation["messages"]] == [

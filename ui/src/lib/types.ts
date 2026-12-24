@@ -629,9 +629,7 @@ export interface AgentRunRecord {
   trajectory_key: string | null;
   trajectory_status: string | null;
   trajectory_note?: string | null;
-  metrics: Record<string, unknown> & {
-    conversation?: ConversationRecord | null;
-  };
+  metrics: Record<string, unknown>;
   title: string | null;
 }
 
@@ -642,6 +640,8 @@ export interface RunDetail {
   agent_run_id: number;
   agent_run: AgentRunRecord;
   evaluations: EvaluationRow[];
+  invalid_reason?: string | null;
+  conversation?: ConversationRecord | null;
 }
 
 // ── Imports ──────────────────────────────────────────────────────────────

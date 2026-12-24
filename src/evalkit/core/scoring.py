@@ -74,6 +74,7 @@ async def build_context(
     judge: JudgeSettings | None = None,
     judge_api_key: str | None = None,
     *,
+    conversation: dict | None = None,
     user_facing: UserFacingTools = NO_USER_FACING_TOOLS,
 ) -> tuple[EvalContext, TrajectoryView | None]:
     structured = record.output
@@ -96,15 +97,12 @@ async def build_context(
         metrics=RunMetrics.model_validate(metrics_dict) if metrics_dict else None,
         session_id=record.harness_run_id,
         cost_map=cost_map,
-        conversation=stored_conversation(record),
+        conversation=(
+            None if conversation is None else ConversationRecord.model_validate(conversation)
+        ),
         user_facing=user_facing,
     )
     return ctx, view
-
-
-def stored_conversation(record: AgentRunRecord) -> ConversationRecord | None:
-    raw = record.metrics.get("conversation")
-    return None if raw is None else ConversationRecord.model_validate(raw)
 
 
 async def run_gauges(

@@ -7,7 +7,8 @@
 - **Server:** Run `evalkit db upgrade` before the server starts: migration
   `0029` adds the `tracing_tokens` table, `0030` adds `user_id`, `org_id`
   and `session_started_at` to `agent_runs`, `0031` adds the nullable
-  `case_versions.conversation` column and `0032` the `invalid` run status.
+  `case_versions.conversation` column and `0032` the nullable
+  `conversation` and `invalid_reason` columns of `experiment_runs`.
 - **Harness API:** For a harness with several runs per session, `created_at` in
   `GET /runs` must be the run's own creation time. One that sends the
   session's instead has later runs missed. Send the session's as the new
@@ -49,8 +50,8 @@
   (`E-CONVERSATION-*`, `W-CONVERSATION-*`, `W-SIM-NO-STOP`). SDK runs hold the
   conversation: the task gets the conversation so far in a new `messages`
   parameter and `metadata["turn"]`, every call shares one session id, a
-  `RunResult(ended=True)` ends the conversation, and the run stores it under
-  `metrics.conversation`. A trajectory read from the session's spans waits for
+  `RunResult(ended=True)` ends the conversation, and the run stores it in its
+  `conversation` field. A trajectory read from the session's spans waits for
   the last turn's spans, and is split into turns by the user messages and
   the agent's replies it holds, then by time. When the timestamps show that the
   agent's clock is off, it is corrected by when each reply was written and
@@ -83,15 +84,15 @@
   only. A dataset with simulated or hybrid cases needs a judge, and a
   local or SDK run of one needs a judge you bring: with a provider judge the
   server answers 400. Each run stores what the simulated user cost under
-  `metrics.conversation.simulator` (model, prompt hash, calls, retries,
+  `conversation.simulator` (model, prompt hash, calls, retries,
   tokens, `cost_usd`), and the new gauge `gauge_conversation_judge_cost_usd` reads it.
   The simulated user reads the conversation in full up to 300,000 characters;
   past that, long messages lose their middle, then the oldest are left out,
-  and `metrics.conversation.notes` says so.
+  and `conversation.notes` says so.
   A conversation ends with `ended_by` `user_done`, `transfer` or
   `out_of_scope` when the simulated user stops it. When the simulated user
   breaks its rules twice in a row or the judge call fails, the run is
-  `invalid` with "simulated user failed: …" and `ended_by` `simulator_error`. A dry run
+  invalid with "simulated user failed: …" and `ended_by` `simulator_error`. A dry run
   (`run_experiment(dry_run=True)`) skips simulated and hybrid cases.
 
 - **Evaluators:** A judge can end a conversation case early. With
@@ -105,12 +106,12 @@
   `max_turns` is refused, and `evalkit lint` warns
   `W-CONVERSATION-EXPECT-LAST-TURN` when every key is on the last message.
   `golden` cases refuse both fields. An early end leaves the run `completed`
-  and scored, with the judge's reason in `metrics.conversation.reason` and
-  its usage in `metrics.conversation.stop_judge`. A failed judge call makes
-  the run `invalid` with "stop judge failed: …" and `ended_by`
+  and scored, with the judge's reason in the run's `conversation.reason` and
+  its usage in `conversation.stop_judge`. A failed judge call makes
+  the run invalid with "stop judge failed: …" and `ended_by`
   `stop_judge_error`. The stop judge reads the earlier conversation like the
   simulated user does, and the message and reply it checks in full up to
-  50,000 characters each; `metrics.conversation.notes` says when it was cut.
+  50,000 characters each; `conversation.notes` says when it was cut.
   These cases need a judge, a local or SDK run of one needs a judge you
   bring, and a dry run skips them. `gauge_conversation_judge_cost_usd` adds
   the stop judge's cost to the simulated user's.
@@ -127,7 +128,7 @@
   turn. A tool name that is empty, padded with spaces, listed twice, or in
   both lists is refused.
 
-- **Evaluators:** `metrics.conversation` also holds `turn_started_at` and
+- **Evaluators:** a run's `conversation` also holds `turn_started_at` and
   `turn_wall_ms` for each turn, and a joined trajectory's `extra` records
   where each turn starts, so scores can say in which turn something happened.
 
@@ -184,17 +185,19 @@
   `required_tools_called` no longer count a call that returned an error
   (`extra.is_error`). Other cases are scored as before.
 
-- **Evaluators:** A run has a new status, `invalid`: evalkit's own judge
-  failed while playing the user or checking a turn, so the failure says
-  nothing about the agent. An invalid run is not scored and not counted as
-  errored, and `evalkit run --resume` runs it again. Migration `0032` adds
-  the status; downgrading it turns invalid runs into failed ones.
+- **Evaluators:** A run can be invalid: evalkit's own judge failed while
+  playing the user or checking a turn, so the failure says nothing about the
+  agent. The run is stored as `cancelled`, and its new `invalid_reason` field
+  says what failed. An invalid run is not scored and not counted as errored,
+  and `evalkit run --resume` runs it again. `GET /api/experiments/{id}/runs`,
+  the index `evalkit runs pull` writes, the MCP tool `get_experiment_runs`
+  and the SDK's `RunSummary` have the field.
 
 - **Evaluators:** Invalid runs are counted where errored cases are. The
   scorecard has `invalid_runs` and `total_runs` (and `invalid_runs` per case),
   experiment progress has `invalid_runs`, `evalkit status`, `evalkit
   experiments list` and the run summary say "N runs invalid", and the
-  experiment page notes them and gives the run status `invalid` its own badge.
+  experiment page notes them and the run page shows an invalid run's reason.
   A case is errored when every run that is not invalid errored.
 
 - **Evaluators:** An experiment run with two or more repetitions reports
@@ -229,9 +232,9 @@
   store it as one eval run: under the last turn's run id and the session id,
   with the last turn's workspace and artifacts, the turns' trajectories
   joined into one (or the last turn's, with `session_trajectory`), and the
-  conversation in `metrics.conversation`. A session id that another eval run
+  conversation in the run's `conversation`. A session id that another eval run
   already used fails the run, and a turn on another model than the first is
-  noted in `metrics.conversation.notes` without failing it. Each turn stops at
+  noted in `conversation.notes` without failing it. Each turn stops at
   `run_timeout_seconds` and the whole conversation at the agent's new
   `conversation_timeout_seconds` setting (default 3600, at least 1), set
   with `evalkit agents create|edit --conversation-timeout` or in the web UI's

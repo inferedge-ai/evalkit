@@ -15,6 +15,7 @@ class Outcome(BaseModel):
     output: dict[str, Any] | None = None
     model: str | None = None
     error: str | None = None
+    invalid_reason: str | None = None
     status: str = "failed"
     session_id: str | None = None
     trajectory: dict[str, Any] | None = None

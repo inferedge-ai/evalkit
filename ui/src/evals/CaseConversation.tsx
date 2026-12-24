@@ -115,8 +115,8 @@ export function CaseConversation({
       </>
     );
 
-  const run = runs.data?.find((r) => r.agent_run.metrics.conversation);
-  const record = run?.agent_run.metrics.conversation;
+  const run = runs.data?.find((r) => r.conversation);
+  const record = run?.conversation;
   const link = (
     <Link
       className="text-brand hover:underline"

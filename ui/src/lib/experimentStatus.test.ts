@@ -9,7 +9,6 @@ import {
   isIncomplete,
   erroredNote,
   progressLabel,
-  RUN_STATUS_TONE,
   shortProgress,
 } from "./experimentStatus";
 import { scorecard } from "../testFixtures";
@@ -102,10 +101,6 @@ describe("progress", () => {
     expect(progressLabel({ ...progress, invalid_runs: 1 })).toBe(
       "4/4 ran · 3/4 evaluated · 1 run invalid",
     );
-  });
-
-  it("gives invalid runs the partial tone", () => {
-    expect(RUN_STATUS_TONE.invalid).toBe("partial");
   });
 
   it("notes errored and partly errored cases out of the selected cases", () => {

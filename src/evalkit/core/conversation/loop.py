@@ -27,6 +27,7 @@ class ConversationOutcome(BaseModel):
     answer: str | None = None
     output: dict | None = None
     error: str | None = None
+    invalid_reason: str | None = None
     reason: str | None = None
     wall_ms: int
 
@@ -35,6 +36,7 @@ class _End(BaseModel):
     ended_by: EndedBy
     status: RunStatus = RunStatus.COMPLETED
     error: str | None = None
+    invalid_reason: str | None = None
     reason: str | None = None
 
 
@@ -77,6 +79,7 @@ async def drive_conversation(
         answer=last.answer if last else None,
         output=last.output if last else None,
         error=end.error,
+        invalid_reason=end.invalid_reason,
         reason=end.reason,
         wall_ms=int((time.monotonic() - started) * 1000),
     )
@@ -99,8 +102,8 @@ async def _turns(
         except PlayerFailed as exc:
             return _End(
                 ended_by="simulator_error",
-                status=RunStatus.INVALID,
-                error=f"simulated user failed: {exc}",
+                status=RunStatus.CANCELLED,
+                invalid_reason=f"simulated user failed: {exc}",
             )
         if user is None:
             return _End(ended_by="script_end")
@@ -134,8 +137,8 @@ async def _checked(stop_check: StopCheck, turn: int, state: ConversationState) -
     except StopJudgeFailed as exc:
         return _End(
             ended_by="stop_judge_error",
-            status=RunStatus.INVALID,
-            error=f"stop judge failed: {exc}",
+            status=RunStatus.CANCELLED,
+            invalid_reason=f"stop judge failed: {exc}",
         )
     if verdict is None:
         return None

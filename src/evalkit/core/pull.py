@@ -208,6 +208,7 @@ def index_row(bundle: RunBundle) -> dict:
         "repetition": context.repetition if context else None,
         "scores": scores(context.evaluations) if context else None,
         "error": bundle.run.get("error"),
+        "invalid_reason": context.invalid_reason if context else None,
         "pull_error": bundle.pull_error,
     }
 
@@ -240,6 +241,8 @@ def bundle_files(bundle: RunBundle) -> dict[str, bytes]:
         files[f"{base}/evaluations.json"] = _json(
             [row.model_dump(mode="json", exclude_none=True) for row in bundle.eval.evaluations]
         )
+        if bundle.eval.conversation is not None:
+            files[f"{base}/conversation.json"] = _json(bundle.eval.conversation)
     return files
 
 

@@ -310,6 +310,30 @@ async def test_trajectory_fetch_session_mode_uses_last_run_only():
     assert users == ["hi", "more"]
 
 
+async def test_trajectory_fetch_session_mode_splits_the_turns_by_message():
+    fake = FakeHarness(conversation="stateful")
+    transport = await transport_for(fake)
+    await two_turns(transport)
+    whole = await transport._client.trajectory(transport.run_ids[-1])
+    second = next(i for i, step in enumerate(whole.steps) if step.message == "more")
+    added = whole.steps[0].model_copy(update={"message": "<reminder>"})
+    steps = [*whole.steps[:1], added, *whole.steps[1:]]
+    numbered = [
+        s.model_copy(update={"step_id": i, "timestamp": None}) for i, s in enumerate(steps, 1)
+    ]
+
+    async def with_reminder(run_id):
+        return whole.model_copy(update={"steps": numbered})
+
+    transport._client.trajectory = with_reminder
+    trajectory, status, _ = await transport.fetch_trajectory()
+
+    assert status == TrajectoryStatus.VALID
+    assert trajectory is not None and trajectory.extra is not None
+    firsts = [turn["first_step_id"] for turn in trajectory.extra["conversation_turns"]]
+    assert firsts == [1, second + 2]
+
+
 async def test_trajectory_fetch_session_mode_notes_missing_turns():
     fake = FakeHarness(conversation="stateful")
     transport = await transport_for(fake)
