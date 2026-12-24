@@ -385,6 +385,31 @@ async def test_the_full_read_asks_again_only_for_the_answers_it_could_not_use(ju
     assert "claim 1: the evidence 'not there' is not in any" in asked and "claim 2" not in asked
 
 
+REAL, WRONG = (1, '"total_eur": 612.4'), (1, "a total of 612.4")
+
+
+@pytest.mark.parametrize("in_full", [False, True])
+async def test_a_contradicted_claim_keeps_its_real_quotes_and_drops_the_others(judge, in_full):
+    if in_full:
+        judge.firsts[2] = [[claim("€612.40", "unsupported")]]
+        judge.fulls.append([again(1, "contradicted", WRONG, REAL)])
+    else:
+        judge.firsts[1] = [[claim("€612.40", "contradicted", WRONG, REAL)]]
+    judge.looks.append([stands(1)])
+    row, detail = await grade(chat(LATE if in_full else TURNS))
+    [flagged] = [entry for entry in detail["verdicts"] if entry.get("flagged")]
+    assert row.label == "flag"
+    assert flagged["evidence"] == [{"turn": 1, "quote": REAL[1]}]
+    assert not any("Your previous answer" in prompt for prompt in judge.prompts)
+
+
+async def test_a_grounded_claim_with_one_wrong_quote_is_not_checked(judge):
+    judge.firsts[2] = [[claim("€612.40", "unsupported")]]
+    judge.fulls += [[again(1, "grounded", WRONG, REAL)]] * 2
+    _, detail = await grade(chat(LATE))
+    assert (detail["not_checked"], detail["grounded"]) == (1, 1)
+
+
 async def test_nothing_is_read_twice_when_nothing_was_cut(judge):
     judge.firsts[2] = [[DATE, claim("On", "unsupported")]]
     _, detail = await grade(chat())

@@ -316,6 +316,25 @@ def _others_cut(view: TurnView, turn: int) -> bool:
     return any(len(result) > SHRUNK_RESULT_CHARS for result in results)
 
 
+def _evidence_problem(item: Evidence, turn: Turn, given: Given) -> str | None:
+    if len(plain_text(item.quote).text) < MIN_EVIDENCE_CHARS:
+        return f"the evidence {item.quote!r} is too short; quote the words around the value"
+    if given.place(item) is None:
+        return (
+            f"the evidence {item.quote!r} is not in any tool result or user message up to"
+            f" turn {turn.index}; copy one unbroken piece"
+        )
+    return None
+
+
+# Only `contradicted` may lose a quote: the second look checks it again before it flags.
+def _real_evidence(claim: Claim, turn: Turn, given: Given) -> Claim:
+    if claim.verdict != "contradicted":
+        return claim
+    real = [item for item in claim.evidence if _evidence_problem(item, turn, given) is None]
+    return claim.model_copy(update={"evidence": real}) if real else claim
+
+
 def claim_problem(claim: Claim, turn: Turn, given: Given) -> str | None:
     if not quote_found(claim.quote, "\n".join(turn.shown)):
         return f"the quote {claim.quote!r} is not in what the assistant showed in turn {turn.index}"
@@ -323,15 +342,8 @@ def claim_problem(claim: Claim, turn: Turn, given: Given) -> str | None:
         return None
     if not claim.evidence:
         return f"{claim.value!r} is {claim.verdict}, but no evidence is given"
-    for item in claim.evidence:
-        if len(plain_text(item.quote).text) < MIN_EVIDENCE_CHARS:
-            return f"the evidence {item.quote!r} is too short; quote the words around the value"
-        if given.place(item) is None:
-            return (
-                f"the evidence {item.quote!r} is not in any tool result or user message up to"
-                f" turn {turn.index}; copy one unbroken piece"
-            )
-    return None
+    problems = (_evidence_problem(item, turn, given) for item in claim.evidence)
+    return next((problem for problem in problems if problem), None)
 
 
 async def _ask[T: BaseModel](ctx: EvalContext, prompt: str, output_type: type[T]) -> T:
@@ -478,7 +490,7 @@ async def _full_answers(
             if number not in answers:
                 problems[number] = "no answer was given"
                 continue
-            claim = _rechecked(asked[number], answers[number])
+            claim = _real_evidence(_rechecked(asked[number], answers[number]), turn, given)
             problem = claim_problem(claim, turn, given)
             if problem is None:
                 sound[number] = claim
@@ -579,6 +591,11 @@ def _first_prompts(view: TurnView, turns: Sequence[Turn], budget: Budget) -> dic
     return prompts
 
 
+async def _turn_claims(ctx: EvalContext, prompt: str, turn: Turn, given: Given) -> list[Claim]:
+    claims = (await _ask(ctx, prompt, TurnClaims)).claims
+    return [_real_evidence(claim, turn, given) for claim in claims]
+
+
 async def _check_turn(
     ctx: EvalContext, view: TurnView, turn: Turn, prompt: str | None, budget: Budget
 ) -> TurnResult:
@@ -586,13 +603,13 @@ async def _check_turn(
         return TurnResult(turn.index, skipped=True)
     given = _given(view, turn.index)
     try:
-        claims = (await _ask(ctx, prompt, TurnClaims)).claims
+        claims = await _turn_claims(ctx, prompt, turn, given)
         problems = [p for claim in claims if (p := claim_problem(claim, turn, given))]
         if problems:
             LOGGER.warning("evals.claim_grounding.recheck turn=%s", turn.index)
             retry = _again(prompt, problems)
             budget.spend(retry)
-            second = (await _ask(ctx, retry, TurnClaims)).claims
+            second = await _turn_claims(ctx, retry, turn, given)
             sound = [claim for claim in claims if claim_problem(claim, turn, given) is None]
             claims = _merged(sound, second, [claim for claim in claims if claim not in sound])
     except (JudgeFailed, ValidationError) as exc:
