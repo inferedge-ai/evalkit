@@ -967,6 +967,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#conversations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conversations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#already-have-a-harness-keep-it" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1065,6 +1076,17 @@
     <span class="md-ellipsis">
       
         Input schema
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#conversations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conversations
       
     </span>
   </a>
@@ -1203,6 +1225,36 @@
 <span class="p">}</span>
 </code></pre></div>
 <p>Without <code>input_schema</code>, the default applies: an object with a required string <code>question</code>. Declare <code>check_input</code> too when the default probe <code>{"question": "Hi. Reply with one word."}</code> does not pass your schema, so <code>evalkit harness check</code> can run. See <a href="../case-schema/#input-schema">Input schema</a>.</p>
+<h2 id="conversations">Conversations<a class="headerlink" href="#conversations" title="Permanent link">&para;</a></h2>
+<p>A harness that can hold a conversation over several user turns declares <code>accepts.conversation: true</code> and <code>provides.trajectory: true</code>: evalkit reads the agent's replies from the trajectory. evalkit then sends each user turn as its own <code>POST /runs</code>, with the same case <code>input</code> every turn and a <code>conversation</code> that holds the dialogue so far:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"input"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"question"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Book a table for two."</span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"metadata"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"case_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"booking"</span><span class="p">,</span><span class="w"> </span><span class="nt">"turn"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">},</span>
+<span class="w">  </span><span class="nt">"conversation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"session_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"s-81f2"</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">"messages"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">      </span><span class="p">{</span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"user"</span><span class="p">,</span><span class="w"> </span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Book a table for two."</span><span class="p">},</span>
+<span class="w">      </span><span class="p">{</span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"assistant"</span><span class="p">,</span><span class="w"> </span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Which evening?"</span><span class="p">},</span>
+<span class="w">      </span><span class="p">{</span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"user"</span><span class="p">,</span><span class="w"> </span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Friday at eight."</span><span class="p">}</span>
+<span class="w">    </span><span class="p">]</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</code></pre></div>
+<ul>
+<li>The first turn has no <code>session_id</code>. The harness starts a session and answers <code>{"run_id": "...", "session_id": "..."}</code>; evalkit sends that <code>session_id</code> on every later turn of the conversation.</li>
+<li>Every turn gets a new <code>run_id</code>, which works with the other <code>/runs/{id}</code> endpoints as any run's does. A turn that reuses an earlier run id fails the check.</li>
+<li><code>messages</code> is the whole dialogue, oldest first, and always ends with the user turn to answer. A harness that keeps its own session history reads only the last message and answers from its own history; one that keeps none replays them all.</li>
+<li>A harness that keeps its own history also ignores <code>input</code> and <code>files</code> on a turn with a <code>session_id</code>: the session already has them, so it does not ingest the files again.</li>
+<li>Keep what the harness sends its model for earlier turns unchanged from turn to turn, and add only the new messages at the end. The model provider's prompt cache then covers the earlier turns, and later turns cost less and answer sooner.</li>
+<li><code>GET /runs/{id}</code> may set <code>conversation_ended: true</code> when the agent closed the conversation with that turn; evalkit then sends no further user turn.</li>
+<li>A harness whose trajectory for a turn holds the whole session up to that turn, not only the turn's own steps, also declares <code>provides.session_trajectory: true</code>.</li>
+<li>An agent that asks the user through a tool, or shows the user content through one (a card, a form, a document), names those tools in <code>provides.user_input_tools</code> and <code>provides.shown_content_tools</code>, for example <code>"user_input_tools": ["ask_person"]</code>. Conversation scoring then reads each call's arguments as text shown to the user in that turn, and the answer a user-input tool returns as the user's next message, which opens a new turn. Turn numbers in scores and judge prompts count those turns, the judge sees the tool's name beside such a message (<code>"via": "ask_person"</code>), and a turn split this way has no duration of its own. A name may appear in one list only, once, without surrounding spaces.</li>
+<li>Each turn is polled like any run and stopped after the agent's <code>run_timeout_seconds</code>. The whole conversation has its own limit, <code>conversation_timeout_seconds</code> (default 3600, set with <code>evalkit agents edit --conversation-timeout</code>): evalkit stops the turn that is running when it runs out and starts no further turn. The limit stops the agent only: a call to the simulated user or the stop judge that is already running is finished first, so a conversation can end some minutes after it.</li>
+<li>A conversation case is one eval run. It is stored under the last turn's run id and the conversation's <code>session_id</code>; its workspace and artifacts are the last turn's, and the run's <code>conversation</code> holds the user messages evalkit sent, the turns, why the conversation ended (<code>ended_by</code>) and each turn's run id. A <code>session_id</code> that another eval run of the agent already used fails the run.</li>
+<li>The run's trajectory is the last turn's when the harness declares <code>provides.session_trajectory</code>; otherwise evalkit joins every turn's trajectory into one. When a turn's trajectory cannot be read, or does not hold the reply evalkit received, evalkit adds the user message and that reply to the stored trajectory.</li>
+<li>A turn that runs on another model than the first completed turn does not fail the run: <code>notes</code> in the run's <code>conversation</code> says which turns differ. It also says when a conversation was too long (over 300,000 characters) to show the simulated user or the stop judge in full, or when the message or reply the stop judge checks was (over 50,000 characters).</li>
+<li>Conversation cases are skipped for an agent that does not declare <code>provides.trajectory</code> or whose trajectories come from traces, and golden conversation cases (<code>conversation.user.mode: golden</code>) run only in SDK runs.</li>
+</ul>
 <h2 id="already-have-a-harness-keep-it">Already have a harness? Keep it<a class="headerlink" href="#already-have-a-harness-keep-it" title="Permanent link">&para;</a></h2>
 <p>A harness that already emits OpenTelemetry traces can skip the trajectory endpoint: create the agent with <code>--trajectory-source otel --mapping FILE</code> and export spans to the collector with the run id it returned from <code>POST /runs</code> in the attribute the mapping's <code>session_id</code> rule names (<code>session.id</code> for OpenInference, <code>gen_ai.conversation.id</code> for GenAI). Everything else stays: server runs, <code>evalkit run</code>, the Workspace tab. The harness declares <code>provides.trajectory: false</code>. See <a href="../tracing/">Tracing</a>. If the harness's spans go to its own trace store instead, name it on the agent (<code>--trace-source</code>, <code>--project</code>): evalkit imports each run's session from there, and the run id must be the session id in that store.</p>
 <p>The session evalkit polls is the <code>run_id</code> that <code>POST /runs</code> returns; there is no separate session field. A queue-backed agent whose worker opens its own session can return that session id as <code>run_id</code>, or stamp the <code>run_id</code> it returned on the job's spans in the mapping's session id attribute. Either way the ids must also work with the other <code>/runs/{id}</code> endpoints.</p>
@@ -1227,7 +1279,7 @@
 <h2 id="checking">Checking<a class="headerlink" href="#checking" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>evalkit<span class="w"> </span>harness<span class="w"> </span>check<span class="w"> </span>ouragent@dev
 </code></pre></div>
-<p>runs a trivial call, exercises every declared capability and prints a pass/fail table. For a harness agent whose trajectory source is <code>otel</code> the trajectory row reads "from traces" and a session row reports the collected spans.</p>
+<p>runs a trivial call, exercises every declared capability and prints a pass/fail table. With <code>accepts.conversation</code> it also sends two user turns in one session: the row fails when <code>provides.trajectory</code> is false, the first turn returns no <code>session_id</code>, the second reuses the run id or returns another session, or a turn does not complete, and warns when the model changes between turns or the second turn's trajectory holds fewer than two user steps although <code>provides.session_trajectory</code> is declared. For a harness agent whose trajectory source is <code>otel</code> the trajectory row reads "from traces" and a session row reports the collected spans.</p>
 
 
 

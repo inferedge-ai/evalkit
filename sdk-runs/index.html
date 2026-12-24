@@ -822,6 +822,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#conversations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conversations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-agent-in-another-process" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1140,6 +1151,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#conversations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conversations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#an-agent-in-another-process" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1295,6 +1317,10 @@
 <td>the case input, verbatim, minus <code>files</code></td>
 </tr>
 <tr>
+<td><code>messages</code></td>
+<td>the conversation so far, as <code>{"role", "content"}</code> dicts (see <a href="#conversations">Conversations</a>); on any other case, <code>[{"role": "user", "content": &lt;input.question&gt;}]</code>, or <code>[]</code> when the input has no <code>question</code> string</td>
+</tr>
+<tr>
 <td><code>files</code></td>
 <td><code>list[Fixture]</code>, the case's fixture files, downloaded before the call</td>
 </tr>
@@ -1321,16 +1347,29 @@
 <li><code>case_id</code>: the case.</li>
 <li><code>repetition</code>: 1 for the first repetition, 2 for the second, and so on.</li>
 <li><code>tags</code>: the case's tags.</li>
+<li><code>turn</code>: on a conversation case only, which user message this call answers: 1 for <code>input.question</code>, 2 for the next, and so on.</li>
 </ul>
 <p><code>model</code> is the only way <code>run_experiment(model=...)</code> reaches your agent. The experiment records the requested model either way, so a task without a <code>model</code> parameter would silently run the agent's default; <code>run_experiment</code> prints a warning before the first call when that happens.</p>
-<p>A task with exactly one parameter whose name is not in the table (<code>def task(q)</code>) receives the input. Return a <code>str</code> (the answer), a <code>dict</code> (the structured output) or a <code>RunResult</code>:</p>
+<p>A task with exactly one parameter whose name is not in the table (<code>def task(q)</code>) receives the input. <code>def task(messages)</code> receives the messages, not the input. Return a <code>str</code> (the answer), a <code>dict</code> (the structured output) or a <code>RunResult</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">evalkit.sdk</span><span class="w"> </span><span class="kn">import</span> <span class="n">RunResult</span>
 
 <span class="n">RunResult</span><span class="p">(</span><span class="n">answer</span><span class="o">=</span><span class="s2">"…"</span><span class="p">,</span> <span class="n">output</span><span class="o">=</span><span class="p">{</span><span class="s2">"citations"</span><span class="p">:</span> <span class="p">[]},</span> <span class="n">model</span><span class="o">=</span><span class="s2">"gpt-5"</span><span class="p">,</span>
           <span class="n">session_id</span><span class="o">=</span><span class="s2">"…"</span><span class="p">,</span>          <span class="c1"># override the session the SDK polls</span>
-          <span class="n">trajectory</span><span class="o">=</span><span class="p">{</span><span class="o">...</span><span class="p">})</span>        <span class="c1"># push an ATIF document instead of tracing</span>
+          <span class="n">trajectory</span><span class="o">=</span><span class="p">{</span><span class="o">...</span><span class="p">},</span>        <span class="c1"># push an ATIF document instead of tracing</span>
+          <span class="n">ended</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>             <span class="c1"># conversation cases: True ends the conversation</span>
 </code></pre></div>
 <p>A task that raises records the run as <code>failed</code> with the exception and the experiment continues.</p>
+<h2 id="conversations">Conversations<a class="headerlink" href="#conversations" title="Permanent link">&para;</a></h2>
+<p>A case with a <code>conversation</code> block (see <a href="../case-schema/#conversations">Case schema</a>) is one run in one session, over several turns. <code>run_experiment</code> plays the user and calls the task once per user message:</p>
+<ul>
+<li><code>messages</code> holds the whole conversation so far, the new user message last. In <code>scripted</code> mode the first call gets <code>[{"role": "user", "content": &lt;input.question&gt;}]</code>, the second gets that, the task's answer and the next scripted turn, and so on. In <code>golden</code> mode the task is called once, with the case's <code>history</code> and then <code>input.question</code>.</li>
+<li><code>input</code> is the same case input on every call, so the task can read its configuration from it.</li>
+<li><code>metadata["session_id"]</code> is the same on every call: pass it to your agent as its conversation id. Each call has its own <code>evalkit.run</code> span, with the shared <code>session.id</code> and <code>evalkit.turn</code>.</li>
+<li>Each answer becomes the next assistant message. An output with no answer becomes its JSON text.</li>
+</ul>
+<p>The conversation ends after the last scripted turn, after <code>max_turns</code> user messages, when a call returns <code>RunResult(ended=True)</code>, or when a call fails (it raises, or returns no answer and no output): the run is then <code>failed</code> with the error of that turn, for example <code>turn 2: RuntimeError: agent down</code>.</p>
+<p>A task that returns its own <code>RunResult(session_id=...)</code> must return the same one on every call; otherwise the run fails. A trajectory pushed on every call must hold only that call's steps: evalkit joins them into one. When only some calls push one, evalkit reads the session's spans instead; if there are none, the run keeps the pushed ones as a <code>partial</code> trajectory. If your agent's trajectory holds the whole session each time, declare it with <code>--provides session_trajectory=true</code> (see <a href="#capabilities">Capabilities</a>): the run then keeps the last one pushed, and is <code>partial</code> when it holds fewer user messages than completed turns, or no agent step for one of them. A task that pushes none has its trajectory read from the session's spans. When no trajectory can be read, the run stores the user messages and the replies as its trajectory, with status <code>unavailable</code>: <code>trajectory_rubrics</code> then reports an error, and evaluators that read only the messages still score it. The run's <code>conversation</code> field holds the user messages, the number of turns, why it ended (<code>ended_by</code>) and each call's <code>evalkit.run</code> span id.</p>
+<p>A dataset with conversation cases needs a task with a <code>messages</code> parameter: without one, <code>run_experiment</code> raises <code>TypeError</code> before it creates the experiment.</p>
 <h2 id="an-agent-in-another-process">An agent in another process<a class="headerlink" href="#an-agent-in-another-process" title="Permanent link">&para;</a></h2>
 <p>The SDK stamps <code>session.id</code> and the <code>evalkit.*</code> attributes only on spans made in this Python process. An agent behind HTTP or a job queue, or written in another language, joins the run in one of two ways. Pick one, not both.</p>
 <ul>
@@ -1344,7 +1383,7 @@
     <span class="k">return</span> <span class="n">httpx2</span><span class="o">.</span><span class="n">post</span><span class="p">(</span><span class="n">AGENT_URL</span><span class="p">,</span> <span class="n">json</span><span class="o">=</span><span class="nb">input</span><span class="p">,</span> <span class="n">headers</span><span class="o">=</span><span class="n">headers</span><span class="p">)</span><span class="o">.</span><span class="n">json</span><span class="p">()[</span><span class="s2">"answer"</span><span class="p">]</span>
 </code></pre></div>
 <ul>
-<li><strong>Return the agent's session.</strong> The agent puts its own session id on its root span as <code>session.id</code>, and the task returns it. Use this when the trace context cannot reach the agent, for example through a queue. The SDK moves its <code>evalkit.run</code> span into that session, so no empty session is left behind, and the trajectory is built from the agent's trace.</li>
+<li><strong>Return the agent's session.</strong> The agent puts its own session id on its root span as <code>session.id</code>, and the task returns it. Use this when the trace context cannot reach the agent, for example through a queue. The SDK moves its <code>evalkit.run</code> span into that session, so no empty session is left behind, and the trajectory is built from the agent's trace. On a conversation case, call <code>tracing.register</code> in the task's process too: each <code>evalkit.run</code> span tells the server when a turn ended, and without them the last turn's spans can be missed when they arrive late.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><span class="k">def</span><span class="w"> </span><span class="nf">task</span><span class="p">(</span><span class="nb">input</span><span class="p">:</span> <span class="nb">dict</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">RunResult</span><span class="p">:</span>
     <span class="n">job</span> <span class="o">=</span> <span class="n">agent_api</span><span class="o">.</span><span class="n">start</span><span class="p">(</span><span class="nb">input</span><span class="p">[</span><span class="s2">"question"</span><span class="p">])</span>           <span class="c1"># your API returns the session it opened</span>
@@ -1412,7 +1451,7 @@
 <p>Re-scoring such an experiment needs the key again: pass the same judge, key included, to <code>evaluate_experiment(experiment_id=..., judge=Judge(...))</code>. A different judge (another endpoint or model, or other settings) is refused.</p>
 <p>A judge sets <code>provider</code> or <code>base_url</code>, never both. <code>tool_trajectory_match</code>, <code>required_tools_called</code> and <code>max_response_time</code> always run on your machine. The run page shows <code>server</code> or <code>local</code> beside each score.</p>
 <h2 id="capabilities">Capabilities<a class="headerlink" href="#capabilities" title="Permanent link">&para;</a></h2>
-<p>A code-driven agent has no <code>GET /capabilities</code>, so evalkit writes its capabilities onto each experiment itself: <code>trajectory</code>, <code>tool_calls</code>, <code>token_usage</code> and <code>run_listing</code> are true; <code>thinking</code>, <code>artifacts</code> and <code>workspace</code> are false. Evaluators gated on a capability skip when it is false. evalkit does not read capabilities from the spans. Set <code>provides</code> on the agent (<code>evalkit agents create --provides</code>, or <code>evalkit agents edit</code>) to declare what it really does, for example <code>thinking: true</code> when its spans carry the model's reasoning. Declare only what works: a false <code>true</code> produces failing scores blamed on the agent.</p>
+<p>A code-driven agent has no <code>GET /capabilities</code>, so evalkit writes its capabilities onto each experiment itself: <code>trajectory</code>, <code>tool_calls</code>, <code>token_usage</code> and <code>run_listing</code> are true; <code>thinking</code>, <code>artifacts</code> and <code>workspace</code> are false. Evaluators gated on a capability skip when it is false. evalkit does not read capabilities from the spans. Set <code>provides</code> on the agent (<code>evalkit agents create --provides</code>, or <code>evalkit agents edit</code>) to declare what it really does, for example <code>thinking: true</code> when its spans carry the model's reasoning, or <code>--provides user_input_tools=ask_person</code> for a tool through which the agent asks the user (see <a href="../harness-api/#conversations">Conversations</a>). Declare only what works: a false <code>true</code> produces failing scores blamed on the agent.</p>
 <p>The agent's input schema is the default (a required string <code>question</code>) unless you set one with <code>evalkit agents create --input-schema</code> or <code>evalkit agents edit --input-schema</code>. Every case input must pass it, in a dry run too; see <a href="../case-schema/#input-schema">Input schema</a>.</p>
 <h2 id="python-evaluators">Python evaluators<a class="headerlink" href="#python-evaluators" title="Permanent link">&para;</a></h2>
 <p><code>@evaluator(name=..., kind="evaluator" | "gauge", requires_trajectory=False)</code> turns a function into an evaluator. It receives the same <code>EvalCase</code> and <code>EvalRun</code> the HTTP Custom Evaluator API sends: the case id, input, expected block and this evaluator's config from the case YAML; the answer, structured output and the ATIF trajectory as a dict. Return a float, a <code>ScoreItem</code> (<code>from evalkit.sdk import ScoreItem</code>), or a list of them. <a href="../case-schema/#python-evaluators">Case schema</a> lists the fields of <code>EvalCase</code> and <code>EvalRun</code>. A case selects it by name under <code>evaluators.custom</code>, exactly like an HTTP evaluator.</p>

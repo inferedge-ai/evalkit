@@ -1045,6 +1045,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#simulator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Simulator
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#experimentresult" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1458,6 +1469,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#simulator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Simulator
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#experimentresult" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1524,6 +1546,7 @@
     <span class="n">dry_run</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">|</span> <span class="nb">int</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
     <span class="n">trajectory_wait_seconds</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">judge</span><span class="p">:</span> <span class="n">Judge</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">simulator</span><span class="p">:</span> <span class="n">Simulator</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">evaluation_concurrency</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ExperimentResult</span><span class="p">:</span>
 </code></pre></div>
@@ -1550,7 +1573,8 @@ Prints the scorecard, then <code>link: &lt;url&gt;</code>, the experiment's page
 <li><code>resume</code> (<code>int | None</code>): An experiment id to resume: runs only the cases it has not finished.</li>
 <li><code>dry_run</code> (<code>bool | int</code>): <code>True</code> runs one case without creating an experiment and prints the answer and what the server made of the session; an int runs that many.</li>
 <li><code>trajectory_wait_seconds</code> (<code>int | None</code>): How long to wait for a run's spans to settle into a trajectory. Defaults to the agent's setting.</li>
-<li><code>judge</code> (<code>Judge | None</code>): The judge for LLM-graded built-in evaluators. Defaults to the server's default judge. <code>Judge(provider=...)</code> names an LLM provider configured on the server: they run on the server with its stored key. <code>Judge(base_url=..., api_key=...)</code> brings your own judge: they run on this machine. The key is never stored.</li>
+<li><code>judge</code> (<code>Judge | None</code>): The judge for LLM-graded built-in evaluators. Defaults to the server's default judge. <code>Judge(provider=...)</code> names an LLM provider configured on the server: they run on the server with its stored key. <code>Judge(base_url=..., api_key=...)</code> brings your own judge: they run on this machine. The key is never stored. A dataset with conversation cases where a judge plays the user or checks each turn needs <code>Judge(base_url=..., api_key=...)</code>: that judge is called from this machine.</li>
+<li><code>simulator</code> (<code>Simulator | None</code>): How the simulated user is played, as <code>Simulator(model=..., temperature=..., seed=...)</code>. Defaults to the judge's settings. Only for a new experiment: a resumed one keeps its own.</li>
 <li><code>evaluation_concurrency</code> (<code>int</code>): How many runs are scored at once.</li>
 </ul>
 <p><strong>Returns</strong></p>
@@ -1578,6 +1602,7 @@ Prints the scorecard, then <code>link: &lt;url&gt;</code>, the experiment's page
     <span class="n">dry_run</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">|</span> <span class="nb">int</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
     <span class="n">trajectory_wait_seconds</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">judge</span><span class="p">:</span> <span class="n">Judge</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">simulator</span><span class="p">:</span> <span class="n">Simulator</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">evaluation_concurrency</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">16</span><span class="p">,</span>
     <span class="n">api_transport</span><span class="p">:</span> <span class="n">httpx2</span><span class="o">.</span><span class="n">AsyncBaseTransport</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">custom_eval_transport</span><span class="p">:</span> <span class="n">httpx2</span><span class="o">.</span><span class="n">AsyncBaseTransport</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -1753,6 +1778,7 @@ It returns a float, a <code>ScoreItem</code>, or a list of them.</p>
     <span class="n">error</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="n">session_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="n">trajectory</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">ended</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
 </code></pre></div>
 <p>What a task can return instead of a plain answer.</p>
 <p><strong>Attributes</strong></p>
@@ -1763,6 +1789,7 @@ It returns a float, a <code>ScoreItem</code>, or a list of them.</p>
 <li><code>error</code> (<code>str | None</code>): An error message. With no answer and no output the run is recorded as failed and gets no score; with one, the run is scored and keeps the message.</li>
 <li><code>session_id</code> (<code>str | None</code>): The agent's own session id, when its spans do not continue the SDK's trace. The SDK reads the trajectory from that session.</li>
 <li><code>trajectory</code> (<code>dict[str, Any] | None</code>): An ATIF document to store as the trajectory, instead of building one from spans.</li>
+<li><code>ended</code> (<code>bool</code>): On a conversation case, True ends the conversation after this reply; ignored otherwise.</li>
 </ul>
 <h3 id="fixture">Fixture<a class="headerlink" href="#fixture" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">Fixture</span><span class="p">:</span>
@@ -1804,6 +1831,23 @@ own judge: those evaluators run on your machine, with <code>api_key</code>.</p>
 <li><code>max_tokens</code> (<code>int | None</code>): The most tokens one judge reply may use; sent only when set.</li>
 <li><code>params</code> (<code>dict[str, Any]</code>): Other sampling parameters passed to the model as they are, for example <code>{"temperature": 0}</code>. Only <code>temperature</code>, <code>top_p</code>, <code>top_k</code>, <code>seed</code>, <code>stop</code>, <code>frequency_penalty</code>, <code>presence_penalty</code>, <code>logit_bias</code>, <code>service_tier</code>, <code>verbosity</code>, <code>thinking</code> and <code>api_version</code> are accepted.</li>
 </ul>
+<h3 id="simulator">Simulator<a class="headerlink" href="#simulator" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">Simulator</span><span class="p">:</span>
+    <span class="n">model</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">temperature</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">seed</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+</code></pre></div>
+<p>How the simulated user of a conversation case is played; exported from
+<code>evalkit.sdk</code> as <code>Simulator</code>.</p>
+<p>The simulated user calls the experiment's judge endpoint. Every field left unset
+takes the judge's value, <code>seed</code> included when the judge's sampling parameters
+set one.</p>
+<p><strong>Attributes</strong></p>
+<ul>
+<li><code>model</code> (<code>str | None</code>): The model that plays the user, as the judge's endpoint knows it.</li>
+<li><code>temperature</code> (<code>float | None</code>): The sampling temperature of the simulated user's replies, from 0 to 2.</li>
+<li><code>seed</code> (<code>int | None</code>): Passed to the model as <code>seed</code>, for models that take one; 0 or more.</li>
+</ul>
 <h3 id="experimentresult">ExperimentResult<a class="headerlink" href="#experimentresult" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">ExperimentResult</span><span class="p">:</span>
     <span class="n">experiment_id</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span>
@@ -1826,6 +1870,7 @@ own judge: those evaluators run on your machine, with <code>api_key</code>.</p>
     <span class="n">session_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span>
     <span class="n">trajectory_note</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="n">url</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">invalid_reason</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
 </code></pre></div>
 <p>One run of an experiment.</p>
 <p><strong>Attributes</strong></p>
@@ -1837,6 +1882,7 @@ own judge: those evaluators run on your machine, with <code>api_key</code>.</p>
 <li><code>session_id</code> (<code>str | None</code>): The session the run's spans belong to.</li>
 <li><code>trajectory_note</code> (<code>str | None</code>): Why the trajectory is partial or unavailable, or a note on a valid one whose mapping read no LLM or tool steps; <code>None</code> otherwise.</li>
 <li><code>url</code> (<code>str | None</code>): The run's page in the web UI: the experiment's page for its case, or after a dry run the agent run's page; <code>None</code> when a dry run pushed its trajectory or has no session id, because the server then holds no run.</li>
+<li><code>invalid_reason</code> (<code>str | None</code>): Why the run does not count: the simulated user or the stop judge of its conversation failed. It is not scored and <code>resume</code> runs it again. <code>None</code> for every other run.</li>
 </ul>
 
 
