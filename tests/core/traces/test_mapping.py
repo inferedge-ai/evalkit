@@ -12,6 +12,7 @@ from evalkit.core.traces.mapping import (
     input_context,
     kind_attributes,
     mapping_for,
+    read_kind,
     session_id_of,
     to_esf,
 )
@@ -190,6 +191,23 @@ def test_session_id_comes_only_from_the_mapping():
     assert session_id_of(sdk_root, custom) == "r"
     task = {"evalkit.task_session": True, "session.id": "t"}
     assert session_id_of(task, REFERENCE["gen_ai"]) == "t"
+
+
+def test_read_kind_matches_to_esf_and_never_reads_messages():
+    openinference = REFERENCE["openinference"]
+    bad = {
+        "openinference.span.kind": "LLM",
+        "llm.input_messages.0.message.role": "tool",
+        "llm.input_messages.0.message.tool_call_id": 7,
+    }
+    assert read_kind(raw(bad), openinference) == "llm"
+    assert (
+        read_kind(raw(OPENINFERENCE_LLM), openinference)
+        == to_esf(raw(OPENINFERENCE_LLM), openinference).kind
+    )
+    assert read_kind(raw({"openinference.span.kind": ["LLM"]}), openinference) == "other"
+    assert read_kind(raw({"gen_ai.operation.name": "embeddings"}), REFERENCE["gen_ai"]) == "other"
+    assert read_kind(raw({"openinference.span.kind": "LLM"}), None) == "other"
 
 
 def test_sdk_root_mapping_reads_input_and_output():

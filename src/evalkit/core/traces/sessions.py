@@ -172,7 +172,7 @@ class SessionBuilder:
         if not heads:
             return result
         received = [s.received_at for s in heads if s.received_at is not None]
-        session_id = next((found for _, _, found in kept if found), None)
+        session_id = next((found for _, _, found in kept if found), requested_session)
         trajectory = to_atif(
             esf,
             self._active_mapping,
@@ -198,6 +198,7 @@ def build_session_trajectory(
     now: datetime,
     settle_seconds: int,
     include_esf: bool = False,
+    requested_session: str | None = None,
 ) -> SessionTrajectory:
     builder = SessionBuilder(active_mapping)
     for span in spans:
@@ -208,4 +209,5 @@ def build_session_trajectory(
         now=now,
         settle_seconds=settle_seconds,
         include_esf=include_esf,
+        requested_session=requested_session,
     )

@@ -105,6 +105,27 @@ def test_session_id_follows_the_mapping_rules():
     assert result.trajectory["session_id"] == "conv-7"
 
 
+def test_a_single_llm_call_is_one_agent_step():
+    chat = {
+        "gen_ai.operation.name": "chat",
+        "gen_ai.request.model": "gpt-4o",
+        "gen_ai.input.messages": json.dumps(
+            [{"role": "user", "parts": [{"type": "text", "content": "Hi?"}]}]
+        ),
+        "gen_ai.output.messages": json.dumps(
+            [{"role": "assistant", "parts": [{"type": "text", "content": "Hello."}]}]
+        ),
+        "gen_ai.usage.input_tokens": 5,
+        "gen_ai.usage.output_tokens": 2,
+    }
+    result = build([raw("root", attributes=chat, name="chat gpt-4o")], REFERENCE["gen_ai"])
+    trajectory = result.trajectory
+    assert "session_id" not in trajectory and result.reason is None
+    agent_steps = [s for s in trajectory["steps"] if s["source"] == "agent"]
+    assert len(agent_steps) == 1 and agent_steps[0]["message"] == "Hello."
+    assert agent_steps[0]["metrics"]["prompt_tokens"] == 5
+
+
 def test_empty_session():
     result = build_session_trajectory(
         [],

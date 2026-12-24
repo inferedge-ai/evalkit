@@ -22,6 +22,8 @@
   minted before keep exporting; `evalkit tokens list --legacy` lists them and
   `evalkit tokens revoke <id> --legacy` revokes them. They will be removed in
   a later release.
+- **SDK:** Upgrade the server before the SDK: the new SDK exports spans
+  that name no agent, and an older server answers such a batch with 400.
 - **Extending evalkit:** A package that mints agent tokens with
   `POST /api/tokens` gets 410. Mint tracing tokens with
   `POST /api/workspaces/{ws}/tracing-tokens` (body `name`, optional
@@ -53,15 +55,45 @@
   `GET`/`POST /api/workspaces/{ws}/tracing-tokens` and
   `DELETE /api/workspaces/{ws}/tracing-tokens/{id}`. CLI:
   `evalkit tokens create|list|revoke --workspace`.
+- **Tracing:** A single LLM call is a run. A batch whose spans name no agent
+  no longer gets 400: the collector stores them under an auto agent named
+  `<service.name>:<LLM span name>` from the trace's earliest LLM span
+  (`unknown` for a missing part, e.g.
+  `my-app:chat gpt-4o`), which it creates on the first batch in the tracing
+  token's workspace, or in your personal workspace for a login token, with
+  the `openinference` or `gen_ai` mapping preset, whichever reads one of
+  the spans as an LLM call (`openinference` first).
+  From traces that name no agent, evalkit takes only LLM, agent and RAG
+  spans (`openinference.span.kind`, `gen_ai.*` or `llm.*` attributes); name
+  the agent to send HTTP, database or other spans. Only a trace with an LLM
+  span gets an auto agent; a trace an agent already holds goes to that
+  agent. The collector refuses every other span that names no agent through
+  OTLP partial success (`rejected_spans`, `error_message`): the batch still
+  answers 200 and its other spans are stored. Spans that would go to an archived auto agent are refused the
+  same way; a named archived agent still gets 409. Once a trace has settled, the app-run pass gives a trace with no
+  session id on any span and an LLM span its trace id as session id, and
+  stores the call as an app run with its trajectory and gauges. This covers
+  a lone LLM call, an LLM call under an HTTP request span (`POST /chat` >
+  `ChatCompletion`), spans that arrive in any order or across import pages,
+  and an LLM span whose parent never arrives. Until then the trace shows
+  under "no session" on the Runs page.
+- **Tracing:** Named agents get the same session rule. Under an agent that
+  already exists, a settled trace with no session id and an LLM span is now
+  its own app run, and its trace id becomes the session of all its spans.
+  Before, those spans stayed without a session and the app-run pass skipped
+  them. Traces without an LLM span, and traces with a session id on any
+  span, keep their sessions.
 - **Web UI:** Settings → Workspace → Tracing tokens lists the workspace's
   tokens and lets writers create and revoke them. A new token is shown once,
   with the OpenTelemetry environment variables and the SDK lines to use it.
 - **SDK:** `tracing.agent(name)` tags every span started inside the block
   with its agent, so one process can trace several agents.
   `tracing.register()`, `tracing.processor()`, `tracing.exporter()` and
-  `tracing.headers()` take the agent as optional; without one, `register`
-  and `processor` drop spans that name no agent and log one warning. A span
-  takes its parent span's agent. When `EVALKIT_OTEL_TOKEN` is not set, the
+  `tracing.headers()` take the agent as optional; without one, spans that
+  name no agent are exported as they are. A span takes its parent span's
+  agent. `run_experiment` names the experiment's agent on the `evalkit.run`
+  span of each case when no `tracing.agent` block is open, so the task's
+  spans reach that agent. When `EVALKIT_OTEL_TOKEN` is not set, the
   SDK reads the token from `OTEL_EXPORTER_OTLP_TRACES_HEADERS`
   (`Authorization=Bearer%20<token>`) and the endpoint from
   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`; it needs both (the plain
@@ -109,7 +141,12 @@
   app-run pass of its embedded worker: every CLI command set the root logger
   to WARNING and `serve` never raised it. The `evalkit` loggers now log at
   INFO with timestamps; libraries such as `httpx` stay at WARNING.
-
+- **Evaluators:** Fixed small costs reading 0. `gauge_agent_cost_usd` and
+  `gauge_judge_cost_usd` were rounded to 4 decimals, so one cheap call (21
+  tokens in and 3 out on `gpt-4o-mini`) read $0; they now keep 10 decimals.
+  The web UI shows a cost under $0.01 with two significant digits
+  (`$0.0000053`) on the run page, the trajectory and the scorecards,
+  instead of `$0.0000`.
 - **Web UI:** Switching workspace while on one of the workspace's Settings
   pages opens that page afresh for the new workspace. Before, a form or
   dialog opened for the old workspace stayed open, with what had been typed

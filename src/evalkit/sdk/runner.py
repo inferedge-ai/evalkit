@@ -69,7 +69,7 @@ from evalkit.sdk.binding import (
     ignores_model,
     inspect_task,
 )
-from evalkit.sdk.tracing import CURRENT_RUN
+from evalkit.sdk.tracing import AGENT_ATTRIBUTE, CURRENT_AGENT, CURRENT_RUN
 from evalkit.store.base import AgentRunRecord, CaseView, Experiment, Selection
 
 ROOT_SPAN_NAME = "evalkit.run"
@@ -238,6 +238,7 @@ async def call_task_traced(
     exp_id: int | None,
     model: str | None,
     provider: Any,
+    agent: str,
 ) -> Outcome:
     run_id = str(uuid.uuid4())
     clock = time.monotonic()
@@ -267,6 +268,8 @@ async def call_task_traced(
                         "input.value": json.dumps(case.input),
                     }
                 )
+                if CURRENT_AGENT.get() is None:
+                    span.set_attribute(AGENT_ATTRIBUTE, agent)
             try:
                 result = _coerce(await call_task(task, args, kwargs))
             except Exception as exc:
@@ -546,6 +549,7 @@ async def _dry_run(
             exp_id=None,
             model=model,
             provider=provider,
+            agent=slug(agent_ref),
         )
         progress(f"dry run {case.case_id}: {outcome.status}")
         progress(f"  answer: {outcome.answer if outcome.answer is not None else outcome.output}")
@@ -743,6 +747,7 @@ async def arun_experiment(
                     exp_id=exp.id,
                     model=model,
                     provider=provider,
+                    agent=slug(agent_ref),
                 )
             summaries.append(
                 await settle_and_record(

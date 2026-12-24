@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import os
 import threading
 from collections import OrderedDict
@@ -38,7 +37,6 @@ OTEL_TOKEN_HINT = (
     "a login token is not accepted here"
 )
 
-LOGGER = logging.getLogger(__name__)
 CURRENT_RUN: ContextVar[dict[str, Any] | None] = ContextVar("evalkit_current_run", default=None)
 CURRENT_AGENT: ContextVar[str | None] = ContextVar("evalkit_current_agent", default=None)
 
@@ -46,13 +44,9 @@ SpanFilter = Callable[[Any], bool]
 
 
 class EvalkitSpanProcessor(SpanProcessor):
-    def __init__(
-        self, exporter: SpanExporter, only: SpanFilter | None = None, require_agent: bool = False
-    ) -> None:
+    def __init__(self, exporter: SpanExporter, only: SpanFilter | None = None) -> None:
         self.batch = BatchSpanProcessor(exporter)
         self.only = only
-        self.require_agent = require_agent
-        self.warned_untagged = False
         self.max_traces = MAX_EVAL_TRACES
         self.kept_traces: OrderedDict[int, None] = OrderedDict()
         self.lock = threading.Lock()
@@ -70,9 +64,6 @@ class EvalkitSpanProcessor(SpanProcessor):
             self.keep_trace(trace_of(span))
 
     def on_end(self, span: ReadableSpan) -> None:
-        if self.require_agent and not names_agent(span):
-            self.warn_untagged(span)
-            return
         if self.only is None:
             self.batch.on_end(span)
             return
@@ -81,16 +72,6 @@ class EvalkitSpanProcessor(SpanProcessor):
             self.keep_trace(trace_id)
         if self.is_kept(trace_id):
             self.batch.on_end(span)
-
-    def warn_untagged(self, span: ReadableSpan) -> None:
-        if self.warned_untagged:
-            return
-        self.warned_untagged = True
-        LOGGER.warning(
-            "evalkit dropped span %r: it names no agent; start it inside "
-            "tracing.agent(<agent>) or pass agent to tracing.register",
-            span.name,
-        )
 
     def is_kept(self, trace_id: int) -> bool:
         with self.lock:
@@ -127,11 +108,6 @@ def read_parent_agent(parent_context: Context | None) -> str | None:
     attributes = getattr(trace.get_current_span(parent_context), "attributes", None) or {}
     value = attributes.get(AGENT_ATTRIBUTE)
     return str(value) if value else None
-
-
-def names_agent(span: ReadableSpan) -> bool:
-    resource = span.resource.attributes if span.resource else {}
-    return bool((span.attributes or {}).get(AGENT_ATTRIBUTE) or resource.get(AGENT_ATTRIBUTE))
 
 
 def collector_url(server_url: str) -> str:
@@ -183,7 +159,7 @@ def exporter(agent: str | None = None) -> OTLPSpanExporter:
 
 
 def processor(agent: str | None = None, only: SpanFilter | None = None) -> EvalkitSpanProcessor:
-    return EvalkitSpanProcessor(exporter(agent), only, require_agent=agent is None)
+    return EvalkitSpanProcessor(exporter(agent), only)
 
 
 @contextmanager
@@ -244,7 +220,9 @@ def register(agent: str | None = None, only: SpanFilter | None = None) -> None:
         agent: The agent every span belongs to, e.g. `myagent` or `myagent@dev`. Leave
             it out when the process runs several agents, and wrap each agent's work in
             `tracing.agent(name)`. Without it, a span that names no agent, by itself or
-            through its parent span, is not exported, and a warning is logged once.
+            through its parent span, is exported as it is. The server keeps only the LLM,
+            agent and RAG spans of a trace with an LLM span, under an agent it names from
+            `service.name` and the trace's earliest LLM span, and refuses the rest.
         only: Export only the spans this function returns `True` for.
     """
     span_processor = processor(agent, only)

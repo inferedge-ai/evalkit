@@ -4,6 +4,7 @@ import threading
 import pytest
 from opentelemetry import context
 from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from evalkit.credentials import MissingCredential
@@ -24,10 +25,10 @@ def clean_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def recorded_agents(require_agent: bool = False) -> list[str | None]:
+def recorded_agents() -> list[str | None]:
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
-    provider.add_span_processor(tracing.EvalkitSpanProcessor(exporter, require_agent=require_agent))
+    provider.add_span_processor(tracing.EvalkitSpanProcessor(exporter))
     tracer = provider.get_tracer("t")
     with tracer.start_as_current_span("untagged"):
         pass
@@ -46,16 +47,26 @@ def test_agent_blocks_tag_spans_and_nest():
     assert recorded_agents() == [None, "support-bot", "billing-bot", "billing-bot"]
 
 
-def test_without_an_agent_untagged_spans_are_dropped_with_one_warning(caplog):
-    caplog.set_level(logging.WARNING, logger="evalkit.sdk.tracing")
-    assert recorded_agents(require_agent=True) == ["support-bot", "billing-bot", "billing-bot"]
-    assert len([r for r in caplog.records if "names no agent" in r.message]) == 1
+def test_without_an_agent_untagged_spans_are_exported_with_no_warning(monkeypatch, caplog):
+    monkeypatch.setenv(tracing.OTEL_TOKEN_ENV, "ekt_x")
+    monkeypatch.setenv(tracing.SERVER_URL_ENV, "https://evalkit.example")
+    caplog.set_level(logging.WARNING)
+    exporter = InMemorySpanExporter()
+    processor = tracing.processor()
+    processor.batch.shutdown()
+    processor.batch = SimpleSpanProcessor(exporter)
+    provider = TracerProvider()
+    provider.add_span_processor(processor)
+    with provider.get_tracer("t").start_as_current_span("chat gpt-4o"):
+        pass
+    assert [s.name for s in exporter.get_finished_spans()] == ["chat gpt-4o"]
+    assert caplog.records == []
 
 
 def test_a_span_takes_its_parent_spans_agent_across_threads():
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
-    provider.add_span_processor(tracing.EvalkitSpanProcessor(exporter, require_agent=True))
+    provider.add_span_processor(tracing.EvalkitSpanProcessor(exporter))
     tracer = provider.get_tracer("t")
 
     def work(ctx):

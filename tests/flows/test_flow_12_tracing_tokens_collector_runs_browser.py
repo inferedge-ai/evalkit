@@ -65,8 +65,7 @@ def test_flow_12_agents_must_exist_and_tokens_follow_workspace_writes(live):
     assert unknown.status_code == 404
     assert "create it with evalkit agents create" in unknown.json()["detail"]
     assert export(admin, "x", f"ghost@{DEV}").status_code == 404
-    no_agent = export(bound, "x")
-    assert no_agent.status_code == 400 and "evalkit.agent" in no_agent.json()["detail"]
+    assert export(bound, "x").status_code == 200
     assert alice.post(path, json={"name": "alice's"}).status_code == 403
     assert alice.delete(f"{path}/{token['id']}").status_code == 403
     assert export(alice, "x", "myagent@akshat").status_code == 403
@@ -77,6 +76,7 @@ def test_flow_12_agents_must_exist_and_tokens_follow_workspace_writes(live):
     assert [t["name"] for t in admin.get(path).json()] == ["alice's"]
     agents = {a["ref"] for a in admin.get("/api/agents").json()}
     assert f"ghost@{DEV}" not in agents
+    assert f"unknown:llm@{DEV}" in agents
 
 
 def test_flow_12_runs_browser_lists_sessions_for_otel_agents(live):

@@ -176,6 +176,36 @@ class AgentStore:
         api_key_encrypted: bytes | None = None,
         app_runs_since: datetime | None = None,
     ) -> AgentDefinition:
+        agent, created = await self.find_or_create(
+            workspace,
+            name,
+            harness_url=harness_url,
+            trajectory_source=trajectory_source,
+            repo_url=repo_url,
+            settings=settings,
+            created_by=created_by,
+            mapping=mapping,
+            api_key_encrypted=api_key_encrypted,
+            app_runs_since=app_runs_since,
+        )
+        if not created:
+            raise AgentExists(agent.ref)
+        return agent
+
+    async def find_or_create(
+        self,
+        workspace: WorkspaceRef,
+        name: str,
+        *,
+        harness_url: str | None = None,
+        trajectory_source: TrajectorySource = TrajectorySource.ATIF,
+        repo_url: str | None = None,
+        settings: AgentSettings | None = None,
+        created_by: int | None = None,
+        mapping: dict | None = None,
+        api_key_encrypted: bytes | None = None,
+        app_runs_since: datetime | None = None,
+    ) -> tuple[AgentDefinition, bool]:
         if "@" in name or not name:
             raise InvalidAgent(f"invalid agent name: {name!r}")
         if workspace.tenant_id != self._tenant_id:
@@ -190,8 +220,9 @@ class AgentStore:
         async with self._session() as session:
             ws = await session.get_one(models.Workspace, workspace.id)
             await lock_name(session, f"agent:{ws.id}", name)
-            if await self._agent_id(session, name, ws.id) is not None:
-                raise AgentExists(f"{name}@{ws.name}")
+            existing = await self._agent_id(session, name, ws.id)
+            if existing is not None:
+                return _definition(await session.get_one(models.Agent, existing), ws), False
             row = models.Agent(
                 workspace_id=ws.id,
                 name=name,
@@ -208,7 +239,7 @@ class AgentStore:
             if mapping is not None:
                 await activate_document(session, row.id, mapping, created_by)
             await session.commit()
-            return _definition(row, ws)
+            return _definition(row, ws), True
 
     async def edit(
         self,
