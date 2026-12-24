@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.contracts.enums import RunKind, TrajectorySource, TrajectoryStatus
+from evalkit.contracts.harness import RunListItem
 from evalkit.contracts.settings import AgentSettings
 from evalkit.core.app_runs import UNSTORED_NOTE, AppSession, SavedRun
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE
@@ -217,6 +218,44 @@ class PgAppRunStore:
                 )
                 times.update((session_id, started) for session_id, started in rows.all())
         return times
+
+    # Runs stored before evalkit kept their owner and session start get them
+    # when a pass lists them again. The run itself has not changed, so its
+    # updated_at stays.
+    async def fill_harness_fields(self, agent_id: int, items: list[RunListItem]) -> None:
+        run = models.AgentRun
+        async with self._session() as session:
+            for item in items:
+                missing = [
+                    column.is_(None)
+                    for column, value in (
+                        (run.user_id, item.user_id),
+                        (run.org_id, item.org_id),
+                        (run.session_started_at, item.session_started_at),
+                    )
+                    if value is not None
+                ]
+                if not missing:
+                    continue
+                await session.execute(
+                    update(run)
+                    .where(
+                        run.agent_id == agent_id,
+                        run.harness_run_id == item.run_id,
+                        run.kind == RunKind.APP.value,
+                        or_(*missing),
+                    )
+                    .values(
+                        user_id=func.coalesce(run.user_id, item.user_id),
+                        org_id=func.coalesce(run.org_id, item.org_id),
+                        session_started_at=func.coalesce(
+                            run.session_started_at, item.session_started_at
+                        ),
+                        started_at=item.created_at,
+                        updated_at=run.updated_at,
+                    )
+                )
+            await session.commit()
 
     async def eval_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]:
         evals: set[str] = set()

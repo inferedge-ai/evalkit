@@ -92,6 +92,8 @@ class AppRunStore(Protocol):
         self, agent_id: int, session_ids: list[str]
     ) -> dict[str, datetime]: ...
 
+    async def fill_harness_fields(self, agent_id: int, items: list[RunListItem]) -> None: ...
+
     async def eval_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]: ...
 
     async def save(
@@ -474,6 +476,9 @@ async def store_harness_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
                 break
             runs, until = window
             known = await deps.store.stored_run_ids(agent.id, [item.run_id for item in runs])
+            await deps.store.fill_harness_fields(
+                agent.id, [item for item in runs if item.run_id in known]
+            )
             # The stored app run of a session is its newest run: an older run of
             # the session that is listed again is already covered by it.
             session_times = await deps.store.stored_session_times(

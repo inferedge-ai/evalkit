@@ -215,20 +215,26 @@ async def resolve_runs(
     harness: list[RunListItem] = []
     harness_total = 0
     chats: dict[str, AgentRunItem] = {}
+    found_by_older_run: set[str] = set()
 
-    # An older message of a chat than the stored one is only in the listing
-    # because its newer ones are outside the window: the chat is not in it.
+    # An older message of a chat than the stored one is listed when a filter
+    # leaves the newer ones out. The chat's stored run stands for it, and the
+    # date bounds of the stored runs decide whether the chat is in the window.
     async def exclude(items: list[RunListItem]) -> set[str]:
         excluded: set[str] = set()
         if source == "app":
             known = await runs_by_harness_ids(session, record.id, [item.run_id for item in items])
             excluded = {id for id, run in known.items() if run.experiment_id is not None}
-        found = await app_runs_by_session(
+        stored_chats = await app_runs_by_session(
             session, record.id, {item.session_id for item in items if item.session_id}
         )
-        chats.update(found)
-        times = {session_id: run.started_at for session_id, run in found.items()}
-        return excluded | {item.run_id for item in items if is_older_than_stored(item, times)}
+        chats.update(stored_chats)
+        times = {session_id: run.started_at for session_id, run in stored_chats.items()}
+        older = [item for item in items if is_older_than_stored(item, times)]
+        found_by_older_run.update(
+            stored_chats[item.session_id].harness_run_id for item in older if item.session_id
+        )
+        return excluded | {item.run_id for item in older}
 
     asks_harness = source != "eval" and server_may_drive(record)
     # Spec "Runs browser": an unreachable harness still lists the stored runs, with a note.
@@ -269,7 +275,8 @@ async def resolve_runs(
         limit=limit + offset,
         user_id=user_id,
         org_id=org_id,
-        org_run_ids=harness_ids,
+        owned_run_ids=harness_ids | found_by_older_run,
+        found_run_ids=found_by_older_run,
         since=since,
         until=until,
         session_since=session_since,

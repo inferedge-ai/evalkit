@@ -16,8 +16,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("agent_runs", sa.Column("user_id", sa.String(255), nullable=True))
-    op.add_column("agent_runs", sa.Column("org_id", sa.String(255), nullable=True))
+    op.add_column("agent_runs", sa.Column("user_id", sa.Text(), nullable=True))
+    op.add_column("agent_runs", sa.Column("org_id", sa.Text(), nullable=True))
     op.add_column(
         "agent_runs", sa.Column("session_started_at", sa.DateTime(timezone=True), nullable=True)
     )

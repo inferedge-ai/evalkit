@@ -1,9 +1,12 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import update
 
 from evalkit.api.jobs import app_run_services
+from evalkit.core import pull
 from evalkit.core.app_runs import store_app_runs
+from evalkit.db.models import AgentRun
 from tests.api.native_api import api_env
 from tests.fake_harness import FakeHarness
 
@@ -13,9 +16,20 @@ CHAT_START = NOW - timedelta(hours=20)
 
 
 class Chats:
-    def __init__(self, client, harness):
+    def __init__(self, client, harness, session_factory):
         self.client = client
         self.harness = harness
+        self.session_factory = session_factory
+
+    # A row as it was stored before evalkit kept these columns.
+    async def forget_owners(self, **values) -> None:
+        async with self.session_factory() as s:
+            await s.execute(
+                update(AgentRun).values(
+                    user_id=None, org_id=None, session_started_at=None, **values
+                )
+            )
+            await s.commit()
 
     def send(self, run_id: str, hours_ago: float, chat: str = "chat-a", **run) -> None:
         self.harness.runs[run_id] = {
@@ -51,7 +65,7 @@ class Chats:
 async def chats(tmp_path, stub_judges, session_factory, request):
     harness = FakeHarness(ignore_time_filter=request.param)
     async with api_env(tmp_path, session_factory, harness) as (client, _):
-        yield Chats(client, harness)
+        yield Chats(client, harness, session_factory)
 
 
 def ago(hours: float) -> str:
@@ -128,3 +142,36 @@ async def test_a_run_without_a_session_start_uses_its_own_time(chats):
     await chats.store()
     assert await chats.ids(session_since=ago(3)) == ["r1"]
     assert await chats.ids(session_since=ago(1)) == []
+
+
+async def test_a_search_matching_an_older_message_finds_the_stored_chat(chats):
+    chats.harness.search_titles = True
+    chats.harness.titles |= {"m1": "refund policy", "m2": "thanks"}
+    chats.send("m1", hours_ago=10)
+    chats.send("m2", hours_ago=1)
+    assert await chats.ids(query="refund") == ["m1"]
+    await chats.store()
+    page = await chats.page(query="refund")
+    assert [(r["run_id"], r["stored"]) for r in page["runs"]] == [("m2", True)]
+    assert page["total"] == 1
+    assert await chats.ids(query="refund", since=ago(2)) == []
+    assert await chats.ids(query="refund", until=ago(5)) == []
+    assert await chats.ids(query="nothing") == []
+
+
+async def test_owner_filters_find_a_run_stored_without_its_owner(chats):
+    chats.send("m1", hours_ago=2)
+    await chats.store()
+    await chats.forget_owners()
+    for owner in ({"user_id": "u-1"}, {"org_id": "org-a"}):
+        [run] = (await chats.page(**owner))["runs"]
+        assert (run["run_id"], run["stored"], run["status"]) == ("m1", True, "completed")
+
+
+async def test_the_total_of_a_session_window_counts_only_that_window(chats, monkeypatch):
+    if chats.harness.ignore_time_filter:
+        pytest.skip("a harness that ignores since counts its whole history")
+    monkeypatch.setattr(pull, "HARNESS_PAGE", 2)
+    for i in range(6):
+        chats.send(f"r{i}", hours_ago=i + 1, chat=f"chat-{i}", session_started_at=None)
+    assert (await chats.page(session_since=ago(4.5), limit=1))["total"] == 4

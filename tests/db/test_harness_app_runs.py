@@ -1,11 +1,14 @@
 import dataclasses
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import update
+
 from evalkit.contracts.enums import RunKind, RunStatus
 from evalkit.core import app_runs, pull
 from evalkit.core.blob import trajectory_key
 from evalkit.db.agents import AgentStore
 from evalkit.db.app_runs import agents_with_app_runs
+from evalkit.db.models import AgentRun
 from evalkit.db.runs import insert_agent_run
 from evalkit.store.base import AgentRunRecord
 from tests.db.test_app_runs import FlakyBlobStore
@@ -433,3 +436,37 @@ async def test_going_back_over_stored_chats_updates_them_in_place(app_run_world)
         (before[0].id, "a1"),
         (before[1].id, "b2"),
     ]
+
+
+async def test_going_back_over_a_run_stored_without_its_owner_fills_it_in(app_run_world):
+    world = app_run_world
+    started = datetime.now(UTC) - timedelta(hours=20)
+    owner = {"user_id": "u-1", "org_id": "org-a", "session_started_at": started}
+    world.add_run("m2", minutes_ago=30, session_id="chat-9", **owner)
+    await world.harness_pass()
+    async with world.factory() as s:
+        await s.execute(
+            update(AgentRun).values(
+                user_id=None,
+                org_id=None,
+                session_started_at=None,
+                started_at=started,
+                updated_at=AgentRun.updated_at,
+            )
+        )
+        await s.commit()
+    [before] = await world.runs()
+    await world.deps.store.move_cursor(world.harness_agent.id, started - timedelta(hours=1))
+    assert (await world.harness_pass()).stored == 0
+    [after] = await world.runs()
+    assert {name: getattr(after, name) for name in owner} == owner
+    assert after.started_at == world.harness.runs["m2"]["created_at"]
+    assert (after.id, after.updated_at) == (before.id, before.updated_at)
+
+
+async def test_a_very_long_owner_id_does_not_stop_the_pass(app_run_world):
+    world = app_run_world
+    world.add_run("r1", minutes_ago=30, user_id="u" * 300, org_id="o" * 300)
+    world.add_run("r2", minutes_ago=20)
+    assert (await world.harness_pass()).stored == 2
+    assert [len(run.user_id) for run in await world.runs()] == [300, 5]

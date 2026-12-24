@@ -89,7 +89,7 @@ async def list_harness_runs(
                 org_id=org_id,
                 limit=size,
                 offset=offset,
-                since=since,
+                since=earliest,
                 until=until,
             )
         )

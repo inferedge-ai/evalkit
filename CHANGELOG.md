@@ -11,6 +11,11 @@
   `GET /runs` must be the run's own creation time. One that sends the
   session's instead has later runs missed. Send the session's as the new
   optional `session_started_at`.
+- **Server:** App runs stored before this release have no user, org or session
+  start, so the session date filters go by the run's own time for them. To
+  fill them in, set "Store app runs since" on the agent to an earlier time
+  (`evalkit agents edit <agent> --app-runs-since <time>`): the next passes go
+  back over those runs. It does not score them again.
 - **CLI:** `evalkit tokens create --agent` is gone and `POST /api/tokens`
   answers 410. Mint a tracing token instead:
   `evalkit tokens create --workspace <workspace> --name <name>`. Agent tokens

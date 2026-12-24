@@ -488,7 +488,8 @@ async def list_agent_runs(
     offset: int = 0,
     user_id: str | None = None,
     org_id: str | None = None,
-    org_run_ids: Collection[str] = (),
+    owned_run_ids: Collection[str] = (),
+    found_run_ids: Collection[str] = (),
     since: datetime | None = None,
     until: datetime | None = None,
     session_since: datetime | None = None,
@@ -514,13 +515,18 @@ async def list_agent_runs(
         started_by_user = and_(
             models.User.tenant_id == _tenant_of(session), models.User.username == user_id
         )
-        stmt = stmt.where(or_(models.AgentRun.user_id == user_id, started_by_user))
-    # An eval run is stored without an org; the harness knows it.
+        stmt = stmt.where(
+            or_(
+                models.AgentRun.user_id == user_id,
+                started_by_user,
+                models.AgentRun.harness_run_id.in_(owned_run_ids),
+            )
+        )
     if org_id is not None:
         stmt = stmt.where(
             or_(
                 models.AgentRun.org_id == org_id,
-                models.AgentRun.harness_run_id.in_(org_run_ids),
+                models.AgentRun.harness_run_id.in_(owned_run_ids),
             )
         )
     if without:
@@ -530,6 +536,7 @@ async def list_agent_runs(
             models.AgentRun.title.ilike(f"%{query}%")
             | models.Case.case_id.ilike(f"%{query}%")
             | models.AgentRun.harness_run_id.startswith(query)
+            | models.AgentRun.harness_run_id.in_(found_run_ids)
         )
     total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
     rows = await session.execute(
