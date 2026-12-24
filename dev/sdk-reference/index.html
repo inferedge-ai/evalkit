@@ -1654,7 +1654,7 @@ logged in to. Otherwise they go to <code>OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</cod
 is not accepted, because it expires under a long-running process.</p>
 <p><strong>Args</strong></p>
 <ul>
-<li><code>agent</code> (<code>str | None</code>): The agent every span belongs to, e.g. <code>myagent</code> or <code>myagent@dev</code>. Leave it out when the process runs several agents, and wrap each agent's work in <code>tracing.agent(name)</code>. Without it, a span that names no agent, by itself or through its parent span, is not exported, and a warning is logged once.</li>
+<li><code>agent</code> (<code>str | None</code>): The agent every span belongs to, e.g. <code>myagent</code> or <code>myagent@dev</code>. Leave it out when the process runs several agents, and wrap each agent's work in <code>tracing.agent(name)</code>. Without it, a span that names no agent, by itself or through its parent span, is exported as it is. The server keeps only the LLM, agent and RAG spans of a trace with an LLM span, under an agent it names from <code>service.name</code> and the trace's earliest LLM span, and refuses the rest.</li>
 <li><code>only</code> (<code>Callable[[Any], bool] | None</code>): Export only the spans this function returns <code>True</code> for.</li>
 </ul>
 <h3 id="tracingagent">tracing.agent<a class="headerlink" href="#tracingagent" title="Permanent link">&para;</a></h3>

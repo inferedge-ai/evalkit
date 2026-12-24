@@ -945,6 +945,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#single-llm-calls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single LLM calls
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#deployed-agents" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1330,6 +1341,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#single-llm-calls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Single LLM calls
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#deployed-agents" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1550,7 +1572,7 @@
 <span class="k">with</span> <span class="n">tracing</span><span class="o">.</span><span class="n">agent</span><span class="p">(</span><span class="s2">"support-bot"</span><span class="p">):</span>
     <span class="n">support_bot</span><span class="o">.</span><span class="n">answer</span><span class="p">(</span><span class="n">question</span><span class="p">)</span>
 </code></pre></div>
-<p><code>tracing.agent</code> sets the <code>evalkit.agent</code> attribute on every span started inside the block. Blocks nest, and the inner one wins. A span started outside any block takes its parent span's agent, so work handed to another thread with the trace context keeps it. The span attribute also beats the agent <code>register</code> names, so a process can name a default agent in <code>register</code> and switch to another inside a block. The name is an agent reference: a bare <code>billing-bot</code> means the agent in the token's workspace. Without <code>agent</code> in <code>register</code>, a span that still names no agent (a web framework's request span started before the block, for example) is not exported, and the SDK logs one warning. Otherwise the collector would refuse the whole batch (400), with every other agent's spans in it.</p>
+<p><code>tracing.agent</code> sets the <code>evalkit.agent</code> attribute on every span started inside the block. Blocks nest, and the inner one wins. A span started outside any block takes its parent span's agent, so work handed to another thread with the trace context keeps it. The span attribute also beats the agent <code>register</code> names, so a process can name a default agent in <code>register</code> and switch to another inside a block. The name is an agent reference: a bare <code>billing-bot</code> means the agent in the token's workspace. Without <code>agent</code> in <code>register</code>, a span that still names no agent (a web framework's request span started before the block, for example) is exported as it is. The collector refuses it through OTLP partial success unless its trace holds an LLM span or already belongs to an agent (see <a href="#single-llm-calls">Single LLM calls</a>).</p>
 <h3 id="an-existing-span-pipeline">An existing span pipeline<a class="headerlink" href="#an-existing-span-pipeline" title="Permanent link">&para;</a></h3>
 <p><code>register</code> changes the global provider. When you build your own pipeline, take evalkit's parts and put them where you need them:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">evalkit.sdk</span><span class="w"> </span><span class="kn">import</span> <span class="n">tracing</span>
@@ -1581,7 +1603,7 @@
 <p>The processor remembers the 10,000 most recently used eval traces and forgets the oldest. Each kept span refreshes its trace, so a trace is only forgotten once 10,000 other eval traces have been used since its last span.</p>
 <p>Spans from another process in the same trace, such as an MCP gateway pod the agent calls, never reach this processor. They go through that process's own exporter, so that process makes its own choice: either it continues the trace, wraps its work in <code>eval_run</code> with the run's metadata sent along with the request, and filters with <code>only=tracing.is_eval_span</code> too, or it exports everything.</p>
 <p>Do not use a sampler for this: a sampler drops spans for every exporter, your own backend included.</p>
-<p>Around every task call the SDK opens a root span named <code>evalkit.run</code> with <code>session.id</code> set to the run id, and stamps <code>session.id</code>, <code>evalkit.experiment_id</code>, <code>evalkit.case_id</code> and <code>evalkit.repetition</code> onto every span your code starts underneath it. That is what groups a trace into one session. When the task returns <code>RunResult(session_id=...)</code>, the root span takes that session id instead, so it joins the agent's session rather than sitting alone; see <a href="../sdk-runs/">SDK runs</a> for agents in another process.</p>
+<p>Around every task call the SDK opens a root span named <code>evalkit.run</code> with <code>session.id</code> set to the run id and, outside a <code>tracing.agent</code> block, <code>evalkit.agent</code> set to the experiment's agent, so the task's spans go to that agent even when nothing else names it. It stamps <code>session.id</code>, <code>evalkit.experiment_id</code>, <code>evalkit.case_id</code> and <code>evalkit.repetition</code> onto every span your code starts underneath it. That is what groups a trace into one session. When the task returns <code>RunResult(session_id=...)</code>, the root span takes that session id instead, so it joins the agent's session rather than sitting alone; see <a href="../sdk-runs/">SDK runs</a> for agents in another process.</p>
 <h2 id="from-any-opentelemetry-sdk">From any OpenTelemetry SDK<a class="headerlink" href="#from-any-opentelemetry-sdk" title="Permanent link">&para;</a></h2>
 <p>Point the exporter at the collector with a tracing token (see <a href="#tracing-tokens">Tracing tokens</a>), and name the agent with an attribute or a header:</p>
 <div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</span><span class="o">=</span>http://localhost:8020/api/otel/v1/traces
@@ -1593,13 +1615,12 @@
 <ul>
 <li>A tracing token writes any agent of its own workspace. A batch that names an agent in another workspace gets 403.</li>
 <li>A login token writes agents in workspaces you can write to: your own, or a shared one where you are a writer.</li>
-<li>The agent must exist (404 otherwise) and must not be archived (409). The collector never creates agents.</li>
-<li>A span that names no agent gets 400.</li>
+<li>A named agent must exist (404 otherwise) and must not be archived (409). The collector creates an agent only for LLM traces whose spans name none: see <a href="#single-llm-calls">Single LLM calls</a>.</li>
 </ul>
-<p>If any span of a batch is refused, the whole batch is refused.</p>
+<p>Any of these refusals (403, 404, 409), like a malformed body (400) or a batch over the size limit (413), refuses the whole batch: nothing in it is stored. Spans that name no agent are different: when their trace has no LLM span, or would go to an archived auto agent, the collector refuses only those, through OTLP partial success, answers 200 and stores the rest of the batch (see <a href="#single-llm-calls">Single LLM calls</a>).</p>
 <p>Put the session id on the outermost span of each turn, in the attribute your mapping's <code>session_id</code> rule names (<code>session.id</code> in the <code>openinference</code> preset, <code>gen_ai.conversation.id</code> in <code>gen_ai</code>). Each span belongs to the session of its outermost ancestor that carries one, even when the span carries a session attribute of its own. A span with no such ancestor keeps its own session. So a root span with a session sets the session for the whole trace, and a root span without one (an HTTP server's request span) does not matter.</p>
 <h3 id="agent-behind-an-http-server">Agent behind an HTTP server<a class="headerlink" href="#agent-behind-an-http-server" title="Permanent link">&para;</a></h3>
-<p>When the agent runs behind FastAPI, Express or any other instrumented HTTP server, the server's request span (<code>POST /chat</code>) is the root of the trace and carries no session id. Pick one:</p>
+<p>When the agent runs behind FastAPI, Express or any other instrumented HTTP server, the server's request span (<code>POST /chat</code>) is the root of the trace and carries no session id. With no session id anywhere in the trace, each request that makes an LLM call becomes a run of its own once it settles (see <a href="#single-llm-calls">Single LLM calls</a>). To group several requests into one session, pick one:</p>
 <ul>
 <li>Start a span of your own around each turn and put the session id on it. The agent's spans underneath join that session:</li>
 </ul>
@@ -1619,6 +1640,39 @@
 </ul>
 <p>Pydantic AI sets its own <code>gen_ai.conversation.id</code> on its spans. Your turn span's id already wins over it in evalkit. Passing yours anyway, <code>agent.run(question, conversation_id=session_id)</code>, is optional: it keeps the ids the same in other trace tools.</p>
 <p><code>evalkit traces check</code> warns when a session's trace root is outside the session and names the top span the session starts from.</p>
+<h2 id="single-llm-calls">Single LLM calls<a class="headerlink" href="#single-llm-calls" title="Permanent link">&para;</a></h2>
+<p>An app that calls a model directly, with no agent framework around it, can send its spans without naming an agent. Instrument the model client (OpenInference's instrumentors, or any instrumentation that writes <code>gen_ai.*</code> spans), set <code>service.name</code>, and point the exporter at the collector with a tracing token:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">OTEL_EXPORTER_OTLP_TRACES_ENDPOINT</span><span class="o">=</span>http://localhost:8020/api/otel/v1/traces
+<span class="nb">export</span><span class="w"> </span><span class="nv">OTEL_EXPORTER_OTLP_TRACES_HEADERS</span><span class="o">=</span><span class="s1">'Authorization=Bearer%20&lt;token&gt;'</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">OTEL_SERVICE_NAME</span><span class="o">=</span>my-app
+</code></pre></div>
+<p>evalkit takes only LLM, agent and RAG spans from traces that name no agent. To send anything else, such as HTTP, database or cache spans, name the agent. The collector takes the spans that name no agent one trace at a time:</p>
+<ul>
+<li>When the same batch has named spans of the trace, the unnamed ones go to the agent of the topmost named span (the root, else the earliest), whatever they are.</li>
+<li>Otherwise only AI spans are kept: spans that carry <code>openinference.span.kind</code>, a <code>gen_ai.*</code> attribute or an <code>llm.*</code> attribute. The collector refuses the others, such as an HTTP server's request span (<code>POST /chat</code>) above an LLM call.</li>
+<li>A trace that an agent already holds (an earlier batch brought its LLM span) sends its AI spans to that agent.</li>
+<li>Otherwise a trace with at least one LLM span goes to an auto agent. A span is an LLM span when the <code>openinference</code> or the <code>gen_ai</code> preset reads it as kind <code>llm</code>. The collector refuses the AI spans of a trace with no LLM span.</li>
+<li>For every refused span the batch still answers 200 and its other spans are stored. The response carries OTLP's partial success: <code>rejected_spans</code> is the number refused and <code>error_message</code> says why (<code>&lt;n&gt; spans name no agent and are not LLM, agent or RAG spans; …</code> or <code>&lt;n&gt; spans name no agent and their traces have no LLM span; …</code>). The Python OpenTelemetry exporter, which the SDK uses, treats any 200 as success and does not read it, so the app sees nothing: only the server logs the refusal, as <code>otel spans refused</code>.</li>
+</ul>
+<p>The auto agent:</p>
+<ul>
+<li>Its name is <code>&lt;service.name&gt;:&lt;LLM span name&gt;</code>, from the earliest-starting LLM span of the trace in the batch: for example <code>my-app:ChatCompletion</code> with OpenInference, or <code>my-app:chat gpt-4o</code> with <code>gen_ai</code>, whose span names hold the model. So a trace split across export batches gets the same name. Without <code>service.name</code>, or with the OpenTelemetry default <code>unknown_service…</code>, the first part is <code>unknown</code>; an LLM span with no name gives <code>unknown</code> too. An <code>@</code> or <code>/</code> becomes <code>_</code>, and the name stops at 150 characters.</li>
+<li>The collector creates it the first time, in the tracing token's workspace. With a login token it goes to your personal workspace.</li>
+<li>Its mapping starts from the first of <code>openinference</code> and <code>gen_ai</code> that reads a span of the trace as an LLM call. A <code>gen_ai</code> span that also carries <code>llm.*</code> attributes, as OpenLLMetry writes them, gets <code>gen_ai</code>.</li>
+<li>It is a plain OTel agent: archive it or change its mapping as for any other. Agents cannot be renamed; to choose the agent's name, name the agent yourself with <code>evalkit.agent</code> (below). While it is archived, the collector refuses the spans that would go to it through OTLP partial success, with a message that names the agent, and stores the rest of the batch. Restore the agent to collect them again.</li>
+<li>All the kept spans of one trace in a batch go to one agent.</li>
+<li><code>gen_ai</code> span names hold the model, so a service that calls two models gets two agents. Name the agent to keep them together.</li>
+</ul>
+<p>The unnamed path is meant for single LLM calls. AI spans that arrive before their trace's LLM span, such as a retrieval span exported early, are refused, since no agent holds the trace yet and the batch has no LLM span. An app with several steps should name its agent.</p>
+<p>To name the agent yourself, put it on the resource (<code>OTEL_RESOURCE_ATTRIBUTES=evalkit.agent=&lt;agent&gt;</code>) or in the <code>X-Evalkit-Agent</code> header, so every span of the process carries it. Don't set <code>evalkit.agent</code> on one span only, such as the turn's outermost span: when a turn lasts longer than one export, its LLM spans are exported first, with no agent name, and go to an auto agent. The named span arrives later and goes to the named agent, so the trace is split across two agents and neither half becomes a run. The SDK's <code>tracing.agent</code> block names every span started inside it, so it has no such gap.</p>
+<p>One call is one run. The app-run pass decides it once the trace has settled (see <a href="#stored-app-runs">Stored app runs</a>): a settled trace with no session id on any span, and at least one span the agent's mapping reads as kind <code>llm</code>, becomes a session of its own, whose id is the trace id. Every span of the trace gets that session id, and the same pass stores the session as an app run: its trajectory has the call's messages and one agent step with the model, tokens and answer, and its gauges are read like any other run's.</p>
+<ul>
+<li>A lone LLM call is a run, and so is an LLM call under an HTTP server's request span (<code>POST /chat</code> &gt; <code>ChatCompletion</code>). The order the spans arrive in does not matter, and the root does not have to arrive: an LLM span whose parent lives in another service is a run too.</li>
+<li>Traces without an LLM span, such as health checks, keep no session. A trace with a session id on any span keeps that session.</li>
+<li>This holds for named agents too, and for agents that import from a trace source.</li>
+<li>Until the trace settles and a pass runs, it shows under "no session" on the agent's Runs page.</li>
+<li>A child span that arrives after the trace got its session joins it, and the next pass builds the run again. A root span that arrives after that pass stays out of the run.</li>
+</ul>
 <h2 id="deployed-agents">Deployed agents<a class="headerlink" href="#deployed-agents" title="Permanent link">&para;</a></h2>
 <p>A service cannot carry a person's login. It exports with a tracing token instead.</p>
 <h3 id="tracing-tokens">Tracing tokens<a class="headerlink" href="#tracing-tokens" title="Permanent link">&para;</a></h3>
@@ -1641,7 +1695,7 @@ evalkit<span class="w"> </span>tokens<span class="w"> </span>revoke<span class="
 </ul>
 <p>Use a tracing token for any exporter outside the process that calls <code>run_experiment</code> too, even on your laptop: the login token expires under a long-running worker.</p>
 <p>Older agent tokens, each bound to one agent, keep working until they are removed. No command mints them. Find them with <code>evalkit tokens list --legacy</code>, move each deployment to a tracing token, then revoke the old one with <code>evalkit tokens revoke &lt;id&gt; --legacy</code>.</p>
-<p>The collector logs every refused export as <code>otel export rejected</code> with the status, the reason (<code>expired token</code>, <code>invalid token</code>, <code>unknown agent</code>, <code>forbidden</code>, <code>too large</code>, <code>malformed</code>) and the agent. OpenTelemetry exporters only log a failed export on their side, so a silent agent is worth checking in both logs.</p>
+<p>The collector logs every refused export as <code>otel export rejected</code> with the status, the reason (<code>expired token</code>, <code>invalid token</code>, <code>unknown agent</code>, <code>forbidden</code>, <code>too large</code>, <code>malformed</code>) and the agent. Spans refused through partial success are logged at INFO, once per batch, as <code>otel spans refused</code> with the workspace, the count and the reason. OpenTelemetry exporters only log a failed export on their side, so a silent agent is worth checking in both logs.</p>
 <h2 id="size-limits-and-large-spans">Size limits and large spans<a class="headerlink" href="#size-limits-and-large-spans" title="Permanent link">&para;</a></h2>
 <p>LLM spans from OpenInference and GenAI instrumentations carry the full input of each call: the messages so far, the system prompt and the tool schemas. Every turn repeats the whole context, so a long agent session grows with roughly the square of its turns. A 14-minute chat with subagents can store hundreds of MB of span attributes.</p>
 <p>The server has two limits, both set in its config:</p>
@@ -1873,6 +1927,7 @@ agent keeps its own store and you would rather not add an exporter.</p>
 <p>The server stores the <a href="../concepts/#app-run">app runs</a> of every agent that sends traces.</p>
 <ul>
 <li>On the agent's schedule, every 5 minutes by default, it looks at the sessions that received spans since its last pass.</li>
+<li>It first gives each settled trace that has no session id on any span and holds an LLM span its trace id as session id (see <a href="#single-llm-calls">Single LLM calls</a>), and logs <code>trace sessions assigned</code> with the agent and the count.</li>
 <li>It stores each <a href="../concepts/#trace-span-session">settled</a> session that is not an eval run: the trajectory as ATIF, and the run's gauge readings (tokens, cost, duration, tool calls, errored tool calls, subagents, turns).</li>
 <li>The run's page shows the readings under the header. <code>GET /api/agents/{agent}/runs/{run_id}/evaluations</code> returns them.</li>
 <li>The first pass for an agent goes back one day.</li>
