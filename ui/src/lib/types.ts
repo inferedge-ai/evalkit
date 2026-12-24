@@ -68,9 +68,10 @@ export interface AgentSettings {
   max_concurrent_runs: number;
   trajectory_wait_seconds: number;
   run_timeout_seconds: number;
+  conversation_timeout_seconds: number;
   poll_interval_seconds: number;
   stop_grace_seconds: number;
-  provides: Record<string, boolean> | null;
+  provides: Record<string, boolean | string[]> | null;
   trace_source: string | null;
   project: string | null;
   trace_filter: string | null;
@@ -152,6 +153,39 @@ export interface CaseFile {
   context: string;
 }
 
+// ── Conversation cases (mirrors contracts/conversation.py) ──────────────
+export type UserMode = "scripted" | "golden" | "simulated" | "hybrid";
+
+export interface ConversationSpec {
+  user: {
+    mode: UserMode;
+    turns?: string[];
+    persona?: string | null;
+    goal?: string | null;
+    known?: Record<string, string>;
+    unknown?: string[];
+    constraints?: string[];
+    difficulty?: string;
+  };
+  history?: { role: "user" | "assistant"; content: string }[];
+  max_turns?: number | null;
+  success_condition?: string | null;
+  stop_on_stuck?: boolean;
+  // Keyed by the number of the user message; 1 is input.question.
+  expect?: Record<string, string>;
+}
+
+// Mirrors the parts of core/conversation/record.py the run page shows.
+export interface ConversationRecord {
+  turns: number;
+  max_turns: number;
+  ended_by: string;
+  reason?: string | null;
+  mode: UserMode;
+  user_messages: string[];
+  truncated?: boolean;
+}
+
 export interface CaseView {
   case_ref: number;
   case_id: string;
@@ -167,6 +201,7 @@ export interface CaseView {
   review_state: string | null;
   review?: ReviewSummary | null;
   twin?: TwinStatus | null;
+  conversation?: ConversationSpec | null;
 }
 
 export interface TwinStatus {
@@ -220,6 +255,7 @@ export interface Progress {
   evaluated: number;
   errored?: number;
   partly_errored?: number;
+  invalid_runs?: number;
 }
 
 export interface Experiment {
@@ -300,6 +336,10 @@ export interface CaseRow {
   errors: Record<string, string>;
   run_errors: string[];
   errored_runs: number;
+  invalid_runs?: number;
+  flagged_runs?: number;
+  ungrounded_runs?: number;
+  not_tested_runs?: number;
   repetitions: number;
   overall: number | null;
   baseline_overall: number | null;
@@ -322,6 +362,32 @@ export interface GaugeStat {
   count: number;
 }
 
+export interface Interval {
+  low: number;
+  high: number;
+}
+
+export interface PassK {
+  k: number;
+  value: number;
+  cases: number;
+}
+
+export interface Reliability {
+  runs: number;
+  cases: number;
+  skipped_cases: number;
+  min_runs: number;
+  max_runs: number;
+  pass_k: PassK[];
+  pass_1: number;
+  pass_1_ci: Interval;
+  pass_all: number;
+  pass_all_ci: Interval;
+  confidence: number;
+  mean_spread: number | null;
+}
+
 export interface Report {
   experiment_id: string;
   name: string;
@@ -334,9 +400,15 @@ export interface Report {
   selected_cases: number;
   errored_cases: number;
   partly_errored_cases: number;
+  invalid_runs: number;
+  total_runs: number;
+  flagged_runs: number;
+  ungrounded_runs?: number;
+  not_tested_runs?: number;
   gauges: GaugeStat[];
   evaluator_columns: string[];
   baseline_id: string | null;
+  reliability?: Reliability | null;
 }
 
 // ── Evaluation rows on a run (mirrors store/base.py EvaluationRow) ──────
@@ -567,6 +639,8 @@ export interface RunDetail {
   agent_run_id: number;
   agent_run: AgentRunRecord;
   evaluations: EvaluationRow[];
+  invalid_reason?: string | null;
+  conversation?: ConversationRecord | null;
 }
 
 // ── Imports ──────────────────────────────────────────────────────────────

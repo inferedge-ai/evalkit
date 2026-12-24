@@ -267,7 +267,7 @@ the CLI or the UI:
 
 | Thing | Create with | Notes |
 |---|---|---|
-| Agent | `evalkit agents create <name> --workspace dev --harness-url … --api-key-env VAR` | admin or writer; the key is stored encrypted and never shown (`agents show` prints `api key  set\|not set`); omit `--harness-url` for a code-driven agent; `--trajectory-source otel` needs `--mapping`; run settings such as `--max-concurrent-runs` (min'd with the harness's own limit), `--run-timeout`, `--stop-grace` are flags; `evalkit agents edit` changes them |
+| Agent | `evalkit agents create <name> --workspace dev --harness-url … --api-key-env VAR` | admin or writer; the key is stored encrypted and never shown (`agents show` prints `api key  set\|not set`); omit `--harness-url` for a code-driven agent; `--trajectory-source otel` needs `--mapping`; run settings such as `--max-concurrent-runs` (min'd with the harness's own limit), `--run-timeout`, `--conversation-timeout`, `--stop-grace` are flags; `evalkit agents edit` changes them |
 | Remote evaluator | `evalkit evaluators create <name> --workspace dev --endpoint … --kind score --api-key-env VAR` | admin or writer; `--kind gauge` for measurements; runs use the evaluators in the agent's workspace |
 | LLM provider | `evalkit llm-providers create <name> --base-url … [--api-type T] --api-key-env VAR` | admin only; `--api-type` is how the base URL is called, as a LiteLLM provider: `openai` (default, any OpenAI-compatible server), `litellm_proxy`, `anthropic`, `gemini`, `openrouter`, `azure`, …; a judge names a provider by its name. The server calls it for server runs, and for local and SDK runs that do not bring their own judge key |
 | Default judge | `evalkit judge-default set --provider <name> --model M [--effort E] [--max-tokens N] [--param key=value ...]` | admin only; `evalkit judge-default show` prints it. The model is the name as the provider knows it. Options left out are not sent. Use a reproducibility-tested model |
@@ -361,7 +361,7 @@ An agent whose trajectories come from spans is created with
 say where the answer comes from and which spans to leave out. The agent's
 `--trajectory-wait` (default 60 seconds) is how long a run waits for its
 session to settle, and `--provides key=true` sets capability flags evalkit
-cannot infer from spans.
+cannot infer from spans (`--provides user_input_tools=a,b` names tools).
 
 `settle_seconds` and `trajectory_wait_seconds` answer two different
 questions. `settle_seconds` is the server's rule for "this session is

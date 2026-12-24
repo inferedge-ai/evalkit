@@ -41,6 +41,7 @@ In the mapping shape, a top-level key starting with `x-` (for example `x-shared`
 | `fixtures` | list of strings | Keys from `fixtures.yaml` to attach as files. |
 | `expected` | mapping | Free-form ground truth, passed to custom evaluators. |
 | `evaluators` | mapping | Which evaluators score this case. See below. |
+| `conversation` | mapping | Makes the case a conversation: evalkit plays the user over several turns. See [Conversations](#conversations). |
 
 
 ## Input schema
@@ -57,9 +58,93 @@ A harness declares its own `input_schema` in `GET /capabilities` ([Harness API](
 {"type": "object", "required": ["turns"], "properties": {"turns": {"type": "array", "items": {"type": "string"}}}}
 ```
 
+## Conversations
+
+A case with a `conversation` block is a conversation: evalkit plays the user and the agent answers each user message in turn, in one session. The whole conversation is one run. SDK runs play every conversation case, unless the agent sets `provides.trajectory` to false. A harness agent plays them when its capabilities declare `accepts.conversation` and `provides.trajectory` and its trajectories don't come from traces, and it skips `golden` cases; any other agent skips conversation cases. The run's `conversation` holds the user messages evalkit sent; the agent's replies are in the run's trajectory.
+
+`input.question` is always the user's first message. `conversation.user.mode` says who plays the user after that:
+
+- `scripted`: evalkit sends `input.question`, then each message in `conversation.user.turns`, in order, and records each reply. `max_turns` caps the number of user messages, `input.question` included, and turns past it are not sent; `defaults.max_turns` sets it for every scripted, simulated or hybrid case of a suite that leaves it out.
+- `golden`: a fixed conversation in `conversation.history` comes first, alternating user and assistant turns and ending with an assistant turn. The agent answers `input.question` once, and only that reply is the agent's.
+- `simulated`: after `input.question`, an LLM plays the user from a hidden scenario until it is done or `max_turns` is reached. The scenario is `conversation.user.goal` (required: what the user wants), `persona` (who they are and how they talk), `known` (facts they give when asked, keyed by a snake_case name, at most one new fact per message; a fact `input.question` or a scripted turn already states is not new), `unknown` (things they answer "I don't know" to), `constraints` (rules they hold to) and `difficulty` (`cooperative`, `normal` or `hard`: how terse they are and how much they push back). `conversation.success_condition` says when the conversation is over from the user's side.
+- `hybrid`: like `simulated`, but evalkit first sends `input.question` and each message in `conversation.user.turns`, and the LLM takes over after them.
+
+`simulated` and `hybrid` cases need `max_turns`, on the case or from `defaults.max_turns`; in a `hybrid` case it must be larger than the scripted messages, `input.question` included, so the simulated user gets at least one turn. The scenario fields and `success_condition` are refused in `scripted` and `golden` cases. Without `success_condition` the simulated user has no stated end point, so runs can go on to `max_turns`; `evalkit lint` warns `W-SIM-NO-STOP`.
+
+A judge can end a conversation early, after any agent reply that is not the last one the case can get. It checks only what the case asks for:
+
+- `success_condition` (`simulated` and `hybrid`): the judge ends the conversation with `ended_by` `goal_met` once every part of it has happened. If the case tests how the agent answers something the user says, name that in the condition ("the user has disputed the figure and the agent has answered with a source"), or the conversation can end before the user says it.
+- `stop_on_stuck: true` (`scripted`, `simulated`, `hybrid`): the judge ends it with `ended_by` `agent_stuck` when the agent's last reply failed the user message it answered: it refused, ignored or misread it, or contradicted the conversation. A fair clarifying question is not stuck. Leave it off for cases that test how the agent recovers from a mistake.
+- `expect`: what the agent's reply to scripted user message N must do, keyed by N (1 is `input.question`). A `simulated` case scripts only message 1, so it takes only key 1. The judge checks the reply to message N only, and a reply that does not do it ends the conversation with `ended_by` `agent_stuck`. A key past the last scripted message, or past `max_turns`, is refused. The reply to the last message sent is never checked, since nothing would follow it; `evalkit lint` warns `W-CONVERSATION-EXPECT-LAST-TURN` when every key is on it.
+
+An early end is a result about the agent: the run stays `completed`, is scored like any other, and `conversation.reason` in the stored run holds the judge's one-sentence reason. These checks call the experiment's judge with its own settings; a dataset with such cases needs a judge, as simulated cases do. `golden` cases refuse `stop_on_stuck` and `expect`.
+
+When evalkit's own judge fails while it plays the user ("simulated user failed: …", `ended_by` `simulator_error`) or checks a turn ("stop judge failed: …", `ended_by` `stop_judge_error`), the run is invalid: it is stored as `cancelled` and its `invalid_reason` says what failed. The failure is in the measuring, not in the agent, so an invalid run is neither scored nor counted as errored. `evalkit run … --resume <id>` runs it again.
+
+```yaml
+- id: refund-scripted
+  input:
+    question: "Hi, my order arrived broken."
+  conversation:
+    user:
+      mode: scripted
+      turns: ["It is order 123.", "Thanks, that's all."]
+    max_turns: 3
+    stop_on_stuck: true
+    expect:
+      2: "The agent finds order 123 and offers a refund or a replacement."
+  evaluators:
+    trajectory:
+      trajectory_rubrics:
+        rubrics: ["Offers a refund or a replacement for order 123."]
+
+- id: refund-golden
+  input:
+    question: "Can I get my money back instead?"
+  conversation:
+    user: {mode: golden}
+    history:
+      - {role: user, content: "Hi, my order 123 arrived broken."}
+      - {role: assistant, content: "Sorry about that. I can send a replacement."}
+
+- id: refund-simulated
+  input:
+    question: "Hi, my order arrived broken."
+  conversation:
+    user:
+      mode: simulated
+      persona: "A busy shop owner who writes short messages."
+      goal: "Get a refund, not a replacement, for the broken order."
+      known: {order_number: "123"}
+      unknown: ["the courier's name"]
+      difficulty: hard
+    max_turns: 6
+    success_condition: "The agent confirms a refund for order 123."
+  evaluators:
+    conversation:
+      simulator_fidelity: {}
+```
+
+The evaluators are the same as for any other case. `answer_rubrics` and `presentation_judge` read everything the agent showed the user in every turn, without `history`; the ones under `evaluators.trajectory` read the trajectory of the whole conversation.
+
+`answer_rubrics` grades a conversation on all of it, not on its best message. A fact is `incorrect` when the agent gives the right value once and a different one elsewhere, or corrects a wrong value only after the user questioned it. A value only the user stated does not count. A rubric about something the user never asked is `not_exercised` and left out of the score, and one rubric that is not met fails the run: `answer_rubric_score` is then capped at 0.79. In `presentation_judge`, a property must hold in every reply it applies to.
+
+`trajectory_rubrics` grades a conversation turn by turn:
+
+- One unmet rubric fails the run. The score is 1 when every rubric is met; otherwise it is the share met, capped at 0.79, so a failed run still shows how close it was.
+- A rubric about how to react to something is checked on every occasion it came up, and one bad reaction breaks it.
+- A rubric about something that never came up (`not_exercised`) is left out of the score. When no rubric came up, the run is `not_tested`: it gets no score, and it counts as neither passed nor failed.
+- `success_condition` and each `expect` entry are graded as rubrics too. `evalkit lint` warns (`W-CONVERSATION-GOAL-UNSCORED`) when a case has one and no `trajectory_rubrics`.
+- Every verdict says where: a turn, a step, or both.
+- It needs the run's trajectory: without one it reports an error and gives no score.
+- When the steps of some turns were not recorded, a rubric about work in those turns is `not_shown` and left out of the score. When that is the `success_condition`, the run is `not_tested`.
+- A conversation over 400,000 characters is read with tools, one turn at a time, which needs a judge that supports tool calling.
+
+A suite's `defaults.max_response_time` is not applied to conversation cases, and `evalkit lint` refuses `max_response_time` on one: it caps a single run, and a conversation is several replies.
+
 ## Evaluators
 
-Evaluators sit under `evaluators.output`, `evaluators.trajectory` or `evaluators.custom`. The scorecard groups their scores into buckets, but the bucket names are not YAML keys:
+Evaluators sit under `evaluators.output`, `evaluators.trajectory`, `evaluators.conversation` or `evaluators.custom`. The scorecard groups their scores into buckets, but the bucket names are not YAML keys:
 
 | Scorecard bucket | YAML key |
 | -- | -- |
@@ -68,6 +153,7 @@ Evaluators sit under `evaluators.output`, `evaluators.trajectory` or `evaluators
 | efficiency | `evaluators.output.max_response_time` |
 | trajectory | `evaluators.trajectory.trajectory_rubrics`, `evaluators.trajectory.tool_trajectory_match`, `evaluators.trajectory.required_tools_called` |
 | custom | `evaluators.custom.<name>` |
+| none | `evaluators.conversation.simulator_fidelity`, `evaluators.conversation.claim_grounding` |
 
 ### answer_rubrics
 
@@ -115,7 +201,7 @@ evaluators:
 
 ### trajectory_rubrics
 
-Checkpoints the trajectory must show, one sentence each. Order is not graded.
+Checkpoints the trajectory must show, one sentence each. Order is not graded. The score is the share satisfied; a [conversation](#conversations) is graded more strictly.
 
 ```yaml
 evaluators:
@@ -128,7 +214,7 @@ evaluators:
 
 ### tool_trajectory_match
 
-Expected tool calls, matched by name and args. Tool names must match the trajectory exactly. The score is the share of expected calls found; `ordered: true` also requires them in this order.
+Expected tool calls, matched by name and args. Tool names must match the trajectory exactly. The score is the share of expected calls found; `ordered: true` also requires them in this order. In a conversation, a call that returned an error does not count.
 
 ```yaml
 evaluators:
@@ -145,7 +231,7 @@ evaluators:
 
 ### required_tools_called
 
-Tools the agent must call at least once. The score is the share called.
+Tools the agent must call at least once. The score is the share called. In a conversation, a call that returned an error does not count.
 
 ```yaml
 evaluators:
@@ -153,6 +239,45 @@ evaluators:
     required_tools_called:
       tools: [get_financials, search_filings]
 ```
+
+### simulator_fidelity
+
+For `simulated` and `hybrid` cases: checks that evalkit's simulated user kept to its scenario, so that a low score means the agent failed and not the test. It takes no settings.
+
+```yaml
+evaluators:
+  conversation:
+    simulator_fidelity: {}
+```
+
+The judge reads the scenario and the conversation and gives a verdict on five checks of the simulated user's messages: `persona` (it stays the person described), `goal_leak` (it never pastes its goal or `success_condition` and never mentions being a test), `role` (it never acts as the assistant), `constraints` (it holds every constraint) and `disclosure` (it states only facts from `known`, one new fact at a time, and never invents any). When the simulated user ended the conversation itself, a sixth check, `finish`, asks whether it left with part of its goal never brought up. The scripted messages of a `hybrid` case are shown to the judge but never judged. A lapse the assistant asked for, for example by asking the user to play the assistant, counts as held. The score is the number of checks held divided by the number asked, five or six; the explanation gives each check a verdict, `held`, `lapse` or `induced` (a lapse the assistant asked for), with the turn and words of any lapse.
+
+The score is in no bucket: it never moves a case's overall score and never makes a case failing. A run scored below 1.0 is flagged: its evaluation is labelled `flag`, the scorecard counts it in `flagged_runs`, and `evalkit run`'s summary and the experiment page say how many conversations were flagged. Their scores are kept; read the flagged conversations before trusting them. A case that is not simulated, or a run that recorded no conversation, gets a `simulator_fidelity` evaluation labelled `skip`. `evalkit lint` warns (`W-SIM-NO-FIDELITY`) on a simulated case without it.
+
+### claim_grounding
+
+For conversation cases: checks the figures and links the agent gave the user against what it had been told by then, in tool results and user messages. It catches a false figure or a wrong source that no rubric mentions. It takes no settings.
+
+```yaml
+evaluators:
+  conversation:
+    claim_grounding: {}
+```
+
+One judge call per turn lists every figure (an amount, a count, a date, an id) and every source the agent credited in that turn, and gives each a verdict. It reads the turn's own tool results, and those of earlier turns cut to 2,000 characters each:
+
+- `grounded`: a tool result or the user gave it, or it follows from what they gave by simple steps such as a sum or rounding. For a link, what that source returned contains the statement credited to it.
+- `contradicted`: what was given says otherwise, or the statement came from another source than the one linked.
+- `unsupported`: nothing given confirms it or leads to it.
+- `general`: it needs no source from the conversation, such as common knowledge or the agent's own suggestion.
+
+evalkit checks that the agent's words and the judge's evidence are really there and asks again once when they are not. A `contradicted` claim with at least one real quote keeps it and loses the others. When a result of an earlier turn was cut and a claim is `contradicted`, `unsupported` or undecided, another call reads the conversation with those results in full and decides these claims again. When that call misquotes its evidence or leaves a claim out, evalkit asks again once for only those claims; one that still has no usable answer is not checked. A turn with a serious claim then gets a second look, a judge call for only those claims. Serious claims are the `contradicted` ones, and the `unsupported` ones whose number or link address appears nowhere in the tool calls, results and messages up to that turn. Those the second look confirms are marked `flagged: true`.
+
+Each call reads the conversation up to its turn, so the cost depends on its length and on how many turns need another call. With one 15,000-character tool result per turn, the calls send about 0.3 million characters for 10 turns and 0.8 million for 20 when every claim is settled at once, and about 0.8 and 2.3 million when one turn in five needs a full read and a second look. One call never reads more than 390,000 characters: past that, more tool results are cut to 2,000. One run sends at most 3 million characters, not counting a call repeated because its answer was not valid JSON. The first calls may use 2 million of them, in the order of the turns; the turns after that are left out. A claim there is no room to read again or confirm is not checked.
+
+A claim that could not be decided gets no verdict and does not count in the score, for example because the part of a long result that would say is cut, or because its full read or second look failed. `not_checked` says how many there were and `claims_not_checked` lists them. A turn whose judge call failed, that is too long, that is past the limit for the run, or whose steps were not recorded is left out (`turns_not_checked`).
+
+The score is the number of grounded claims divided by the claims that are grounded, contradicted or unsupported. It is in no bucket: it never moves a case's overall score and never makes a case failing. A run with a flagged claim is labelled `flag`, the scorecard counts it in `ungrounded_runs`, and `evalkit run`'s summary and the experiment page say how many conversations had one. A run with no such claim but with a turn left out, or with one whose full read or second look failed, is labelled `incomplete`, never `pass`. A run without a conversation, a trajectory or a figure to check is labelled `skip`.
 
 ### custom
 

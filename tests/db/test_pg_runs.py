@@ -4,15 +4,17 @@ import pytest
 from sqlalchemy import select
 
 from evalkit.contracts.enums import EvaluationSource, EvaluatorKind, RunKind, RunStatus
-from evalkit.db.experiments import create_experiment
+from evalkit.db.experiments import create_experiment, has_pending_runs
 from evalkit.db.models import AgentRun, Evaluation, Experiment, ExperimentRun
 from evalkit.db.runs import (
+    harness_run_id_used,
     insert_agent_run,
     list_agent_runs,
     pending_runs,
     publish_agent_run_evaluations,
     publish_evaluations,
     record_run,
+    run_details,
     runs_to_score,
 )
 from evalkit.store.base import AgentRunRecord, CaseRep, Conflict, EvaluationRow, InvalidRun
@@ -120,6 +122,29 @@ async def test_pending_runs_after_one_completed_and_one_failed(session_factory, 
         CaseRep(case_id="q-2", repetition=1),
         CaseRep(case_id="q-2", repetition=2),
     ]
+
+
+async def test_an_invalid_run_is_pending_and_replaced_on_resume(session_factory, exp_id):
+    invalid = attempt("h1", RunStatus.CANCELLED)
+    reason = "simulated user failed: down"
+    talk = {"turns": 1}
+    async with session_factory() as s:
+        first = await record_run(
+            s, exp_id, "q-1", 1, invalid, None, invalid_reason=reason, conversation=talk
+        )
+        [stored] = await run_details(s, exp_id)
+        for n, (case_id, rep) in enumerate([("q-1", 2), ("q-2", 1), ("q-2", 2)]):
+            done = attempt(f"done-{n}", RunStatus.COMPLETED)
+            await record_run(s, exp_id, case_id, rep, done, None)
+        pending = await pending_runs(s, exp_id)
+        left = await has_pending_runs(s, exp_id)
+        retry = await record_run(s, exp_id, "q-1", 1, attempt("h2", RunStatus.COMPLETED), None)
+        replaced = (await run_details(s, exp_id))[0]
+        await s.commit()
+    assert (stored.invalid_reason, stored.conversation) == (reason, talk)
+    assert (replaced.invalid_reason, replaced.conversation) == (None, None)
+    assert (pending, left) == ([CaseRep(case_id="q-1", repetition=1)], True)
+    assert retry.experiment_run_id == first.experiment_run_id
 
 
 async def test_runs_to_score_skips_errored_runs_and_lists_done(session_factory, exp_id):
@@ -261,6 +286,20 @@ async def test_eval_run_takes_over_a_session_stored_as_an_app_run(session_factor
         row = await s.get(AgentRun, ref.agent_run_id)
         assert (ref.agent_run_id, row.kind) == (app_id, "eval")
         assert await _evaluations(s, ref.experiment_run_id) == {}
+
+
+async def test_only_eval_runs_hold_a_run_or_session_id(session_factory, exp_id):
+    async with session_factory() as s:
+        agent_id = await _agent_id(s, exp_id)
+        turn = attempt("turn-1", RunStatus.COMPLETED).model_copy(update={"session_id": "chat"})
+        await insert_agent_run(s, agent_id, turn, RunKind.APP)
+        assert await harness_run_id_used(s, exp_id, "turn-1") is None
+        assert await harness_run_id_used(s, exp_id, "chat") is None
+        last = attempt("turn-2", RunStatus.COMPLETED).model_copy(update={"session_id": "chat"})
+        ref = await record_run(s, exp_id, "q-1", 1, last, None)
+        used = await harness_run_id_used(s, exp_id, "chat")
+        assert used is not None and f"agent run {ref.agent_run_id} in experiment" in used
+        assert await harness_run_id_used(s, exp_id, "turn-1") is None
 
 
 async def test_an_app_run_is_stored_once(session_factory, exp_id):

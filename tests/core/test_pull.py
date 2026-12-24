@@ -2,10 +2,12 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from evalkit.contracts.enums import EvaluationSource, EvaluatorKind, RunStatus
+from evalkit.contracts.harness import RunList, RunListItem, RunListParams
 from evalkit.core.pull import (
     RunBundle,
     bundle_files,
     index_row,
+    list_harness_runs,
     merge_index,
     run_body,
     safe_dir,
@@ -117,3 +119,65 @@ def test_run_body_prefers_the_record_start_time():
 
 def test_run_body_without_record_or_listing_time_has_null_started_at():
     assert run_body("app-1", "app", None, None, created_at=None)["started_at"] is None
+
+
+class ListingHarness:
+    def __init__(self, runs: list[RunListItem]) -> None:
+        self.runs = runs
+
+    async def list_runs(self, params: RunListParams) -> RunList:
+        return RunList(runs=self.runs, total=len(self.runs))
+
+
+async def test_an_excluded_run_hides_the_older_runs_of_its_session():
+    harness = ListingHarness(
+        [
+            RunListItem(run_id="t2", session_id="conv-1"),
+            RunListItem(run_id="a1", session_id="chat-2"),
+            RunListItem(run_id="t1", session_id="conv-1"),
+        ]
+    )
+
+    async def exclude(items: list[RunListItem]) -> set[str]:
+        return {"t2"}
+
+    listed = await list_harness_runs(harness, wanted=10, exclude=exclude)
+    assert [run.run_id for run in listed.runs] == ["a1"]
+
+
+async def test_exclude_is_given_the_listed_runs():
+    harness = ListingHarness(
+        [RunListItem(run_id="t1", session_id="conv-1"), RunListItem(run_id="b1")]
+    )
+    seen: list[RunListItem] = []
+
+    async def exclude(items: list[RunListItem]) -> set[str]:
+        seen.extend(items)
+        return set()
+
+    listed = await list_harness_runs(harness, wanted=10, exclude=exclude)
+    assert [(item.run_id, item.session_id) for item in seen] == [("t1", "conv-1"), ("b1", None)]
+    assert [run.run_id for run in listed.runs] == ["t1", "b1"]
+
+
+def test_a_conversation_run_pulls_its_record_and_invalid_reason():
+    bundle = eval_bundle()
+    assert "runs/r_1/conversation.json" not in bundle_files(bundle)
+    assert index_row(bundle)["invalid_reason"] is None
+    assert bundle.eval is not None
+    context = bundle.eval.model_copy(
+        update={"conversation": {"turns": 2}, "invalid_reason": "simulated user failed: down"}
+    )
+    chat = bundle.model_copy(update={"eval": context})
+    assert json.loads(bundle_files(chat)["runs/r_1/conversation.json"]) == {"turns": 2}
+    assert index_row(chat)["invalid_reason"] == "simulated user failed: down"
+
+
+def test_case_json_carries_the_conversation():
+    bundle = eval_bundle()
+    assert json.loads(bundle_files(bundle)["runs/r_1/case.json"])["conversation"] is None
+    assert bundle.eval is not None
+    spec = {"user": {"mode": "scripted", "turns": ["x"]}}
+    case = bundle.eval.case.model_copy(update={"conversation": spec})
+    chat = bundle.model_copy(update={"eval": bundle.eval.model_copy(update={"case": case})})
+    assert json.loads(bundle_files(chat)["runs/r_1/case.json"])["conversation"] == spec

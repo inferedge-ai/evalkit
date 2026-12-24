@@ -31,6 +31,7 @@ if __name__ == "__main__":
 | Parameter  | Value                                                                 |
 | ---------- | --------------------------------------------------------------------- |
 | `input`    | the case input, verbatim, minus `files`                               |
+| `messages` | the conversation so far, as `{"role", "content"}` dicts (see [Conversations](#conversations)); on any other case, `[{"role": "user", "content": <input.question>}]`, or `[]` when the input has no `question` string |
 | `files`    | `list[Fixture]`, the case's fixture files, downloaded before the call |
 | `model`    | the `model` argument of `run_experiment`, or `None`                   |
 | `metadata` | a dict with the keys below                                            |
@@ -48,20 +49,37 @@ A `Fixture` has:
 - `case_id`: the case.
 - `repetition`: 1 for the first repetition, 2 for the second, and so on.
 - `tags`: the case's tags.
+- `turn`: on a conversation case only, which user message this call answers: 1 for `input.question`, 2 for the next, and so on.
 
 `model` is the only way `run_experiment(model=...)` reaches your agent. The experiment records the requested model either way, so a task without a `model` parameter would silently run the agent's default; `run_experiment` prints a warning before the first call when that happens.
 
-A task with exactly one parameter whose name is not in the table (`def task(q)`) receives the input. Return a `str` (the answer), a `dict` (the structured output) or a `RunResult`:
+A task with exactly one parameter whose name is not in the table (`def task(q)`) receives the input. `def task(messages)` receives the messages, not the input. Return a `str` (the answer), a `dict` (the structured output) or a `RunResult`:
 
 ```python
 from evalkit.sdk import RunResult
 
 RunResult(answer="…", output={"citations": []}, model="gpt-5",
           session_id="…",          # override the session the SDK polls
-          trajectory={...})        # push an ATIF document instead of tracing
+          trajectory={...},        # push an ATIF document instead of tracing
+          ended=False)             # conversation cases: True ends the conversation
 ```
 
 A task that raises records the run as `failed` with the exception and the experiment continues.
+
+## Conversations
+
+A case with a `conversation` block (see [Case schema](case-schema.md#conversations)) is one run in one session, over several turns. `run_experiment` plays the user and calls the task once per user message:
+
+- `messages` holds the whole conversation so far, the new user message last. In `scripted` mode the first call gets `[{"role": "user", "content": <input.question>}]`, the second gets that, the task's answer and the next scripted turn, and so on. In `golden` mode the task is called once, with the case's `history` and then `input.question`.
+- `input` is the same case input on every call, so the task can read its configuration from it.
+- `metadata["session_id"]` is the same on every call: pass it to your agent as its conversation id. Each call has its own `evalkit.run` span, with the shared `session.id` and `evalkit.turn`.
+- Each answer becomes the next assistant message. An output with no answer becomes its JSON text.
+
+The conversation ends after the last scripted turn, after `max_turns` user messages, when a call returns `RunResult(ended=True)`, or when a call fails (it raises, or returns no answer and no output): the run is then `failed` with the error of that turn, for example `turn 2: RuntimeError: agent down`.
+
+A task that returns its own `RunResult(session_id=...)` must return the same one on every call; otherwise the run fails. A trajectory pushed on every call must hold only that call's steps: evalkit joins them into one. When only some calls push one, evalkit reads the session's spans instead; if there are none, the run keeps the pushed ones as a `partial` trajectory. If your agent's trajectory holds the whole session each time, declare it with `--provides session_trajectory=true` (see [Capabilities](#capabilities)): the run then keeps the last one pushed, and is `partial` when it holds fewer user messages than completed turns, or no agent step for one of them. A task that pushes none has its trajectory read from the session's spans. When no trajectory can be read, the run stores the user messages and the replies as its trajectory, with status `unavailable`: `trajectory_rubrics` then reports an error, and evaluators that read only the messages still score it. The run's `conversation` field holds the user messages, the number of turns, why it ended (`ended_by`) and each call's `evalkit.run` span id.
+
+A dataset with conversation cases needs a task with a `messages` parameter: without one, `run_experiment` raises `TypeError` before it creates the experiment.
 
 ## An agent in another process
 
@@ -78,7 +96,7 @@ The SDK stamps `session.id` and the `evalkit.*` attributes only on spans made in
       return httpx2.post(AGENT_URL, json=input, headers=headers).json()["answer"]
   ```
 
-- **Return the agent's session.** The agent puts its own session id on its root span as `session.id`, and the task returns it. Use this when the trace context cannot reach the agent, for example through a queue. The SDK moves its `evalkit.run` span into that session, so no empty session is left behind, and the trajectory is built from the agent's trace.
+- **Return the agent's session.** The agent puts its own session id on its root span as `session.id`, and the task returns it. Use this when the trace context cannot reach the agent, for example through a queue. The SDK moves its `evalkit.run` span into that session, so no empty session is left behind, and the trajectory is built from the agent's trace. On a conversation case, call `tracing.register` in the task's process too: each `evalkit.run` span tells the server when a turn ended, and without them the last turn's spans can be missed when they arrive late.
 
   ```python
   def task(input: dict) -> RunResult:
@@ -176,7 +194,7 @@ A judge sets `provider` or `base_url`, never both. `tool_trajectory_match`, `req
 
 ## Capabilities
 
-A code-driven agent has no `GET /capabilities`, so evalkit writes its capabilities onto each experiment itself: `trajectory`, `tool_calls`, `token_usage` and `run_listing` are true; `thinking`, `artifacts` and `workspace` are false. Evaluators gated on a capability skip when it is false. evalkit does not read capabilities from the spans. Set `provides` on the agent (`evalkit agents create --provides`, or `evalkit agents edit`) to declare what it really does, for example `thinking: true` when its spans carry the model's reasoning. Declare only what works: a false `true` produces failing scores blamed on the agent.
+A code-driven agent has no `GET /capabilities`, so evalkit writes its capabilities onto each experiment itself: `trajectory`, `tool_calls`, `token_usage` and `run_listing` are true; `thinking`, `artifacts` and `workspace` are false. Evaluators gated on a capability skip when it is false. evalkit does not read capabilities from the spans. Set `provides` on the agent (`evalkit agents create --provides`, or `evalkit agents edit`) to declare what it really does, for example `thinking: true` when its spans carry the model's reasoning, or `--provides user_input_tools=ask_person` for a tool through which the agent asks the user (see [Conversations](harness-api.md#conversations)). Declare only what works: a false `true` produces failing scores blamed on the agent.
 
 The agent's input schema is the default (a required string `question`) unless you set one with `evalkit agents create --input-schema` or `evalkit agents edit --input-schema`. Every case input must pass it, in a dry run too; see [Input schema](case-schema.md#input-schema).
 

@@ -139,6 +139,7 @@ def _steps(
     llms: list[EsfSpan],
     outcomes: list[EsfSpan],
     refs: dict[str, list[SubagentTrajectoryRef]],
+    unfinished: set[str],
 ) -> tuple[list[Step], list[EsfSpan]]:
     steps: list[Step] = []
     agent_steps: list[Step] = []
@@ -186,6 +187,8 @@ def _steps(
             ),
             tool_calls=tool_calls or None,
         )
+        if call.ended_at is not None and call.span_id not in unfinished:
+            step = step.model_copy(update={"extra": {"ended_at": call.ended_at.isoformat()}})
         steps.append(step)
         agent_steps.append(step)
     placed, unplaced = _place(agent_steps, outcomes, llms)
@@ -300,6 +303,7 @@ def to_atif(
     incomplete_ended_at: datetime | None = None,
 ) -> Trajectory:
     kept = [s for s in spans if not s.excluded]
+    unfinished = {s.span_id for s in kept if s.ended_at is None}
     incomplete = sum(1 for s in kept if s.ended_at is None)
     if incomplete_ended_at is not None:
         kept = [
@@ -321,7 +325,7 @@ def to_atif(
         refs.setdefault(spawner.span_id, []).append(ref)
         if spawner is n:
             outcomes.append(n)
-    steps, unplaced = _steps(_main_llms(main), outcomes, refs)
+    steps, unplaced = _steps(_main_llms(main), outcomes, refs, unfinished)
     rule = mapping.answer if mapping is not None else "root"
     answer = _answer_of(split.answer_root, kept, rule)
     if answer and (not steps or steps[-1].tool_calls):

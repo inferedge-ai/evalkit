@@ -21,6 +21,7 @@ from evalkit.contracts.cases import (
     is_case_yaml,
     load_cases_from_yaml,
 )
+from evalkit.contracts.conversation import turn_limit_problem
 from evalkit.contracts.enums import DatasetKind, SyncSource
 from evalkit.core.access import WorkspaceRef
 from evalkit.core.dataset_readme import (
@@ -139,6 +140,15 @@ def case_files(case: Case, entries: dict[str, FixtureEntry]) -> list[CaseFile]:
     ]
 
 
+def turn_limit_findings(cases: list[Case]) -> list[Finding]:
+    return [
+        Finding(severity="error", code="E-SCHEMA", case_id=case.id, message=problem)
+        for case in cases
+        if case.conversation is not None
+        and (problem := turn_limit_problem(case.conversation)) is not None
+    ]
+
+
 async def missing_blobs(
     catalog: CaseCatalog, cases: list[Case], entries: dict[str, FixtureEntry]
 ) -> list[Finding]:
@@ -186,6 +196,11 @@ def incoming_case(
         path_tags=[tag for tag in dict.fromkeys(extra_tags) if tag not in case.tags],
         source=source,
         files=files,
+        conversation=(
+            case.conversation.model_dump(mode="json", exclude_defaults=True)
+            if case.conversation is not None
+            else None
+        ),
     )
 
 
@@ -210,7 +225,7 @@ async def import_cases(
 ) -> ImportReport:
     cases = [case for case, _ in sourced_cases]
     entries = entries or {}
-    findings = list(findings)
+    findings = [*findings, *turn_limit_findings(cases)]
     findings.extend(
         lint_cases(
             cases,

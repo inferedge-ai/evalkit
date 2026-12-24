@@ -7,12 +7,13 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from evalkit.contracts.enums import DatasetKind, SyncSource
+from evalkit.contracts.settings import SimulatorSettings
 from evalkit.db.workspaces import WorkspaceStore
 from evalkit.store.base import IncomingOverlay
-from tests.fake_agents import reference_mapping
+from tests.fake_agents import JUDGE_URL, reference_mapping
 from tests.fake_harness import FakeHarness
 from tests.identity import seed_agent
-from tests.native import login_as, seed_env, serve
+from tests.native import login_as, seed_env, serve, simulated_case, sync_cases
 
 CAPS = FakeHarness().capabilities
 HOLDER = "cli:admin@laptop:1"
@@ -74,6 +75,7 @@ async def test_workspace_agent_creates_record_without_running(api):
         "evaluated": 0,
         "errored": 0,
         "partly_errored": 0,
+        "invalid_runs": 0,
     }
     assert summary["can_change"] is True and summary["server_may_drive"] is False
     agents = {a["slug"]: a for a in (await client.get("/api/agents")).json()}
@@ -426,3 +428,59 @@ async def test_runs_the_cli_scores_refuse_evaluation_concurrency(api):
     resp = await create(client, evaluation_concurrency=2)
     assert resp.status_code == 400
     assert "pass it there" in resp.json()["detail"]
+
+
+CHAT_CAPS = {**CAPS, "accepts": {**CAPS["accepts"], "conversation": True}}
+
+
+async def create_chat(client, env, **extra):
+    await sync_cases(env, [simulated_case()], dataset="chat")
+    return await create(client, dataset="chat@canonical", capabilities=CHAT_CAPS, **extra)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"judge": {"provider": "judge", "model": "judge-model"}}, {}],
+    ids=["provider", "default"],
+)
+async def test_create_experiment_simulated_local_without_own_judge_400(api, extra):
+    client, env = api
+    resp = await create_chat(client, env, simulator={"model": "user-model"}, **extra)
+    assert resp.status_code == 400
+    assert "judge" in resp.json()["detail"]
+
+
+async def test_create_experiment_simulated_local_own_judge_stores_simulator(api):
+    client, env = api
+    resp = await create_chat(
+        client,
+        env,
+        judge={"base_url": JUDGE_URL, "model": "judge-model"},
+        simulator={"model": "user-model", "temperature": 0.3, "seed": 7},
+    )
+    assert resp.status_code == 200, resp.text
+    exp = await env.experiment(resp.json()["id"])
+    assert exp.config.simulator == SimulatorSettings(model="user-model", temperature=0.3, seed=7)
+
+
+async def test_create_experiment_simulator_model_name_is_checked(api):
+    client, env = api
+    resp = await create_chat(
+        client,
+        env,
+        judge={"base_url": JUDGE_URL, "model": "judge-model"},
+        simulator={"model": "bad model"},
+    )
+    assert resp.status_code == 400
+    assert "has a space" in resp.json()["detail"]
+
+
+async def test_create_experiment_simulator_rejects_unknown_field(api):
+    client, env = api
+    resp = await create_chat(
+        client,
+        env,
+        judge={"base_url": JUDGE_URL, "model": "judge-model"},
+        simulator={"model": "user-model", "top_p": 0.9},
+    )
+    assert resp.status_code == 422

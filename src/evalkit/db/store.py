@@ -101,10 +101,22 @@ class PgStore:
         repetition: int,
         run: AgentRunRecord,
         *,
+        invalid_reason: str | None = None,
+        conversation: dict | None = None,
         holder: str | None = None,
     ) -> RunRef:
         async with self._session() as s:
-            ref = await runs.record_run(s, exp_id, case_id, repetition, run, None, holder=holder)
+            ref = await runs.record_run(
+                s,
+                exp_id,
+                case_id,
+                repetition,
+                run,
+                None,
+                invalid_reason=invalid_reason,
+                conversation=conversation,
+                holder=holder,
+            )
             await s.commit()
             return ref
 

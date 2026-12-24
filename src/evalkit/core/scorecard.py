@@ -18,7 +18,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from evalkit.store.base import AggregateRows
+from evalkit.core.reliability import PASS_THRESHOLD, CaseRuns, Reliability, reliability
+from evalkit.store.base import AggregateRows, RunOutcome
 
 GAUGE_PREFIX = "gauge_"
 
@@ -35,6 +36,14 @@ ANSWER_RUBRIC_ORDER: tuple[str, ...] = (
 ANSWER_RUBRIC_DIAGNOSTICS = frozenset(ANSWER_RUBRIC_ORDER) - {"answer_rubric_score"}
 
 EXCLUDED_FROM_BUCKETS = ANSWER_RUBRIC_DIAGNOSTICS
+
+SIMULATOR_FIDELITY = "simulator_fidelity"
+FIDELITY_FLAG_BELOW = 1.0
+CLAIM_GROUNDING = "claim_grounding"
+FLAG_LABEL = "flag"
+NOT_AGENT_SCORES = frozenset({SIMULATOR_FIDELITY, CLAIM_GROUNDING})
+NOT_TESTED = "not_tested"
+TRAJECTORY_RUBRIC_SCORE = "trajectory_rubric_score"
 
 BUCKET_ORDER: tuple[str, ...] = (
     "content",
@@ -105,6 +114,10 @@ class CaseRow(BaseModel):
     errors: dict[str, str] = Field(default_factory=dict)
     run_errors: list[str] = Field(default_factory=list)
     errored_runs: int = 0
+    invalid_runs: int = 0
+    flagged_runs: int = 0
+    ungrounded_runs: int = 0
+    not_tested_runs: int = 0
     repetitions: int = 1
     overall: float | None = None
     baseline_overall: float | None = None
@@ -139,9 +152,15 @@ class Report(BaseModel):
     selected_cases: int = 0
     errored_cases: int = 0
     partly_errored_cases: int = 0
+    invalid_runs: int = 0
+    total_runs: int = 0
+    flagged_runs: int = 0
+    ungrounded_runs: int = 0
+    not_tested_runs: int = 0
     gauges: list[GaugeStat]
     evaluator_columns: list[str]
     baseline_id: str | None = None
+    reliability: Reliability | None = None
 
 
 def _mean(values: list[float]) -> float | None:
@@ -167,14 +186,59 @@ def _aggregate_rows(agg: AggregateRows) -> dict[str, CaseRow]:
         rows[case_id].run_errors.append(error)
     for case_id, count in agg.errored_runs.items():
         rows[case_id].errored_runs = count
+    for case_id, count in agg.invalid_runs.items():
+        rows[case_id].invalid_runs = count
+    for case_id, count in agg.flagged_runs.items():
+        rows[case_id].flagged_runs = count
+    for case_id, count in agg.ungrounded_runs.items():
+        rows[case_id].ungrounded_runs = count
+    for outcome in agg.run_outcomes:
+        if _untested(outcome):
+            rows[outcome.case_id].not_tested_runs += 1
     for case_id, row in rows.items():
         row.overall = _mean(bucketed.get(case_id, []))
     return rows
 
 
+def _all_passed(outcome: RunOutcome) -> bool:
+    return all(v >= PASS_THRESHOLD for v in outcome.bucketed_scores)
+
+
+def _untested(outcome: RunOutcome) -> bool:
+    return outcome.not_tested and not outcome.errored and _all_passed(outcome)
+
+
+def _counted(outcome: RunOutcome) -> bool:
+    if outcome.invalid or not outcome.finished:
+        return False
+    if _untested(outcome) or (outcome.flagged and not outcome.errored):
+        return False
+    return outcome.errored or (outcome.evaluator_errors == 0 and bool(outcome.bucketed_scores))
+
+
+def _case_runs(outcomes: list[RunOutcome]) -> CaseRuns:
+    return CaseRuns(
+        passed=tuple(not o.errored and _all_passed(o) for o in outcomes),
+        scores=tuple(
+            sum(o.bucketed_scores) / len(o.bucketed_scores) for o in outcomes if not o.errored
+        ),
+    )
+
+
+def run_reliability(agg: AggregateRows) -> Reliability | None:
+    if agg.experiment.repetitions < 2:
+        return None
+    by_case: dict[str, list[RunOutcome]] = {}
+    for outcome in agg.run_outcomes:
+        runs = by_case.setdefault(outcome.case_id, [])
+        if _counted(outcome):
+            runs.append(outcome)
+    return reliability([_case_runs(runs) for _, runs in sorted(by_case.items())])
+
+
 def assemble_report(agg: AggregateRows, baseline: AggregateRows | None = None) -> Report:
     exp = agg.experiment
-    return _report(
+    report = _report(
         Report(
             experiment_id=str(exp.id),
             name=f"#{exp.number}",
@@ -197,6 +261,7 @@ def assemble_report(agg: AggregateRows, baseline: AggregateRows | None = None) -
         {name: bucket for _, name, _, _, bucket in agg.case_scores},
         None if baseline is None else (str(baseline.experiment.id), _aggregate_rows(baseline)),
     )
+    return report.model_copy(update={"reliability": run_reliability(agg)})
 
 
 def _report(
@@ -265,7 +330,10 @@ def _report(
             )
         )
 
-    kinds = [classify_errored(row.errored_runs, row.repetitions) for row in rows.values()]
+    kinds = [
+        classify_errored(row.errored_runs, row.repetitions - row.invalid_runs)
+        for row in rows.values()
+    ]
 
     baseline_id = None
     if baseline is not None:
@@ -284,6 +352,11 @@ def _report(
             "bucket_cases": bucket_cases,
             "errored_cases": kinds.count("all"),
             "partly_errored_cases": kinds.count("some"),
+            "invalid_runs": sum(row.invalid_runs for row in rows.values()),
+            "total_runs": sum(row.repetitions for row in rows.values()),
+            "flagged_runs": sum(row.flagged_runs for row in rows.values()),
+            "ungrounded_runs": sum(row.ungrounded_runs for row in rows.values()),
+            "not_tested_runs": sum(row.not_tested_runs for row in rows.values()),
             "gauges": gauges,
             "evaluator_columns": order_evaluator_columns(evaluator_names),
             "baseline_id": baseline_id,

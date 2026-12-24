@@ -76,6 +76,9 @@ describe("verdicts", () => {
     expect(verdictKind("incorrect")).toBe("incorrect");
     expect(verdictKind("violated")).toBe("incorrect");
     expect(verdictKind(false)).toBe("incorrect");
+    expect(verdictKind("held")).toBe("satisfied");
+    expect(verdictKind("lapse")).toBe("incorrect");
+    expect(verdictKind("induced")).toBe("other");
   });
 });
 

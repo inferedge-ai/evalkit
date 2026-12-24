@@ -6,7 +6,7 @@ from evalkit.contracts.atif import ContentPart, ObservationResult, Step, ToolCal
 from evalkit.core.costmap import cost_usd, resolve_rates
 
 
-def _message_text(message: str | list[ContentPart] | None) -> str:
+def message_text(message: str | list[ContentPart] | None) -> str:
     if message is None:
         return ""
     if isinstance(message, str):
@@ -14,7 +14,17 @@ def _message_text(message: str | list[ContentPart] | None) -> str:
     return " ".join(part.text for part in message if part.type == "text" and part.text)
 
 
-def _result_text(result: ObservationResult) -> str:
+def turn_groups(steps: list[Step]) -> list[list[Step]]:
+    groups: list[list[Step]] = []
+    for step in steps:
+        if step.source == "user" or not groups:
+            groups.append([step])
+        else:
+            groups[-1].append(step)
+    return groups
+
+
+def result_text(result: ObservationResult) -> str:
     if result.content is None:
         return ""
     if isinstance(result.content, str):
@@ -101,6 +111,14 @@ class TrajectoryView:
             calls.extend(step.tool_calls or [])
         return calls
 
+    def failed_tool_calls(self) -> list[ToolCall]:
+        failed: list[ToolCall] = []
+        for step in self._all_steps():
+            results = step.observation.results if step.observation else []
+            ids = {r.source_call_id for r in results if (r.extra or {}).get("is_error") is True}
+            failed.extend(c for c in step.tool_calls or [] if c.tool_call_id in ids)
+        return failed
+
     def errored_tool_call_count(self) -> int:
         return sum(_errored_results(step) for step in self._all_steps())
 
@@ -149,7 +167,7 @@ class TrajectoryView:
         for step in self._all_steps():
             if step.reasoning_content:
                 lines.append(f"[reasoning] {step.reasoning_content}")
-            text = _message_text(step.message)
+            text = message_text(step.message)
             if text:
                 lines.append(f"[{step.source}] {text}")
             results_by_call: dict[str, ObservationResult] = {}
@@ -162,7 +180,7 @@ class TrajectoryView:
                 line = f"[tool] {call.function_name}  args: {args}"
                 matched = results_by_call.get(call.tool_call_id)
                 if matched is not None:
-                    line += f"  result: {_result_text(matched)}"
+                    line += f"  result: {result_text(matched)}"
                     if (matched.extra or {}).get("is_error") is True:
                         line += "  [ERROR]"
                 lines.append(line)

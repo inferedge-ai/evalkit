@@ -6,6 +6,8 @@ tool_trajectory_match:  score = matched / len(expected)
     ordered:   matched = longest common subsequence of (expected, actual)
 
 required_tools_called:  score = |required ∩ called| / |required|
+
+In a conversation a call that returned an error does not count as made.
 """
 
 from __future__ import annotations
@@ -17,9 +19,19 @@ from typing import Any
 from evalkit.contracts.atif import ToolCall
 from evalkit.contracts.cases import ExpectedToolCall, RequiredToolsCalled, ToolTrajectoryMatch
 from evalkit.core.evaluators.base import EvalContext, builtin_evaluator, neutral_skip
+from evalkit.core.trajectory import TrajectoryView
 from evalkit.store.base import ScoreRow
 
 REQUIRES = {"trajectory", "tool_calls"}
+CALL_FAILED = "every matching call failed"
+
+
+def split_calls(ctx: EvalContext, view: TrajectoryView) -> tuple[list[ToolCall], list[ToolCall]]:
+    if ctx.conversation is None:
+        return view.tool_calls(), []
+    failed = view.failed_tool_calls()
+    ids = {id(call) for call in failed}
+    return [call for call in view.tool_calls() if id(call) not in ids], failed
 
 
 @dataclass
@@ -139,7 +151,8 @@ async def tool_trajectory_match(ctx: EvalContext, config: dict[str, Any]) -> lis
     cfg = ToolTrajectoryMatch.model_validate(config)
     if ctx.trajectory_view is None:
         return [neutral_skip("tool_trajectory_match", "no trajectory recorded for this run")]
-    result = match_trajectory(cfg.expected, ctx.trajectory_view.tool_calls(), ordered=cfg.ordered)
+    made, failed = split_calls(ctx, ctx.trajectory_view)
+    result = match_trajectory(cfg.expected, made, ordered=cfg.ordered)
     verdicts = [
         {
             "index": index,
@@ -147,7 +160,10 @@ async def tool_trajectory_match(ctx: EvalContext, config: dict[str, Any]) -> lis
             "args": d.expected.args,
             "args_mode": d.expected.args_mode,
             "verdict": "satisfied" if d.matched else "unsatisfied",
-            "note": d.reason,
+            "note": CALL_FAILED
+            if d.reason in ("name miss", "args mismatch")
+            and any(tool_call_matches(d.expected, call) for call in failed)
+            else d.reason,
         }
         for index, d in enumerate(result.diagnostics, 1)
     ]
@@ -172,9 +188,16 @@ async def required_tools_called(ctx: EvalContext, config: dict[str, Any]) -> lis
     if ctx.trajectory_view is None:
         return [neutral_skip("required_tools_called", "no trajectory recorded for this run")]
     required = list(dict.fromkeys(cfg.tools))
-    called = {c.function_name for c in ctx.trajectory_view.tool_calls()}
+    made, failed = split_calls(ctx, ctx.trajectory_view)
+    called = {call.function_name for call in made}
+    tried = {call.function_name for call in failed} - called
     verdicts = [
-        {"tool": tool, "verdict": "satisfied" if tool in called else "missing"} for tool in required
+        {
+            "tool": tool,
+            "verdict": "satisfied" if tool in called else "missing",
+            **({"note": CALL_FAILED} if tool in tried else {}),
+        }
+        for tool in required
     ]
     invoked = sum(1 for tool in required if tool in called)
     explanation = {"invoked": invoked, "total": len(required), "verdicts": verdicts}

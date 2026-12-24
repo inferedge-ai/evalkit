@@ -15,7 +15,7 @@ from evalkit.contracts.enums import (
     TrajectorySource,
     TrajectoryStatus,
 )
-from evalkit.contracts.settings import JudgeSettings, RemoteEvaluatorSettings
+from evalkit.contracts.settings import JudgeSettings, RemoteEvaluatorSettings, SimulatorSettings
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,7 @@ class CaseView(BaseModel):
     source: str | None = None
     files: list[CaseFile] = Field(default_factory=list)
     review_state: str | None = None
+    conversation: dict[str, Any] | None = None
 
 
 class DatasetSyncView(BaseModel):
@@ -129,6 +130,7 @@ class IncomingCase(BaseModel):
     path_tags: list[str] = Field(default_factory=list)
     source: str | None = None
     files: list[CaseFile] = Field(default_factory=list)
+    conversation: dict[str, Any] | None = None
 
 
 class IncomingOverlay(BaseModel):
@@ -197,6 +199,7 @@ class ExperimentSnapshot(BaseModel):
 class ExperimentConfig(BaseModel):
     model: str | None = None
     judge: JudgeSettings | None = None
+    simulator: SimulatorSettings | None = None
     selection: Selection
     revision: GitRevision | None = None
     snapshot: ExperimentSnapshot
@@ -280,6 +283,8 @@ class RunEvalContext(BaseModel):
     experiment_id: int
     repetition: int
     case: CaseView
+    invalid_reason: str | None = None
+    conversation: dict | None = None
     evaluations: list[EvaluationRow]
 
 
@@ -289,6 +294,7 @@ class RunForScoring(BaseModel):
     repetition: int
     agent_run: AgentRunRecord
     agent_run_id: int
+    conversation: dict | None = None
     done: set[str]
 
 
@@ -298,7 +304,23 @@ class RunDetail(BaseModel):
     repetition: int
     agent_run_id: int
     agent_run: AgentRunRecord
+    invalid_reason: str | None = None
+    conversation: dict | None = None
     evaluations: list[EvaluationRow] = Field(default_factory=list)
+
+
+class RunOutcome(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    case_id: str
+    repetition: int
+    finished: bool
+    errored: bool
+    invalid: bool
+    flagged: bool = False
+    not_tested: bool = False
+    evaluator_errors: int
+    bucketed_scores: list[float]
 
 
 class AggregateRows(BaseModel):
@@ -309,8 +331,12 @@ class AggregateRows(BaseModel):
     run_errors: list[tuple[str, str]]
     repetitions_seen: dict[str, int]
     errored_runs: dict[str, int] = Field(default_factory=dict)
+    invalid_runs: dict[str, int] = Field(default_factory=dict)
+    flagged_runs: dict[str, int] = Field(default_factory=dict)
+    ungrounded_runs: dict[str, int] = Field(default_factory=dict)
     selected_cases: int = 0
     sources: dict[str, str]
+    run_outcomes: list[RunOutcome] = Field(default_factory=list)
 
 
 RunState = Literal["pending", "ran", "evaluated"]
@@ -322,6 +348,7 @@ class Progress(BaseModel):
     evaluated: int
     errored: int = 0
     partly_errored: int = 0
+    invalid_runs: int = 0
 
 
 class HistoryPoint(BaseModel):
@@ -388,6 +415,8 @@ class Store(Protocol):
         repetition: int,
         run: AgentRunRecord,
         *,
+        invalid_reason: str | None = None,
+        conversation: dict | None = None,
         holder: str | None = None,
     ) -> RunRef: ...
 

@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from evalkit.contracts.enums import ExperimentStatus, TrajectorySource
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.scorecard import (
@@ -7,12 +9,14 @@ from evalkit.core.scorecard import (
     assemble_report,
     bucket_for,
     gauge_places,
+    run_reliability,
 )
 from evalkit.store.base import (
     AggregateRows,
     Experiment,
     ExperimentConfig,
     ExperimentSnapshot,
+    RunOutcome,
     ScoreRow,
     Selection,
 )
@@ -197,3 +201,135 @@ def test_tool_trajectory_evaluators_join_trajectory_bucket():
     stats = {e.name: e for e in report.evaluators}
     assert stats["tool_trajectory_match"].bucket == "trajectory"
     assert stats["required_tools_called"].bucket == "trajectory"
+
+
+def outcome(
+    case_id: str,
+    rep: int,
+    scores: list[float],
+    *,
+    finished: bool = True,
+    errored: bool = False,
+    invalid: bool = False,
+    flagged: bool = False,
+    not_tested: bool = False,
+    evaluator_errors: int = 0,
+) -> RunOutcome:
+    return RunOutcome(
+        case_id=case_id,
+        repetition=rep,
+        finished=finished,
+        errored=errored,
+        invalid=invalid,
+        flagged=flagged,
+        not_tested=not_tested,
+        evaluator_errors=evaluator_errors,
+        bucketed_scores=scores,
+    )
+
+
+def repeated(outcomes: list[RunOutcome], repetitions: int = 2) -> AggregateRows:
+    agg = detail([])
+    exp = agg.experiment.model_copy(update={"repetitions": repetitions})
+    return agg.model_copy(update={"experiment": exp, "run_outcomes": outcomes})
+
+
+def test_reliability_excludes_invalid_counts_errored():
+    rel = run_reliability(
+        repeated(
+            [
+                outcome("q-1", 1, [0.9]),
+                outcome("q-1", 2, [], invalid=True),
+                outcome("q-2", 1, [1.0]),
+                outcome("q-2", 2, [], errored=True),
+                outcome("q-3", 1, [], invalid=True),
+                outcome("q-3", 2, [], invalid=True),
+            ]
+        )
+    )
+    assert rel is not None
+    assert (rel.runs, rel.cases, rel.skipped_cases) == (3, 2, 1)
+    assert rel.pass_1 == 2 / 3
+    assert rel.pass_all == 0.5
+    assert [(p.k, p.value, p.cases) for p in rel.pass_k] == [(1, 0.75, 2), (2, 0.0, 1)]
+    assert rel.mean_spread is None
+
+
+def test_reliability_drops_unfinished_unscored_and_judge_failures():
+    rel = run_reliability(
+        repeated(
+            [
+                outcome("q-1", 1, [1.0]),
+                outcome("q-1", 2, [0.2]),
+                outcome("q-1", 3, [], finished=False),
+                outcome("q-1", 4, []),
+                outcome("q-1", 5, [0.1], evaluator_errors=1),
+            ],
+            repetitions=5,
+        )
+    )
+    assert rel is not None
+    assert (rel.runs, rel.cases, rel.pass_1) == (2, 1, 0.5)
+    assert rel.mean_spread == pytest.approx(0.64)
+
+
+def test_errored_run_counts_as_failure_even_with_evaluator_errors():
+    rel = run_reliability(
+        repeated(
+            [
+                outcome("q-1", 1, [1.0]),
+                outcome("q-1", 2, [0.9], errored=True, evaluator_errors=2),
+            ]
+        )
+    )
+    assert rel is not None
+    assert (rel.runs, rel.pass_1, rel.mean_spread) == (2, 0.5, None)
+
+
+def test_flagged_and_untested_runs_are_left_out_of_reliability():
+    outcomes = repeated(
+        [
+            outcome("q-1", 1, [1.0]),
+            outcome("q-1", 2, [0.2]),
+            outcome("q-1", 3, [1.0], not_tested=True),
+            outcome("q-1", 4, [0.0], flagged=True),
+            outcome("q-1", 5, [0.1], not_tested=True),
+        ],
+        repetitions=5,
+    )
+    agg = outcomes.model_copy(update={"repetitions_seen": {"q-1": 5}})
+    rel = run_reliability(agg)
+    assert rel is not None
+    assert (rel.runs, rel.pass_1) == (3, pytest.approx(1 / 3))
+    assert assemble_report(agg).not_tested_runs == 1
+
+
+def test_no_reliability_when_every_run_drops_out():
+    outcomes = [outcome("q-1", 1, [], invalid=True), outcome("q-1", 2, [], finished=False)]
+    assert run_reliability(repeated(outcomes)) is None
+
+
+def test_no_reliability_for_one_repetition():
+    assert run_reliability(repeated([outcome("q-1", 1, [1.0])], repetitions=1)) is None
+    assert assemble_report(repeated([outcome("q-1", 1, [1.0])], repetitions=1)).reliability is None
+
+
+def test_success_needs_every_bucketed_score_to_pass():
+    report = assemble_report(
+        repeated(
+            [
+                outcome("q-1", 1, [1.0, 0.8]),
+                outcome("q-1", 2, [1.0, 0.79]),
+                outcome("q-2", 1, [0.9]),
+                outcome("q-2", 2, [0.8, 0.8, 0.8]),
+            ]
+        )
+    )
+    assert report.reliability is not None
+    assert report.reliability.pass_1 == 0.75
+    assert report.reliability.pass_all == 0.5
+    assert report.model_dump(mode="json")["reliability"]["pass_k"][1] == {
+        "k": 2,
+        "value": 0.5,
+        "cases": 2,
+    }

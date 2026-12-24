@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from evalkit.config import RunnerConfig
 from evalkit.contracts.atif import Trajectory, TrajectoryValidationError, validate_trajectory
+from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.custom_evaluator import EvalCase, ScoreItem
 from evalkit.contracts.enums import (
     EvaluationSource,
@@ -44,7 +45,7 @@ from evalkit.contracts.harness import (
     RunMetadata,
     input_errors,
 )
-from evalkit.contracts.settings import JudgeSettings
+from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.agent_runs import build_agent_run, shorten_title, store_trajectory
 from evalkit.core.agents import AgentDefinition, AgentLookup, explicit
 from evalkit.core.blob import (
@@ -53,7 +54,15 @@ from evalkit.core.blob import (
     fixture_blob_key,
     workspace_key,
 )
-from evalkit.core.capabilities import SDK_CONTRACT_VERSION, traced_capabilities
+from evalkit.core.capabilities import (
+    SDK_CONTRACT_VERSION,
+    supports_conversation,
+    traced_capabilities,
+)
+from evalkit.core.conversation.harness_run import converse_on_harness
+from evalkit.core.conversation.simulated import SimulatorSetup
+from evalkit.core.conversation.stored_turns import stored_marks
+from evalkit.core.conversation.trajectory_merge import align_turns
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.custom_eval import EvalError, score_with_custom_evaluator
 from evalkit.core.errors import error_text
@@ -76,6 +85,7 @@ from evalkit.core.scoring import (
     build_context,
     evaluation_rows,
     run_gauges,
+    stored_trajectory_doc,
 )
 from evalkit.core.server_evaluators import (
     NEEDS_SERVER_JUDGE,
@@ -85,6 +95,7 @@ from evalkit.core.server_evaluators import (
     ServerEvaluators,
     ServerScore,
     configured_builtins,
+    judges_conversations,
     judging_extension_evaluators,
     needs_judge,
     resolve_location,
@@ -94,6 +105,7 @@ from evalkit.core.traces.sessions import SessionReader
 from evalkit.core.trajectory import (
     TrajectoryView,
 )
+from evalkit.core.turn_view import UserFacingTools
 from evalkit.core.workspace import parse_slug
 from evalkit.credentials import KeySource
 from evalkit.store.base import (
@@ -144,6 +156,7 @@ class ExperimentRequest(BaseModel):
     evalkit_version: str | None = None
     code_evaluators: list[str] | None = None
     judge: JudgeSettings | None = None
+    simulator: SimulatorSettings | None = None
     holder: str | None = None
     trajectory_wait_seconds: int | None = None
     evaluation_concurrency: int | None = Field(default=None, ge=1)
@@ -231,8 +244,9 @@ class MissingJudgeKey(ValueError):
 class NoJudge(ValueError):
     def __init__(self) -> None:
         super().__init__(
-            "no judge: a selected case uses a judge-using evaluator and the server has no "
-            "default judge; pass a judge, or an admin sets one with evalkit judge-default set"
+            "no judge: a selected case uses a judge-using evaluator or a simulated user, and "
+            "the server has no default judge; pass a judge, or an admin sets one with "
+            "evalkit judge-default set"
         )
 
 
@@ -241,14 +255,18 @@ class NeedsServerJudge(ValueError):
         super().__init__(NEEDS_SERVER_JUDGE.format(name=evaluator))
 
 
-class NothingRunnable(ValueError):
-    def __init__(self, dataset: str, dropped: list[str]):
-        reason = (
-            "every selected case needs fixture files and the harness accepts none: "
-            + ", ".join(dropped)
-            if dropped
-            else "no cases match the selection"
+class NeedsOwnConversationJudge(ValueError):
+    def __init__(self) -> None:
+        super().__init__(
+            "this dataset has conversation cases where a judge plays the user or checks each "
+            "turn; a run your machine drives calls that judge itself, so bring one: pass "
+            "--judge-base-url and --judge-api-key-env, or Judge(base_url=..., api_key=...)"
         )
+
+
+class NothingRunnable(ValueError):
+    def __init__(self, dataset: str, dropped: DroppedCases):
+        reason = "; ".join(dropped.lines()) or "no cases match the selection"
         super().__init__(f"nothing to run in {dataset}: {reason}")
 
 
@@ -331,9 +349,12 @@ class DrivenRun:
     repetition: int
     started: datetime
     harness_run_id: str
+    session_id: str | None = None
     answer: str | None = None
     output: dict | None = None
     error: str | None = None
+    invalid_reason: str | None = None
+    conversation: dict | None = None
     run_status: RunStatus = RunStatus.FAILED
     metrics: dict = field(default_factory=dict)
     reported_model: str | None = None
@@ -351,7 +372,12 @@ async def _drive_one(
     case: CaseView,
     repetition: int,
     model: str | None,
+    simulator: SimulatorSetup | None = None,
 ) -> DrivenRun:
+    if case.conversation is not None:
+        return await _drive_conversation(
+            deps, exp, client, caps, case, repetition, model, case.conversation, simulator
+        )
     started = datetime.now(UTC)
     clock = time.monotonic()
     file_refs: list[FileRef] | None = None
@@ -408,6 +434,61 @@ async def _drive_one(
     return driven
 
 
+async def _drive_conversation(
+    deps: RunnerDeps,
+    exp: Experiment,
+    client: HarnessClient,
+    caps: Capabilities,
+    case: CaseView,
+    repetition: int,
+    model: str | None,
+    conversation: dict,
+    simulator: SimulatorSetup | None,
+) -> DrivenRun:
+    started = datetime.now(UTC)
+    file_refs = (
+        await _fixture_refs(deps, case, with_urls=caps.accepts.file_urls) if case.files else None
+    )
+    with ExitStack() as stack:
+        files = (
+            await _spool_fixtures(deps, case, stack)
+            if case.files and not caps.accepts.file_urls
+            else None
+        )
+        talk = await converse_on_harness(
+            client,
+            caps,
+            conversation,
+            input=case.input,
+            files=files,
+            file_refs=file_refs,
+            model=model,
+            metadata=RunMetadata(
+                experiment_id=str(exp.id), case_id=case.case_id, repetition=repetition
+            ),
+            simulator=simulator,
+        )
+    return DrivenRun(
+        case=case,
+        repetition=repetition,
+        started=started,
+        harness_run_id=talk.harness_run_id,
+        session_id=talk.session_id,
+        answer=talk.answer,
+        output=talk.output,
+        error=talk.error,
+        invalid_reason=talk.invalid_reason,
+        conversation=talk.conversation,
+        run_status=talk.status,
+        metrics=talk.metrics,
+        reported_model=talk.model,
+        trajectory=talk.trajectory,
+        trajectory_status=talk.trajectory_status,
+        trajectory_note=talk.trajectory_note,
+        wall_ms=talk.wall_ms,
+    )
+
+
 def reused_run_id(harness_run_id: str) -> str:
     return f"{harness_run_id}#reused-{uuid.uuid4().hex[:12]}"
 
@@ -419,13 +500,16 @@ async def _record_one(
     caps: Capabilities,
     driven: DrivenRun,
     holder: str | None,
+    sessions: set[str],
 ) -> str | None:
     agent = client.agent
-    used = await deps.store.harness_run_id_used(exp.id, driven.harness_run_id)
+    used = await _used_id(deps, exp, driven, sessions)
     if used is not None:
         driven.harness_run_id = reused_run_id(driven.harness_run_id)
+        driven.session_id = None
         driven.run_status = RunStatus.FAILED
         driven.error = used
+        driven.invalid_reason = None
         driven.trajectory = None
         driven.trajectory_status = TrajectoryStatus.UNAVAILABLE
         driven.metrics.pop("artifacts", None)
@@ -466,10 +550,17 @@ async def _record_one(
         wall_ms=driven.wall_ms,
         title=case_title(driven.case.input),
         model=exp.config.model or driven.reported_model,
+        session_id=driven.session_id,
     )
     driven.metrics = record.metrics
     await deps.store.record_run(
-        exp.id, driven.case.case_id, driven.repetition, record, holder=holder
+        exp.id,
+        driven.case.case_id,
+        driven.repetition,
+        record,
+        invalid_reason=driven.invalid_reason,
+        conversation=driven.conversation,
+        holder=holder,
     )
     deps.progress(f"run {driven.case.case_id} #{driven.repetition} {driven.run_status}")
     if caps.provides.workspace and driven.metrics.get("artifacts"):
@@ -479,18 +570,71 @@ async def _record_one(
     return driven.reported_model
 
 
-def dropped_cases_text(dropped: list[str]) -> str:
+async def _used_id(
+    deps: RunnerDeps, exp: Experiment, driven: DrivenRun, sessions: set[str]
+) -> str | None:
+    session_id = driven.session_id
+    if session_id is not None and session_id in sessions:
+        return (
+            f"session id {session_id} was already used in experiment {exp.id}; "
+            "each conversation needs its own session"
+        )
+    if session_id is not None:
+        sessions.add(session_id)
+    used = await deps.store.harness_run_id_used(exp.id, driven.harness_run_id)
+    if used is None and session_id is not None:
+        used = await deps.store.harness_run_id_used(exp.id, session_id)
+    return used
+
+
+@dataclass(frozen=True)
+class DroppedCases:
+    files: tuple[str, ...] = ()
+    conversations: tuple[str, ...] = ()
+    golden: tuple[str, ...] = ()
+
+    def lines(self) -> list[str]:
+        lines = []
+        if self.files:
+            lines.append(
+                f"skipped {len(self.files)} case(s) with fixture files; the agent accepts "
+                f"neither files nor file urls: {', '.join(self.files)}"
+            )
+        if self.conversations:
+            lines.append(
+                f"skipped {len(self.conversations)} conversation case(s); this agent cannot "
+                "hold a conversation: it must declare provides.trajectory, and a harness must "
+                "also declare accepts.conversation and serve its own trajectories: "
+                f"{', '.join(self.conversations)}"
+            )
+        if self.golden:
+            lines.append(
+                f"skipped {len(self.golden)} golden conversation case(s); golden cases run "
+                f"only in SDK runs: {', '.join(self.golden)}"
+            )
+        return lines
+
+
+def _is_golden(case: CaseView) -> bool:
     return (
-        f"skipped {len(dropped)} case(s) with fixture files; the agent accepts neither "
-        f"files nor file urls: {', '.join(dropped)}"
+        case.conversation is not None
+        and ConversationSpec.model_validate(case.conversation).user.mode == "golden"
     )
 
 
-def runnable(cases: list[CaseView], caps: Capabilities) -> tuple[list[CaseView], list[str]]:
-    if caps.accepts.file_input:
-        return cases, []
-    gated = sorted(case.case_id for case in cases if case.files)
-    return [case for case in cases if not case.files], gated
+def runnable(
+    cases: list[CaseView], caps: Capabilities, *, traced: bool
+) -> tuple[list[CaseView], DroppedCases]:
+    files = () if caps.accepts.file_input else tuple(sorted(c.case_id for c in cases if c.files))
+    conversations: tuple[str, ...] = ()
+    golden: tuple[str, ...] = ()
+    if not supports_conversation(caps, traced=traced):
+        conversations = tuple(sorted(c.case_id for c in cases if c.conversation is not None))
+    elif caps.contract_version != SDK_CONTRACT_VERSION:
+        golden = tuple(sorted(c.case_id for c in cases if _is_golden(c)))
+    dropped = DroppedCases(files=files, conversations=conversations, golden=golden)
+    skipped = {*files, *conversations, *golden}
+    return [case for case in cases if case.case_id not in skipped], dropped
 
 
 def check_inputs(agent: str, caps: Capabilities, cases: list[CaseView]) -> None:
@@ -526,7 +670,8 @@ async def prepare_experiment(
     holder: str,
     revision: GitRevision | None = None,
     extension_evaluators: Mapping[str, PythonEvaluator] = NO_EXTENSION_EVALUATORS,
-) -> tuple[Experiment, list[str]]:
+    server_driven: bool = False,
+) -> tuple[Experiment, DroppedCases]:
     model = req.model
     if model is not None and not caps.accepts.model_override:
         LOGGER.warning(
@@ -536,12 +681,14 @@ async def prepare_experiment(
         model = None
     dataset = await factory.dataset(req.dataset)
     cases = await factory.cases_for(dataset.ref, req.selection, agent=agent.ref)
-    cases, dropped = runnable(cases, caps)
+    cases, dropped = runnable(cases, caps, traced=agent.is_otel)
     if not cases:
         raise NothingRunnable(dataset.ref, dropped)
     check_inputs(req.agent, caps, cases)
     shadowed = set(remote_evaluators) | set(req.code_evaluators or [])
-    if judge is None and needs_judge(cases, extension_evaluators, shadowed):
+    if judge is None and (
+        needs_judge(cases, extension_evaluators, shadowed) or judges_conversations(cases)
+    ):
         raise NoJudge()
     if judge is not None and judge.provider is None:
         judging = [
@@ -551,9 +698,17 @@ async def prepare_experiment(
         ]
         if judging:
             raise NeedsServerJudge(judging[0])
+    if (
+        judge is not None
+        and judge.provider is not None
+        and not server_driven
+        and judges_conversations(cases)
+    ):
+        raise NeedsOwnConversationJudge()
     config = ExperimentConfig(
         model=model,
         judge=judge,
+        simulator=req.simulator,
         selection=req.selection,
         revision=req.cases or revision,
         snapshot=ExperimentSnapshot(
@@ -632,17 +787,23 @@ async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str | None = N
     model = exp.config.model
     try:
         cases = {case.case_id: case for case in await deps.store.pinned_cases(exp_id)}
-        judge_key(deps, exp.config.judge, cases.values())
+        judge_key(deps, exp.config.judge, cases.values(), plays_user=True)
+        simulator = resolve_simulator(deps, exp, cases.values())
         limit = agent.settings.max_concurrent_runs
         if caps.limits.max_concurrent_runs is not None:
             limit = min(limit, caps.limits.max_concurrent_runs)
         semaphore = asyncio.Semaphore(max(limit, 1))
         reported_models: list[str | None] = []
+        sessions: set[str] = set()
 
         async def bounded(case: CaseView, repetition: int) -> None:
             async with semaphore:
-                driven = await _drive_one(deps, exp, client, caps, case, repetition, model)
-            reported_models.append(await _record_one(deps, exp, client, caps, driven, holder))
+                driven = await _drive_one(
+                    deps, exp, client, caps, case, repetition, model, simulator
+                )
+            reported_models.append(
+                await _record_one(deps, exp, client, caps, driven, holder, sessions)
+            )
 
         await asyncio.gather(
             *(
@@ -726,17 +887,28 @@ def judge_key_for(
     api_key: str | None,
     cases: Iterable[CaseView],
     extension_evaluators: Mapping[str, PythonEvaluator] = NO_EXTENSION_EVALUATORS,
+    *,
+    plays_user: bool = False,
 ) -> str | None:
-    if judge is None or judge.base_url is None or not needs_judge(cases, extension_evaluators):
+    cases = list(cases)
+    if judge is None or judge.base_url is None:
+        return None
+    if not needs_judge(cases, extension_evaluators) and not (
+        plays_user and judges_conversations(cases)
+    ):
         return None
     if api_key is None:
         raise MissingJudgeKey(judge.base_url)
     return api_key
 
 
-async def check_judge_key(store: Store, exp_id: int, api_key: str | None) -> None:
+async def check_judge_key(
+    store: Store, exp_id: int, api_key: str | None, *, plays_user: bool = False
+) -> None:
     exp = await store.get_experiment(exp_id)
-    judge_key_for(exp.config.judge, api_key, await store.pinned_cases(exp_id))
+    judge_key_for(
+        exp.config.judge, api_key, await store.pinned_cases(exp_id), plays_user=plays_user
+    )
 
 
 class JudgeChanged(ValueError):
@@ -755,9 +927,15 @@ def check_rescore_judge(exp: Experiment, judge: JudgeSettings | None) -> None:
 
 
 def judge_key(
-    deps: RunnerDeps, judge: JudgeSettings | None, cases: Iterable[CaseView]
+    deps: RunnerDeps,
+    judge: JudgeSettings | None,
+    cases: Iterable[CaseView],
+    *,
+    plays_user: bool = False,
 ) -> str | None:
-    return judge_key_for(judge, deps.judge_api_key, cases, deps.extension_evaluators)
+    return judge_key_for(
+        judge, deps.judge_api_key, cases, deps.extension_evaluators, plays_user=plays_user
+    )
 
 
 def resolve_judge(
@@ -773,6 +951,35 @@ def resolve_judge(
         update={"provider": None, "base_url": base_url, "api_type": api_type}
     )
     return resolved, api_key
+
+
+def resolve_simulator(
+    deps: RunnerDeps, exp: Experiment, cases: Iterable[CaseView]
+) -> SimulatorSetup | None:
+    cases = list(cases)
+    if not judges_conversations(cases):
+        return None
+    judge = exp.config.judge
+    if judge is None:
+        raise NoJudge()
+    if judge.provider is None:
+        api_key = judge_key(deps, judge, cases, plays_user=True)
+        return SimulatorSetup(
+            judge=judge,
+            api_key=api_key,
+            settings=exp.config.simulator,
+            cost_map=load_cost_map(deps.cfg.cost_map),
+        )
+    base_url, api_key, api_type = deps.credentials.provider_judge(judge.provider)
+    resolved = judge.model_copy(
+        update={"provider": None, "base_url": base_url, "api_type": api_type}
+    )
+    return SimulatorSetup(
+        judge=resolved,
+        api_key=api_key,
+        settings=exp.config.simulator,
+        cost_map=load_cost_map(deps.cfg.cost_map),
+    )
 
 
 REFETCH_CONCURRENCY = 8
@@ -920,7 +1127,15 @@ async def _evaluate_run(
     force: bool = False,
 ) -> None:
     ctx, view = await build_context(
-        deps.blob_store, agent, cost_map, run.agent_run, run.case, judge, judge_api_key
+        deps.blob_store,
+        agent,
+        cost_map,
+        run.agent_run,
+        run.case,
+        judge,
+        judge_api_key,
+        conversation=run.conversation,
+        user_facing=UserFacingTools.declared(caps.provides),
     )
     answer = ctx.answer
     structured = ctx.output
@@ -1050,6 +1265,12 @@ async def _refetch(
         if doc is None:
             return
         trajectory = validate_trajectory(doc)
+        if run.conversation is not None:
+            stored, _ = await stored_trajectory_doc(deps.blob_store, agent.id, run.agent_run)
+            marks = stored_marks(run.conversation, stored, run.agent_run)
+            if marks is None:
+                return
+            trajectory = align_turns(trajectory, marks)
         trajectory.extra = {
             **(trajectory.extra or {}),
             "trajectory_status": status,

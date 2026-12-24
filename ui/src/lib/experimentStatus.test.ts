@@ -92,6 +92,17 @@ describe("progress", () => {
     expect(shortProgress(progress)).toBe("6/6 · 3 err · 1 part err");
   });
 
+  it("counts invalid runs in both labels", () => {
+    const progress = { total: 4, ran: 4, evaluated: 3, invalid_runs: 2 };
+    expect(progressLabel(progress)).toBe(
+      "4/4 ran · 3/4 evaluated · 2 runs invalid",
+    );
+    expect(shortProgress(progress)).toBe("3/4 · 2 invalid");
+    expect(progressLabel({ ...progress, invalid_runs: 1 })).toBe(
+      "4/4 ran · 3/4 evaluated · 1 run invalid",
+    );
+  });
+
   it("notes errored and partly errored cases out of the selected cases", () => {
     const base = {
       ...scorecard,
@@ -106,6 +117,21 @@ describe("progress", () => {
     );
     expect(erroredNote({ ...base, partly_errored_cases: 1 })).toBe(
       "1 of 6 cases partly errored: scored only on the runs that completed.",
+    );
+    expect(erroredNote({ ...base, invalid_runs: 2, total_runs: 12 })).toBe(
+      "2 of 12 runs invalid: evalkit's judge failed playing the user or checking a turn, so they are not scored or counted against the agent. Resume the experiment to run them again.",
+    );
+    expect(erroredNote({ ...base, flagged_runs: 1 })).toBe(
+      "1 conversation flagged: the simulated user broke its scenario; their scores are kept, and pass^k leaves them out.",
+    );
+    expect(erroredNote({ ...base, ungrounded_runs: 2 })).toBe(
+      "2 conversations gave a figure or link that what the agent was given contradicts or never mentions; see claim_grounding. Their scores are kept.",
+    );
+    expect(erroredNote({ ...base, not_tested_runs: 1 })).toBe(
+      "1 conversation not tested: what the case tests never came up, so they neither passed nor failed.",
+    );
+    expect(erroredNote({ ...base, flagged_runs: 3 })).toBe(
+      "3 conversations flagged: the simulated user broke its scenario; their scores are kept, and pass^k leaves them out.",
     );
   });
 });

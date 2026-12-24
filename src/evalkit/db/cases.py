@@ -176,6 +176,7 @@ async def store_versions(
                     "expected": case.expected,
                     "evaluators": case.evaluators,
                     "tags": case.tags,
+                    "conversation": case.conversation,
                 }
                 for case_ref, case in versions
             ]
@@ -653,6 +654,7 @@ async def case_views(
                 source=source,
                 files=files.get((ref, content_hash), []),
                 review_state=states.get(ref),
+                conversation=version.conversation,
             )
         )
     return sorted(views, key=lambda v: v.case_id)

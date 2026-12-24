@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from evalkit.contracts.cases import PresentationJudge, PresentationRubric
 from evalkit.core.evaluators.base import EvalContext, builtin_evaluator
-from evalkit.core.evaluators.rubrics import missing_verdict_indices
+from evalkit.core.evaluators.rubrics import conversation_text, missing_verdict_indices
 from evalkit.core.judge import call_judge
 from evalkit.store.base import ScoreRow
 
@@ -65,6 +65,21 @@ For each numbered item, return met/unmet and quote the span of the answer that \
 decided it. For an item marked MUST NOT, `met` means the answer avoided it.
 
 Return exactly one verdict per item, for every item."""
+
+
+_CONVERSATION_LEGEND = """\
+The answer is a whole conversation, one JSON object per line: "turn", "role" and
+"content". Judge the assistant's lines only; the user's are there for context.
+An item must hold in every reply it applies to, so one reply that breaks it
+makes it unmet: quote that reply. An item that says how something must be shown
+is met when no reply had that something to show. An item that requires something
+to be shown is met when a reply shows it."""
+
+
+def _answer(ctx: EvalContext) -> str:
+    if ctx.conversation is None:
+        return ctx.answer
+    return f"{_CONVERSATION_LEGEND}\n\n{conversation_text(ctx)}"
 
 
 def _rubric_text(rubric: PresentationRubric) -> str:
@@ -155,7 +170,7 @@ def _explanation(rubrics: list[PresentationRubric], verdicts: list[PresentationV
 async def presentation_judge(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     cfg = PresentationJudge.model_validate(config)
     rubrics = cfg.rubrics
-    parsed = await _judge_verdicts(ctx, rubrics, build_user_prompt(ctx.answer, rubrics))
+    parsed = await _judge_verdicts(ctx, rubrics, build_user_prompt(_answer(ctx), rubrics))
     return [
         ScoreRow(
             name="presentation_judge",

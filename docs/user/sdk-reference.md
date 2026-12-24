@@ -23,6 +23,7 @@ def run_experiment(
     dry_run: bool | int = False,
     trajectory_wait_seconds: int | None = None,
     judge: Judge | None = None,
+    simulator: Simulator | None = None,
     evaluation_concurrency: int = 16,
 ) -> ExperimentResult:
 ```
@@ -52,7 +53,8 @@ Prints the scorecard, then `link: <url>`, the experiment's page in the web UI.
 - `resume` (`int | None`): An experiment id to resume: runs only the cases it has not finished.
 - `dry_run` (`bool | int`): `True` runs one case without creating an experiment and prints the answer and what the server made of the session; an int runs that many.
 - `trajectory_wait_seconds` (`int | None`): How long to wait for a run's spans to settle into a trajectory. Defaults to the agent's setting.
-- `judge` (`Judge | None`): The judge for LLM-graded built-in evaluators. Defaults to the server's default judge. `Judge(provider=...)` names an LLM provider configured on the server: they run on the server with its stored key. `Judge(base_url=..., api_key=...)` brings your own judge: they run on this machine. The key is never stored.
+- `judge` (`Judge | None`): The judge for LLM-graded built-in evaluators. Defaults to the server's default judge. `Judge(provider=...)` names an LLM provider configured on the server: they run on the server with its stored key. `Judge(base_url=..., api_key=...)` brings your own judge: they run on this machine. The key is never stored. A dataset with conversation cases where a judge plays the user or checks each turn needs `Judge(base_url=..., api_key=...)`: that judge is called from this machine.
+- `simulator` (`Simulator | None`): How the simulated user is played, as `Simulator(model=..., temperature=..., seed=...)`. Defaults to the judge's settings. Only for a new experiment: a resumed one keeps its own.
 - `evaluation_concurrency` (`int`): How many runs are scored at once.
 
 **Returns**
@@ -82,6 +84,7 @@ async def arun_experiment(
     dry_run: bool | int = False,
     trajectory_wait_seconds: int | None = None,
     judge: Judge | None = None,
+    simulator: Simulator | None = None,
     evaluation_concurrency: int = 16,
     api_transport: httpx2.AsyncBaseTransport | None = None,
     custom_eval_transport: httpx2.AsyncBaseTransport | None = None,
@@ -302,6 +305,7 @@ class RunResult:
     error: str | None = None
     session_id: str | None = None
     trajectory: dict[str, Any] | None = None
+    ended: bool = False
 ```
 
 What a task can return instead of a plain answer.
@@ -314,6 +318,7 @@ What a task can return instead of a plain answer.
 - `error` (`str | None`): An error message. With no answer and no output the run is recorded as failed and gets no score; with one, the run is scored and keeps the message.
 - `session_id` (`str | None`): The agent's own session id, when its spans do not continue the SDK's trace. The SDK reads the trajectory from that session.
 - `trajectory` (`dict[str, Any] | None`): An ATIF document to store as the trajectory, instead of building one from spans.
+- `ended` (`bool`): On a conversation case, True ends the conversation after this reply; ignored otherwise.
 
 ### Fixture
 
@@ -364,6 +369,28 @@ own judge: those evaluators run on your machine, with `api_key`.
 - `max_tokens` (`int | None`): The most tokens one judge reply may use; sent only when set.
 - `params` (`dict[str, Any]`): Other sampling parameters passed to the model as they are, for example `{"temperature": 0}`. Only `temperature`, `top_p`, `top_k`, `seed`, `stop`, `frequency_penalty`, `presence_penalty`, `logit_bias`, `service_tier`, `verbosity`, `thinking` and `api_version` are accepted.
 
+### Simulator
+
+```python
+class Simulator:
+    model: str | None = None
+    temperature: float | None = None
+    seed: int | None = None
+```
+
+How the simulated user of a conversation case is played; exported from
+`evalkit.sdk` as `Simulator`.
+
+The simulated user calls the experiment's judge endpoint. Every field left unset
+takes the judge's value, `seed` included when the judge's sampling parameters
+set one.
+
+**Attributes**
+
+- `model` (`str | None`): The model that plays the user, as the judge's endpoint knows it.
+- `temperature` (`float | None`): The sampling temperature of the simulated user's replies, from 0 to 2.
+- `seed` (`int | None`): Passed to the model as `seed`, for models that take one; 0 or more.
+
 ### ExperimentResult
 
 ```python
@@ -392,6 +419,7 @@ class RunSummary:
     session_id: str | None
     trajectory_note: str | None = None
     url: str | None = None
+    invalid_reason: str | None = None
 ```
 
 One run of an experiment.
@@ -405,3 +433,4 @@ One run of an experiment.
 - `session_id` (`str | None`): The session the run's spans belong to.
 - `trajectory_note` (`str | None`): Why the trajectory is partial or unavailable, or a note on a valid one whose mapping read no LLM or tool steps; `None` otherwise.
 - `url` (`str | None`): The run's page in the web UI: the experiment's page for its case, or after a dry run the agent run's page; `None` when a dry run pushed its trajectory or has no session id, because the server then holds no run.
+- `invalid_reason` (`str | None`): Why the run does not count: the simulated user or the stop judge of its conversation failed. It is not scored and `resume` runs it again. `None` for every other run.

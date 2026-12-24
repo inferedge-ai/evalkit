@@ -29,11 +29,14 @@ from evalkit.client.summary import summary_lines
 from evalkit.client.sync import git_revision, resolve_dataset, sync_dataset
 from evalkit.config import LocalConfig
 from evalkit.contracts.atif import TrajectoryValidationError, validate_trajectory
+from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import ExperimentStatus, RunStatus, TrajectoryStatus
-from evalkit.contracts.settings import JudgeSettings
+from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.agents import AgentDefinition, explicit
 from evalkit.core.blob import trajectory_key
 from evalkit.core.capabilities import sdk_capabilities
+from evalkit.core.conversation.simulated import SimulatorSetup
+from evalkit.core.conversation.trajectory_merge import align_turns, from_messages, messages_only
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.python_eval import PythonEvaluator
 from evalkit.core.runner import (
@@ -46,14 +49,15 @@ from evalkit.core.runner import (
     check_inputs,
     check_judge_key,
     check_rescore_judge,
-    dropped_cases_text,
     evaluate_experiment,
     judge_key,
     judge_key_for,
     missing_local_keys,
     rescore_experiment,
+    resolve_simulator,
     run_leased,
 )
+from evalkit.core.server_evaluators import judges_conversations
 from evalkit.core.traces.check import render_check
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE, TASK_SESSION_ATTRIBUTE
 from evalkit.core.traces.poll import PollBudget, choose_poll_budget, poll_trajectory
@@ -68,7 +72,10 @@ from evalkit.sdk.binding import (
     call_task,
     ignores_model,
     inspect_task,
+    takes_messages,
 )
+from evalkit.sdk.conversation import converse
+from evalkit.sdk.outcome import Outcome
 from evalkit.sdk.tracing import AGENT_ATTRIBUTE, CURRENT_AGENT, CURRENT_RUN
 from evalkit.store.base import AgentRunRecord, CaseView, Experiment, Selection
 
@@ -96,6 +103,8 @@ class RunResult(BaseModel):
             SDK's trace. The SDK reads the trajectory from that session.
         trajectory: An ATIF document to store as the trajectory, instead of building
             one from spans.
+        ended: On a conversation case, True ends the conversation after this reply;
+            ignored otherwise.
     """
 
     answer: str | None = None
@@ -104,6 +113,7 @@ class RunResult(BaseModel):
     error: str | None = None
     session_id: str | None = None
     trajectory: dict[str, Any] | None = None
+    ended: bool = False
 
 
 class RunSummary(BaseModel):
@@ -121,6 +131,9 @@ class RunSummary(BaseModel):
         url: The run's page in the web UI: the experiment's page for its case, or after
             a dry run the agent run's page; `None` when a dry run pushed its trajectory
             or has no session id, because the server then holds no run.
+        invalid_reason: Why the run does not count: the simulated user or the stop judge
+            of its conversation failed. It is not scored and `resume` runs it again.
+            `None` for every other run.
     """
 
     case_id: str
@@ -130,6 +143,7 @@ class RunSummary(BaseModel):
     session_id: str | None
     trajectory_note: str | None = None
     url: str | None = None
+    invalid_reason: str | None = None
 
 
 class ExperimentResult(BaseModel):
@@ -144,19 +158,6 @@ class ExperimentResult(BaseModel):
     experiment_id: int | None
     url: str | None
     runs: list[RunSummary]
-
-
-class Outcome(BaseModel):
-    run_id: str
-    started: datetime
-    answer: str | None = None
-    output: dict[str, Any] | None = None
-    model: str | None = None
-    error: str | None = None
-    status: str = "failed"
-    session_id: str | None = None
-    trajectory: dict[str, Any] | None = None
-    wall_ms: int = 0
 
 
 def _config_search_starts() -> list[Path]:
@@ -203,7 +204,7 @@ def _coerce(result: Any) -> RunResult:
 
 
 def _root_attributes(
-    run_id: str, exp_id: int | None, case: CaseView, repetition: int
+    run_id: str, exp_id: int | None, case: CaseView, repetition: int, turn: int | None
 ) -> dict[str, Any]:
     attributes: dict[str, Any] = {
         "session.id": run_id,
@@ -212,6 +213,8 @@ def _root_attributes(
     }
     if exp_id is not None:
         attributes["evalkit.experiment_id"] = exp_id
+    if turn is not None:
+        attributes["evalkit.turn"] = turn
     return attributes
 
 
@@ -239,19 +242,26 @@ async def call_task_traced(
     model: str | None,
     provider: Any,
     agent: str,
+    messages: list[dict[str, str]] | None = None,
+    turn: int | None = None,
+    session: str | None = None,
 ) -> Outcome:
-    run_id = str(uuid.uuid4())
+    run_id = session or str(uuid.uuid4())
     clock = time.monotonic()
-    metadata = {
+    metadata: dict[str, Any] = {
         "session_id": run_id,
         "experiment_id": exp_id,
         "case_id": case.case_id,
         "repetition": repetition,
         "tags": case.split_tags,
     }
+    if turn is not None:
+        metadata["turn"] = turn
     files = await _fixtures(blob, case)
-    args, kwargs = arguments(spec, input=case.input, files=files, model=model, metadata=metadata)
-    attributes = _root_attributes(run_id, exp_id, case, repetition)
+    args, kwargs = arguments(
+        spec, input=case.input, files=files, model=model, metadata=metadata, messages=messages
+    )
+    attributes = _root_attributes(run_id, exp_id, case, repetition, turn)
     tracer = provider.get_tracer("evalkit.sdk")
     outcome = Outcome(run_id=run_id, started=datetime.now(UTC))
     token = CURRENT_RUN.set(attributes)
@@ -260,6 +270,8 @@ async def call_task_traced(
         with tracer.start_as_current_span(ROOT_SPAN_NAME, context=Context()) as span:
             recording = span.is_recording()
             if recording:
+                outcome.span_id = format(span.get_span_context().span_id, "016x")
+                outcome.started = _span_start(span) or outcome.started
                 span.set_attributes(
                     {
                         **attributes,
@@ -303,6 +315,76 @@ async def call_task_traced(
     return outcome
 
 
+async def run_case(
+    task: Task,
+    spec: TaskSpec,
+    *,
+    blob: HttpBlobStore,
+    case: CaseView,
+    repetition: int,
+    exp_id: int | None,
+    model: str | None,
+    provider: Any,
+    agent: str,
+    session_trajectory: bool = False,
+    simulator: SimulatorSetup | None = None,
+) -> Outcome:
+    if case.conversation is None:
+        return await call_task_traced(
+            task,
+            spec,
+            blob=blob,
+            case=case,
+            repetition=repetition,
+            exp_id=exp_id,
+            model=model,
+            provider=provider,
+            agent=agent,
+        )
+    session = str(uuid.uuid4())
+
+    async def turn(messages: list[dict[str, str]], number: int) -> Outcome:
+        return await call_task_traced(
+            task,
+            spec,
+            blob=blob,
+            case=case,
+            repetition=repetition,
+            exp_id=exp_id,
+            model=model,
+            provider=provider,
+            agent=agent,
+            messages=messages,
+            turn=number,
+            session=session,
+        )
+
+    conversation = ConversationSpec.model_validate(case.conversation)
+    return await converse(
+        turn,
+        conversation,
+        case.input,
+        session=session,
+        started=datetime.now(UTC),
+        session_trajectory=session_trajectory,
+        simulator=simulator,
+    )
+
+
+def check_conversation_task(spec: TaskSpec, cases: Sequence[CaseView]) -> None:
+    chats = sorted(case.case_id for case in cases if case.conversation is not None)
+    if chats and not takes_messages(spec):
+        raise TypeError(
+            f"conversation case(s) {', '.join(chats)} need a task with a `messages` parameter: "
+            "evalkit passes the conversation so far as a list of {role, content} dicts"
+        )
+
+
+def _span_start(span: Any) -> datetime | None:
+    start = getattr(span, "start_time", None)
+    return None if start is None else datetime.fromtimestamp(start / 1e9, UTC)
+
+
 def _apply(outcome: Outcome, result: RunResult) -> None:
     if result.answer is None and result.output is None and result.error is None:
         outcome.error = (
@@ -317,6 +399,7 @@ def _apply(outcome: Outcome, result: RunResult) -> None:
     outcome.status = "completed" if has_result else "failed"
     outcome.session_id = result.session_id
     outcome.trajectory = result.trajectory
+    outcome.ended = result.ended
 
 
 async def settle_and_record(
@@ -339,6 +422,7 @@ async def settle_and_record(
                 "each run needs its own session id"
             )
             outcome.status = "failed"
+            outcome.invalid_reason = None
             outcome.session_id = None
             outcome.trajectory = None
         else:
@@ -348,21 +432,16 @@ async def settle_and_record(
         if used is not None:
             outcome.error = used
             outcome.status = "failed"
+            outcome.invalid_reason = None
             outcome.session_id = None
             outcome.trajectory = None
     trajectory_doc: dict[str, Any] | None = None
     note: str | None = None
-    status: str | None
-    if outcome.trajectory is not None:
-        try:
-            validate_trajectory(outcome.trajectory)
-            trajectory_doc, status = outcome.trajectory, "valid"
-        except TrajectoryValidationError as exc:
-            status = "invalid"
-            deps.progress(f"run {case.case_id} #{repetition}: pushed trajectory invalid: {exc}")
-    elif outcome.session_id is None:
-        status = "unavailable"
-    else:
+    status: str
+    status = "unavailable"
+    polled = False
+    if outcome.reads_session:
+        assert outcome.session_id is not None
         assert deps.sessions is not None
         trajectory_doc, status, note = await poll_trajectory(
             deps.sessions,
@@ -373,20 +452,37 @@ async def settle_and_record(
             wait_setting=budget.setting,
             origin=budget.origin,
         )
+        polled = trajectory_doc is not None
+    if trajectory_doc is None and outcome.trajectory is not None:
+        try:
+            validate_trajectory(outcome.trajectory)
+            trajectory_doc, note = outcome.trajectory, outcome.trajectory_note
+            status = "valid" if note is None else "partial"
+        except TrajectoryValidationError as exc:
+            status, note = "invalid", "the pushed trajectory is not valid ATIF"
+            deps.progress(f"run {case.case_id} #{repetition}: pushed trajectory invalid: {exc}")
+    if trajectory_doc is None and outcome.turn_marks:
+        messages = from_messages(outcome.turn_marks, outcome.session_id)
+        trajectory_doc = messages.model_dump(mode="json", exclude_none=True)
+        status = "unavailable"
+        note = f"{note or 'no trajectory was recorded'}; only the messages are stored"
     key: str | None = None
     metrics: dict[str, Any] = {}
     if trajectory_doc is not None:
         trajectory = validate_trajectory(trajectory_doc)
+        if polled and outcome.turn_marks:
+            trajectory = align_turns(trajectory, outcome.turn_marks)
         backfill_step_costs(trajectory, load_cost_map(deps.cfg.cost_map), model or outcome.model)
-        if status == "partial":
+        if status != "valid":
             trajectory.extra = {**(trajectory.extra or {}), "trajectory_status": status}
         key = trajectory_key(exp.agent_id, outcome.session_id or outcome.run_id)
         await deps.blob_store.put_object(
             key, json.dumps(trajectory.model_dump(exclude_none=True)).encode()
         )
-        metrics = derive_metrics(TrajectoryView(trajectory), outcome.wall_ms).model_dump(
-            exclude_none=True
-        )
+        if not messages_only(trajectory):
+            metrics = derive_metrics(TrajectoryView(trajectory), outcome.wall_ms).model_dump(
+                exclude_none=True
+            )
     metrics.setdefault("duration_ms", outcome.wall_ms)
     await deps.store.record_run(
         exp.id,
@@ -401,11 +497,13 @@ async def settle_and_record(
             started_at=outcome.started,
             ended_at=datetime.now(UTC),
             trajectory_key=key,
-            trajectory_status=TrajectoryStatus(status) if status else None,
+            trajectory_status=TrajectoryStatus(status),
             trajectory_note=note,
             metrics=metrics,
             title=case_title(case.input),
         ),
+        invalid_reason=outcome.invalid_reason,
+        conversation=outcome.conversation,
         holder=holder,
     )
     deps.progress(f"run {case.case_id} #{repetition} {outcome.status} (trajectory {status})")
@@ -418,6 +516,7 @@ async def settle_and_record(
         trajectory_status=status,
         session_id=outcome.session_id,
         trajectory_note=note,
+        invalid_reason=outcome.invalid_reason,
     )
 
 
@@ -522,8 +621,15 @@ async def _dry_run(
     agent_ref = definition.reference
     store = HttpStore(api)
     cases = await store.cases_for(slug(dataset_ref), selection, agent=slug(agent_ref))
+    played = sorted(case.case_id for case in cases if judges_conversations([case]))
+    if played:
+        progress(
+            f"dry run skips {', '.join(played)}: their conversations need the experiment's judge"
+        )
+        cases = [case for case in cases if case.case_id not in played]
     check_inputs(slug(agent_ref), sdk_capabilities(definition), cases)
     cases = cases[:count]
+    check_conversation_task(spec, cases)
     blob = HttpBlobStore(api, None)
     deps = RunnerDeps(
         cfg=local,
@@ -540,7 +646,7 @@ async def _dry_run(
         progress(f"trajectories: imported from {settings.trace_source}, project {settings.project}")
     summaries: list[RunSummary] = []
     for case in cases:
-        outcome = await call_task_traced(
+        outcome = await run_case(
             task,
             spec,
             blob=blob,
@@ -550,17 +656,15 @@ async def _dry_run(
             model=model,
             provider=provider,
             agent=slug(agent_ref),
+            session_trajectory=sdk_capabilities(definition).provides.session_trajectory,
         )
         progress(f"dry run {case.case_id}: {outcome.status}")
         progress(f"  answer: {outcome.answer if outcome.answer is not None else outcome.output}")
         if outcome.error:
             progress(f"  error: {outcome.error}")
-        status: str | None = None
-        if outcome.trajectory is not None:
-            status = "valid"
-            progress(f"  pushed trajectory: {len(outcome.trajectory.get('steps') or [])} steps")
-        elif outcome.session_id is not None:
-            assert deps.sessions is not None
+        status: str | None = "unavailable"
+        if outcome.reads_session:
+            assert deps.sessions is not None and outcome.session_id is not None
             try:
                 status = await _report_session(
                     api,
@@ -574,11 +678,15 @@ async def _dry_run(
             except ApiRequestError as exc:
                 status = "unavailable"
                 progress(f"  session {outcome.session_id}: trajectory read failed: {exc}")
-        else:
-            status = "unavailable"
+        pushed = outcome.trajectory if status == "unavailable" else None
+        if pushed is not None:
+            status = "valid" if outcome.trajectory_note is None else "partial"
+            progress(f"  pushed trajectory: {len(pushed.get('steps') or [])} steps")
+            if outcome.trajectory_note is not None:
+                progress(f"  {outcome.trajectory_note}")
         run_url = (
             links.build_agent_run_url(server_url, slug(agent_ref), outcome.session_id)
-            if outcome.trajectory is None and outcome.session_id is not None
+            if pushed is None and outcome.session_id is not None
             else None
         )
         if run_url is not None:
@@ -612,6 +720,7 @@ async def arun_experiment(
     dry_run: bool | int = False,
     trajectory_wait_seconds: int | None = None,
     judge: JudgeSettings | None = None,
+    simulator: SimulatorSettings | None = None,
     evaluation_concurrency: int = EVALUATION_CONCURRENCY,
     api_transport: httpx2.AsyncBaseTransport | None = None,
     custom_eval_transport: httpx2.AsyncBaseTransport | None = None,
@@ -624,6 +733,8 @@ async def arun_experiment(
     Same arguments and result as `run_experiment`. The arguments after
     `evaluation_concurrency` exist for tests.
     """
+    if resume is not None and simulator is not None:
+        raise ValueError("simulator sets up a new experiment; a resumed one keeps its own")
     local = LocalConfig.find_or_default(_config_search_starts()).resolve_env(scoring=not dry_run)
     spec = inspect_task(task)
     if model is not None and ignores_model(spec):
@@ -689,7 +800,8 @@ async def arun_experiment(
                 _selection(case_ids, tags),
                 agent=slug(agent_ref),
             )
-            judge_key_for(judge, judge.api_key if judge else None, selected)
+            check_conversation_task(spec, selected)
+            judge_key_for(judge, judge.api_key if judge else None, selected, plays_user=True)
             revision = git_revision(on_disk) if on_disk is not None and on_disk.is_dir() else None
             exp, dropped = await store.start_experiment(
                 ExperimentRequest(
@@ -703,12 +815,13 @@ async def arun_experiment(
                     evalkit_version=version.current(),
                     code_evaluators=sorted(python_evaluators) or None,
                     judge=judge,
+                    simulator=simulator,
                     holder=holder,
                     trajectory_wait_seconds=trajectory_wait_seconds,
                 )
             )
-            if dropped:
-                progress(dropped_cases_text(dropped))
+            for line in dropped.lines():
+                progress(line)
         else:
             exp = await store.transition(resume, ExperimentStatus.RUNNING, holder)
         progress(f"experiment {exp.id}")
@@ -729,16 +842,18 @@ async def arun_experiment(
             judge_api_key=judge.api_key if judge else None,
         )
         cases = {case.case_id: case for case in await store.pinned_cases(exp.id)}
+        check_conversation_task(spec, list(cases.values()))
         for line in await missing_local_keys(deps, definition, cases.values()):
             progress(line)
-        judge_key(deps, exp.config.judge, cases.values())
+        judge_key(deps, exp.config.judge, cases.values(), plays_user=True)
+        played_by = resolve_simulator(deps, exp, cases.values())
         slots = asyncio.Semaphore(max(concurrency or definition.settings.max_concurrent_runs, 1))
         summaries: list[RunSummary] = []
         used_sessions: set[str] = set()
 
         async def one(case: CaseView, repetition: int) -> None:
             async with slots:
-                outcome = await call_task_traced(
+                outcome = await run_case(
                     task,
                     spec,
                     blob=blob,
@@ -748,6 +863,8 @@ async def arun_experiment(
                     model=model,
                     provider=provider,
                     agent=slug(agent_ref),
+                    session_trajectory=sdk_capabilities(definition).provides.session_trajectory,
+                    simulator=played_by,
                 )
             summaries.append(
                 await settle_and_record(
@@ -872,6 +989,7 @@ async def aevaluate_experiment(
                 else None,
                 session_id=r.agent_run.harness_run_id,
                 url=links.build_eval_run_url(active.url, experiment_id, r.case_id),
+                invalid_reason=r.invalid_reason,
             )
             for r in await store.run_details(experiment_id)
         ]
@@ -910,6 +1028,7 @@ def run_experiment(
     dry_run: bool | int = False,
     trajectory_wait_seconds: int | None = None,
     judge: JudgeSettings | None = None,
+    simulator: SimulatorSettings | None = None,
     evaluation_concurrency: int = EVALUATION_CONCURRENCY,
 ) -> ExperimentResult:
     """Run an experiment: call `task` once per case and repetition, store the runs on
@@ -953,7 +1072,12 @@ def run_experiment(
             default judge. `Judge(provider=...)` names an LLM provider configured on
             the server: they run on the server with its stored key.
             `Judge(base_url=..., api_key=...)` brings your own judge: they run on this
-            machine. The key is never stored.
+            machine. The key is never stored. A dataset with conversation cases where a
+            judge plays the user or checks each turn needs
+            `Judge(base_url=..., api_key=...)`: that judge is called from this machine.
+        simulator: How the simulated user is played, as `Simulator(model=...,
+            temperature=..., seed=...)`. Defaults to the judge's settings. Only for a
+            new experiment: a resumed one keeps its own.
         evaluation_concurrency: How many runs are scored at once.
 
     Returns:
@@ -984,6 +1108,7 @@ def run_experiment(
             dry_run=dry_run,
             trajectory_wait_seconds=trajectory_wait_seconds,
             judge=judge,
+            simulator=simulator,
             evaluation_concurrency=evaluation_concurrency,
         )
     )

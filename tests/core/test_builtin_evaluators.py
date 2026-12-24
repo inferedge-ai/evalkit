@@ -100,6 +100,24 @@ async def test_rubric_gap_retries_once(monkeypatch):
     assert {r.name: r.score for r in rows}["answer_rubric_score"] == 1.0
 
 
+async def graded_answer(monkeypatch, context: EvalContext) -> str:
+    prompts = []
+
+    async def judge(cfg, **kwargs):
+        prompts.append(kwargs["user_prompt"])
+        verdict = rubrics.RubricVerdict(index=1, verdict="satisfied", source=None)
+        return rubrics.RubricJudgeOutput(verdicts=[verdict]), JudgeUsage()
+
+    monkeypatch.setattr(rubrics, "call_judge", judge)
+    config = {"rubrics": [{"rubric": "A.", "type": "derived_computation"}]}
+    await rubrics.answer_rubrics(context, config)
+    return prompts[0].split("\nANSWER\n", 1)[1]
+
+
+async def test_rubrics_grade_the_answer_on_a_single_turn(monkeypatch):
+    assert await graded_answer(monkeypatch, ctx()) == "the answer"
+
+
 async def test_presentation_points_weighting(monkeypatch):
     verdicts = presentation.PresentationJudgeOutput(
         verdicts=[

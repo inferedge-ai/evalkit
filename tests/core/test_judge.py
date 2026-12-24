@@ -8,10 +8,12 @@ from respx import MockResponse
 
 from evalkit.contracts.notes import API_TYPES
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core import judge as judge_core
 from evalkit.core.endpoints import UnsafeUrlPart
 from evalkit.core.judge import (
     OPENAI_CLIENT_API_TYPES,
     JudgeFailed,
+    JudgeUsage,
     call_judge,
     configure_litellm,
     hide_base_url,
@@ -134,6 +136,25 @@ async def test_second_failure_raises(llm):
             evaluator_name="x",
         )
     assert route.call_count == 2
+
+
+async def test_usage_passed_in_counts_failed_replies(llm):
+    llm.post(URL).side_effect = [
+        MockResponse(200, json=completion("bad")),
+        MockResponse(200, json=completion("still bad")),
+    ]
+    usage = JudgeUsage(input_tokens=1)
+    with pytest.raises(ValidationError):
+        await call_judge(
+            CFG,
+            api_key="k",
+            system_prompt="s",
+            user_prompt="u",
+            output_type=Verdict,
+            evaluator_name="x",
+            usage=usage,
+        )
+    assert usage == JudgeUsage(input_tokens=201, output_tokens=40)
 
 
 async def test_model_override(llm):
@@ -324,3 +345,72 @@ def test_a_dotless_host_is_left_in_the_words_around_it():
 def test_a_dotted_host_is_hidden_wherever_it_shows():
     hidden = hide_base_url("cannot reach gateway.internal", "http://gateway.internal:4000")
     assert hidden == "cannot reach <base URL>"
+
+
+async def test_tag_overrides_eval_judge(llm):
+    route = llm.post(URL).mock(
+        return_value=MockResponse(200, json=completion('{"score": 1, "reason": "ok"}'))
+    )
+    await call_judge(
+        CFG,
+        api_key="k",
+        system_prompt="sys",
+        user_prompt="user",
+        output_type=Verdict,
+        evaluator_name="simulated_user",
+        tag="eval-simulator",
+    )
+    assert route.calls[0].request.headers["x-litellm-tags"] == (
+        "eval-simulator,evaluator:simulated_user"
+    )
+
+
+async def verdict_from_judge(cfg: JudgeSettings = CFG) -> Verdict:
+    parsed, _ = await call_judge(
+        cfg,
+        api_key="k",
+        system_prompt="s",
+        user_prompt="u",
+        output_type=Verdict,
+        evaluator_name="x",
+    )
+    return parsed
+
+
+async def test_a_call_that_cannot_connect_is_tried_once_more_with_the_full_time(llm, monkeypatch):
+    waits = []
+    send = judge_core.litellm.acompletion
+
+    async def spy(**kwargs):
+        waits.append(kwargs["timeout"])
+        return await send(**kwargs)
+
+    monkeypatch.setattr(judge_core.litellm, "acompletion", spy)
+    answer = httpx.Response(200, json=completion('{"score": 1, "reason": "ok"}'))
+    route = llm.post(URL).mock(side_effect=[httpx.ConnectError("down"), answer])
+    assert (await verdict_from_judge()).score == 1
+    assert route.call_count == 2 and waits == [300, 300]
+
+
+async def test_a_call_that_times_out_is_not_sent_again(llm):
+    route = llm.post(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    with pytest.raises(JudgeFailed):
+        await verdict_from_judge()
+    assert route.call_count == 1
+
+
+@pytest.mark.parametrize("status", [429, 529])
+async def test_a_busy_judge_is_tried_again_after_a_wait(llm, monkeypatch, status):
+    monkeypatch.setattr("evalkit.core.judge.BUSY_WAIT_SECONDS", 0)
+    busy = httpx.Response(status, json={"error": {"message": "high demand"}})
+    answer = httpx.Response(200, json=completion('{"score": 1, "reason": "ok"}'))
+    route = llm.post(URL).mock(side_effect=[busy, answer])
+    assert (await verdict_from_judge()).score == 1
+    assert route.call_count == 2
+
+
+async def test_an_answered_error_is_not_tried_again(llm):
+    route = llm.post(URL).mock(return_value=httpx.Response(400, json={"error": {"message": "no"}}))
+    with pytest.raises(JudgeFailed):
+        await verdict_from_judge()
+    assert route.call_count == 1

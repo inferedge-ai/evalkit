@@ -27,6 +27,13 @@ from pydantic import (
     model_validator,
 )
 
+from evalkit.contracts.conversation import (
+    MAX_TURNS,
+    ConversationSpec,
+    expect_problem,
+    turn_limit_problem,
+)
+
 AnswerRubricType = Literal[
     "factual_retrieval",
     "derived_computation",
@@ -278,6 +285,30 @@ class OverlayTrajectoryEvaluators(BaseModel):
         }
 
 
+class SimulatorFidelity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ClaimGrounding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ConversationEvaluators(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    simulator_fidelity: SimulatorFidelity | None = Field(
+        default=None,
+        description="Simulated and hybrid modes: checks that the simulated user kept to its "
+        "scenario. Takes no settings: write `simulator_fidelity: {}`.",
+    )
+    claim_grounding: ClaimGrounding | None = Field(
+        default=None,
+        description="Checks every figure and link the assistant gave against the tool results and"
+        " user messages it had at that point. A flag outside every bucket. Takes no settings:"
+        " write `claim_grounding: {}`.",
+    )
+
+
 def _dump_evaluator_config(value: Any) -> Any:
     if isinstance(value, BaseModel):
         return value.model_dump()
@@ -294,11 +325,12 @@ class CaseEvaluators(BaseModel):
 
     output: OutputEvaluators = Field(default_factory=OutputEvaluators)
     trajectory: TrajectoryEvaluators = Field(default_factory=TrajectoryEvaluators)
+    conversation: ConversationEvaluators = Field(default_factory=ConversationEvaluators)
     custom: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
     def as_metadata(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
-        for family in ("output", "trajectory"):
+        for family in ("output", "trajectory", "conversation"):
             sub = getattr(self, family)
             block = {
                 name: _dump_evaluator_config(value)
@@ -323,6 +355,7 @@ class Case(BaseModel):
     fixtures: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
     expected: dict[str, Any] | None = None
     evaluators: CaseEvaluators = Field(default_factory=CaseEvaluators)
+    conversation: ConversationSpec | None = None
 
 
 class OverlayEvaluators(BaseModel):
@@ -359,6 +392,7 @@ class SuiteDefaults(BaseModel):
     input: dict[str, Any] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
     max_response_time: Annotated[float, Field(gt=0)] | MaxResponseTime | None = None
+    max_turns: Annotated[int, Field(ge=1, le=MAX_TURNS)] | None = None
     agents: list[AgentName] | None = None
 
     @field_validator("input", "tags", mode="before")
@@ -507,7 +541,7 @@ def _check(
 def _apply_defaults(case: Case, defaults: SuiteDefaults) -> Case:
     output = case.evaluators.output
     mrt = defaults.max_response_time
-    if mrt is not None and output.max_response_time is None:
+    if mrt is not None and output.max_response_time is None and case.conversation is None:
         output = output.model_copy(
             update={
                 "max_response_time": mrt
@@ -520,8 +554,22 @@ def _apply_defaults(case: Case, defaults: SuiteDefaults) -> Case:
             "input": {**defaults.input, **case.input},
             "tags": list(dict.fromkeys(defaults.tags + case.tags)),
             "evaluators": case.evaluators.model_copy(update={"output": output}),
+            "conversation": _conversation_with_defaults(case.conversation, defaults),
         }
     )
+
+
+def _conversation_with_defaults(
+    conversation: ConversationSpec | None, defaults: SuiteDefaults
+) -> ConversationSpec | None:
+    if (
+        conversation is None
+        or conversation.user.mode == "golden"
+        or conversation.max_turns is not None
+        or defaults.max_turns is None
+    ):
+        return conversation
+    return conversation.model_copy(update={"max_turns": defaults.max_turns})
 
 
 def _file_problem(path: Path, message: str) -> CaseSchemaError:
@@ -578,6 +626,13 @@ def load_cases_from_yaml(path: Path) -> tuple[list[Case], list[Overlay]]:
         for item in case_items
         if (case := _check(Case, item, "id", problems)) is not None
     ]
+    problems.extend(
+        SchemaProblem(case.id, [problem])
+        for case in cases
+        if case.conversation is not None
+        and (problem := turn_limit_problem(case.conversation) or expect_problem(case.conversation))
+        is not None
+    )
     default_agents = defaults.agents
     overlays = [
         overlay
@@ -616,6 +671,10 @@ def content_hash(case: Case, files: list[dict[str, str]] | None = None) -> str:
             "evaluators": case.evaluators.as_metadata(),
         },
     }
+    if case.conversation is not None:
+        body["metadata"]["conversation"] = case.conversation.model_dump(
+            mode="json", exclude_defaults=True
+        )
     encoded = json.dumps(body, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:16]
 

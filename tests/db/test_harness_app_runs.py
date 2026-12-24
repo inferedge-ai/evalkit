@@ -490,3 +490,90 @@ async def test_a_pass_updates_no_run_that_misses_nothing(app_run_world):
     finally:
         event.remove(Engine, "before_cursor_execute", record)
     assert updates == []
+
+
+async def record_eval(
+    world, harness_run_id: str, session_id: str | None, agent_id: int | None = None
+) -> None:
+    async with world.factory() as s:
+        await insert_agent_run(
+            s,
+            agent_id or world.harness_agent.id,
+            AgentRunRecord(
+                harness_run_id=harness_run_id,
+                session_id=session_id,
+                status=RunStatus.COMPLETED,
+                started_at=datetime.now(UTC),
+            ),
+            RunKind.EVAL,
+        )
+        await s.commit()
+
+
+async def test_earlier_runs_of_an_eval_session_are_not_stored_as_app_runs(app_run_world):
+    world = app_run_world
+    world.add_run("t1", minutes_ago=12, session_id="conv-1")
+    world.add_run("t2", minutes_ago=10, session_id="conv-1")
+    await record_eval(world, "t2", "conv-1")
+    result = await world.harness_pass()
+    assert result.stored == 0
+    assert [run.kind for run in await world.runs()] == ["eval"]
+
+
+async def test_runs_of_an_eval_session_are_skipped_when_its_recorded_run_is_not_listed(
+    app_run_world,
+):
+    world = app_run_world
+    world.add_run("t1", minutes_ago=12, session_id="conv-1")
+    world.add_run("a1", minutes_ago=11, session_id="chat-2")
+    await record_eval(world, "t9", "conv-1")
+    result = await world.harness_pass()
+    assert result.stored == 1
+    assert app_run_ids(await world.runs()) == ["a1"]
+
+
+async def test_an_eval_run_takes_over_the_app_rows_of_its_session(app_run_world):
+    world = app_run_world
+    world.add_run("t1", minutes_ago=12, session_id="conv-1")
+    world.add_run("a1", minutes_ago=11, session_id="chat-2")
+    assert (await world.harness_pass()).stored == 2
+    [taken] = [run for run in await world.runs() if run.harness_run_id == "t1"]
+    assert await world.gauges(taken.id)
+    await record_eval(world, "t2", "conv-1")
+    runs = await world.runs()
+    assert sorted((run.harness_run_id, run.kind) for run in runs) == [
+        ("a1", "app"),
+        ("t2", "eval"),
+    ]
+    assert await world.gauges(taken.id) == {}
+    world.add_run("t2", minutes_ago=10, session_id="conv-1")
+    assert (await world.harness_pass()).stored == 0
+
+
+async def test_an_eval_run_leaves_app_rows_alone_without_a_shared_session(app_run_world):
+    world = app_run_world
+    world.add_run("t1", minutes_ago=12, session_id="conv-1")
+    assert (await world.harness_pass()).stored == 1
+    await record_eval(world, "x1", None)
+    await record_eval(world, "x2", "conv-1", agent_id=world.agent.id)
+    assert app_run_ids(await world.runs()) == ["t1"]
+
+
+async def test_a_refused_eval_insert_leaves_the_app_rows_of_its_session(app_run_world):
+    world = app_run_world
+    await record_eval(world, "t2", "conv-1")
+    async with world.factory() as s:
+        await insert_agent_run(
+            s,
+            world.harness_agent.id,
+            AgentRunRecord(
+                harness_run_id="t1",
+                session_id="conv-1",
+                status=RunStatus.COMPLETED,
+                started_at=datetime.now(UTC),
+            ),
+            RunKind.APP,
+        )
+        await s.commit()
+    await record_eval(world, "t2", "conv-1")
+    assert app_run_ids(await world.runs()) == ["t1"]

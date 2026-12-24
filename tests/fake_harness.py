@@ -1,11 +1,25 @@
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 
 RUN_CREATED_AT = datetime(2026, 9, 1, tzinfo=UTC)
 DEFAULT_TRAJECTORY = json.loads((Path(__file__).parent / "data" / "atif_full.json").read_text())
+
+
+def conversation_trajectory(turns: list[tuple[str, str]], session_id: str | None = None) -> dict:
+    steps: list[dict] = []
+    for user, reply in turns:
+        steps.append({"step_id": len(steps) + 1, "source": "user", "message": user})
+        steps.append({"step_id": len(steps) + 1, "source": "agent", "message": reply})
+    return {
+        "schema_version": "ATIF-v1.8",
+        "session_id": session_id,
+        "agent": {"name": "fake"},
+        "steps": steps,
+    }
 
 
 class FakeHarness:
@@ -25,7 +39,23 @@ class FakeHarness:
         stop_settles_after_polls: int = 0,
         ignore_time_filter: bool = False,
         page_cap: int | None = None,
+        conversation: Literal["stateless", "stateful"] | None = None,
+        end_after_turns: int | None = None,
+        reuse_run_id_on_turn: int | None = None,
+        model_by_turn: dict[int, str] | None = None,
+        omit_session_id: bool = False,
+        fail_on_turn: int | None = None,
+        session_id_on_turn: dict[int, str] | None = None,
     ):
+        self.conversation = conversation
+        self.end_after_turns = end_after_turns
+        self.reuse_run_id_on_turn = reuse_run_id_on_turn
+        self.model_by_turn = model_by_turn or {}
+        self.omit_session_id = omit_session_id
+        self.fail_on_turn = fail_on_turn
+        self.session_id_on_turn = session_id_on_turn or {}
+        self.sessions: dict[str, list[str]] = {}
+        self.session_turns: dict[str, list[tuple[str, str]]] = {}
         self.ignore_time_filter = ignore_time_filter
         self.page_cap = page_cap
         self.answer = answer
@@ -68,6 +98,9 @@ class FakeHarness:
             },
             "limits": {"max_concurrent_runs": 8},
         }
+        if conversation is not None:
+            self.capabilities["accepts"]["conversation"] = True
+            self.capabilities["provides"]["session_trajectory"] = conversation == "stateful"
         for key, value in (capabilities_overrides or {}).items():
             if isinstance(value, dict):
                 self.capabilities[key] = {**self.capabilities.get(key, {}), **value}
@@ -112,6 +145,8 @@ class FakeHarness:
                 payload = await request.json()
                 if payload.get("files"):
                     self.received_file_urls[run_id] = payload["files"]
+            if self.conversation is not None and payload.get("conversation"):
+                return self._start_turn(run_id, payload)
             self.received_payloads[run_id] = payload
             self.runs[run_id] = {
                 "polls": 0,
@@ -170,12 +205,12 @@ class FakeHarness:
                 if run["polls_after_stop"] <= self.stop_settles_after_polls:
                     return {"status": "running", "model": model}
                 return {"status": "cancelled", "model": model}
-            if self.fail_run:
+            if self.fail_run or run.get("fail"):
                 return {"status": "failed", "error": "agent crashed", "model": model}
             if run["polls"] > self.complete_after_polls:
                 completed = {
                     "status": "completed",
-                    "answer": self.answer,
+                    "answer": run.get("answer", self.answer),
                     "model": model,
                     "artifacts": [
                         {"name": "report.md", "path": "outputs/report.md"},
@@ -183,6 +218,8 @@ class FakeHarness:
                 }
                 if self.output is not None:
                     completed["output"] = self.output
+                if run.get("conversation_ended"):
+                    completed["conversation_ended"] = True
                 return completed
             return {"status": "running", "model": model}
 
@@ -200,6 +237,9 @@ class FakeHarness:
                 raise HTTPException(status_code=404, detail="no trajectory")
             if self._get(run_id).get("trajectory_error"):
                 raise HTTPException(status_code=500, detail="trajectory failed")
+            run = self._get(run_id)
+            if "turn" in run:
+                return self._turn_trajectory(run)
             return self.trajectory_doc
 
         @app.get("/evalkit/v1/runs/{run_id}/files")
@@ -222,6 +262,41 @@ class FakeHarness:
             return Response(content=self.workspace_files[path])
 
         return app
+
+    def _start_turn(self, run_id: str, payload: dict) -> dict:
+        conversation = payload["conversation"]
+        session_id = conversation.get("session_id")
+        if session_id is None:
+            session_id = f"conv-{len(self.sessions) + 1}"
+        run_ids = self.sessions.setdefault(session_id, [])
+        turn = len(run_ids) + 1
+        if turn == self.reuse_run_id_on_turn and run_ids:
+            run_id = run_ids[-1]
+        run_ids.append(run_id)
+        user = conversation["messages"][-1]["content"]
+        answer = f"reply {turn}: {user}"
+        self.session_turns.setdefault(session_id, []).append((user, answer))
+        self.received_payloads[run_id] = payload
+        self.runs[run_id] = {
+            "polls": 0,
+            "stopped": False,
+            "payload": payload,
+            "model": self.model_by_turn.get(turn) or payload.get("model") or self.model,
+            "session_id": session_id,
+            "turn": turn,
+            "answer": answer,
+            "conversation_ended": turn == self.end_after_turns,
+            "fail": turn == self.fail_on_turn,
+        }
+        if self.omit_session_id:
+            return {"run_id": run_id}
+        return {"run_id": run_id, "session_id": self.session_id_on_turn.get(turn, session_id)}
+
+    def _turn_trajectory(self, run: dict) -> dict:
+        turns = self.session_turns[run["session_id"]]
+        if self.conversation == "stateful":
+            return conversation_trajectory(turns[: run["turn"]], run["session_id"])
+        return conversation_trajectory([turns[run["turn"] - 1]], run["session_id"])
 
     def _get(self, run_id: str) -> dict:
         if run_id not in self.runs:

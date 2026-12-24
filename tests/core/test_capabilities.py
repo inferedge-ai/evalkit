@@ -31,6 +31,42 @@ def test_sdk_snapshot_carries_the_agent_input_schema():
     assert sdk_capabilities(agent).effective_input_schema == schema
 
 
+def test_sdk_snapshot_carries_user_facing_tools():
+    settings = AgentSettings(
+        provides={"user_input_tools": ["ask_person"], "shown_content_tools": ["show_card"]}
+    )
+    caps = sdk_capabilities(fake_agent("sdk", harness_url=None, settings=settings))
+    assert caps.provides.user_input_tools == ["ask_person"]
+    assert caps.provides.shown_content_tools == ["show_card"]
+
+
+def test_traced_snapshot_takes_user_facing_tools_from_the_agent():
+    settings = AgentSettings(provides={"shown_content_tools": ["show_card"]})
+    agent = fake_agent("otel", trajectory_source=TrajectorySource.OTEL, settings=settings)
+    caps = traced_capabilities(Capabilities(agent="otel"), agent)
+    assert caps.provides.shown_content_tools == ["show_card"]
+    assert caps.provides.user_input_tools == []
+
+
+def test_agent_settings_round_trip_user_facing_tools():
+    settings = AgentSettings(provides={"user_input_tools": ["ask_person"], "thinking": True})
+    assert AgentSettings.model_validate(settings.model_dump()) == settings
+
+
+@pytest.mark.parametrize(
+    "provides",
+    [
+        {"thinking": ["x"]},
+        {"user_input_tools": True},
+        {"user_input_tools": "ask_person"},
+        {"user_input_tools": ["a"], "shown_content_tools": ["a"]},
+    ],
+)
+def test_agent_settings_refuse_provides_the_capabilities_would_refuse(provides):
+    with pytest.raises(ValidationError):
+        AgentSettings(provides=provides)
+
+
 def test_agent_settings_refuse_an_invalid_input_schema():
     with pytest.raises(ValidationError, match="not a valid JSON Schema"):
         AgentSettings(input_schema={"type": 5})

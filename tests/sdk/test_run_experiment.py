@@ -34,6 +34,7 @@ from evalkit.db.session import make_session_factory, tenant_session
 from evalkit.db.store import PgStore
 from evalkit.sdk import (
     RunResult,
+    Simulator,
     aevaluate_experiment,
     arun_experiment,
     evaluator,
@@ -80,6 +81,13 @@ def server(tmp_path_factory, stub_judges_module, module_db_url):
             mapping=reference_mapping(),
         )
         await seed_agent(factory, "pushed", "admin", harness_url=None, settings=AgentSettings())
+        await seed_agent(
+            factory,
+            "replaying",
+            "admin",
+            harness_url=None,
+            settings=AgentSettings(provides={"session_trajectory": True}),
+        )
         await seed_agent(factory, "harnessy", "admin", harness_url="http://x")
         await seed_agent(
             factory,
@@ -636,6 +644,23 @@ async def test_only_a_base_url_judge_needs_a_local_key_and_names_it_before_any_t
     )
 
 
+async def test_run_experiment_records_simulator(env):
+    srv, blob, provider = env
+    common = {
+        "dataset": "finance",
+        "workspace": "canonical",
+        "agent": "pushed",
+        "task": lambda q: RunResult(answer="ok", trajectory=DEFAULT_TRAJECTORY),
+        "tracer_provider": provider,
+    }
+    simulator = Simulator(model="user-model", temperature=0.2, seed=5)
+    result = await arun_experiment(**common, simulator=simulator)
+    exp, _ = await srv.experiment(result.experiment_id)
+    assert exp.config.simulator == simulator
+    with pytest.raises(ValueError, match="resumed one keeps its own"):
+        await arun_experiment(**common, simulator=simulator, resume=result.experiment_id)
+
+
 async def test_dry_run_applies_case_ids_and_tags(env):
     srv, blob, provider = env
     common = {
@@ -981,3 +1006,199 @@ async def test_evaluate_experiment_without_a_token_or_stored_login_names_evalkit
     monkeypatch.chdir(tmp_path)
     with pytest.raises(LookupError, match="EVALKIT_TOKEN is not set"):
         await aevaluate_experiment(experiment_id=1)
+
+
+def chat_suite(tmp_path, name: str, turns: list[str], question: str = "hi") -> None:
+    suite = tmp_path / "evalkit" / "cases" / name
+    suite.mkdir(parents=True)
+    (suite / "cases.yaml").write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {
+                        "id": f"{name}-1",
+                        "input": {"question": question},
+                        "conversation": {"user": {"mode": "scripted", "turns": turns}},
+                    }
+                ]
+            }
+        )
+    )
+
+
+def llm_attrs(messages: list[dict], answer: str) -> dict:
+    attrs = {**LLM_ATTRS, "llm.output_messages.0.message.content": answer}
+    for i, message in enumerate(messages):
+        attrs[f"llm.input_messages.{i}.message.role"] = message["role"]
+        attrs[f"llm.input_messages.{i}.message.content"] = message["content"]
+    return attrs
+
+
+async def test_scripted_conversation_is_one_agent_run(env, tmp_path):
+    srv, blob, provider = env
+    chat_suite(tmp_path, "chat-pushed", ["more", "thanks"])
+    seen: list[list[dict]] = []
+
+    def task(messages):
+        seen.append(messages)
+        return RunResult(answer=f"a{len(seen)}", trajectory=DEFAULT_TRAJECTORY)
+
+    result = await arun_experiment(
+        dataset="chat-pushed", agent="pushed", task=task, trajectory_wait_seconds=0
+    )
+    assert [len(m) for m in seen] == [1, 3, 5]
+    [summary] = result.runs
+    assert summary.status == "completed" and summary.trajectory_status == "valid"
+    _, [run] = await srv.experiment(result.experiment_id)
+    record = run.agent_run
+    assert record.answer == "a3"
+    conversation = run.conversation
+    assert conversation["turns"] == 3
+    assert conversation["ended_by"] == "script_end"
+    assert conversation["user_messages"] == ["hi", "more", "thanks"]
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{record.trajectory_key}"])
+    assert [t["turn"] for t in doc["extra"]["conversation_turns"]] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(("pushes", "status"), [(3, "valid"), (1, "partial")])
+async def test_an_agent_that_pushes_the_whole_session_is_not_counted_twice(
+    env, tmp_path, pushes, status
+):
+    srv, blob, _ = env
+    name = f"chat-replayed-{pushes}"
+    chat_suite(tmp_path, name, ["more", "thanks"])
+    source = {"user": "user", "assistant": "agent"}
+
+    def task(messages, metadata):
+        said = [*messages, {"role": "assistant", "content": "ok"}]
+        steps = [
+            {"step_id": i, "source": source[m["role"]], "message": m["content"]}
+            for i, m in enumerate(said, 1)
+        ]
+        pushed = {"schema_version": "ATIF-v1.8", "agent": {"name": "bot"}, "steps": steps}
+        return RunResult(answer="ok", trajectory=pushed if metadata["turn"] <= pushes else None)
+
+    result = await arun_experiment(
+        dataset=name, agent="replaying", task=task, trajectory_wait_seconds=0
+    )
+    [summary] = result.runs
+    assert summary.status == "completed" and summary.trajectory_status == status
+    _, [run] = await srv.experiment(result.experiment_id)
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{run.agent_run.trajectory_key}"])
+    assert [(s["source"], s["message"]) for s in doc["steps"]] == [
+        ("user", "hi"),
+        ("agent", "ok"),
+        ("user", "more"),
+        ("agent", "ok"),
+        ("user", "thanks"),
+        ("agent", "ok"),
+    ]
+    assert doc["extra"].get("conversation_missing_turns", []) == list(range(pushes + 1, 4))
+    assert (run.agent_run.trajectory_note is None) == (status == "valid")
+
+
+@pytest.mark.parametrize("traced", [False, True])
+async def test_a_turn_without_a_pushed_trajectory_keeps_the_others_unless_spans_exist(
+    env, tmp_path, traced
+):
+    srv, blob, provider = env
+    name = f"chat-some-pushed-{traced}".lower()
+    chat_suite(tmp_path, name, ["more"])
+    tracer = provider.get_tracer("client")
+
+    def task(messages, metadata):
+        if traced:
+            with tracer.start_as_current_span("llm", attributes=llm_attrs(messages, "traced")):
+                pass
+        step = {"step_id": 1, "source": "agent", "message": "pushed"}
+        document = {"schema_version": "ATIF-v1.8", "agent": {"name": "bot"}, "steps": [step]}
+        answer = "traced" if traced else "pushed"
+        return RunResult(answer=answer, trajectory=document if metadata["turn"] == 1 else None)
+
+    result = await arun_experiment(
+        dataset=name,
+        agent="sdk",
+        task=task,
+        tracer_provider=provider,
+        poll_interval=0.2,
+        trajectory_wait_seconds=5 if traced else 0,
+    )
+    [summary] = result.runs
+    _, [run] = await srv.experiment(result.experiment_id)
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{run.agent_run.trajectory_key}"])
+    replies = [s["message"] for s in doc["steps"] if s["source"] == "agent"]
+    if traced:
+        assert summary.trajectory_status == "valid"
+        assert replies == ["traced", "traced"]
+    else:
+        assert summary.trajectory_status == "partial"
+        assert summary.trajectory_note == "turn 2 has no trajectory"
+        assert replies == ["pushed", "pushed"]
+        assert doc["extra"]["conversation_missing_turns"] == [2]
+
+
+async def test_otel_conversation_reads_one_trajectory_from_the_shared_session(env, tmp_path):
+    srv, blob, provider = env
+    chat_suite(tmp_path, "chat-otel", ["more", "thanks"])
+    tracer = provider.get_tracer("client")
+
+    def task(messages):
+        answer = f"a{(len(messages) + 1) // 2}"
+        with tracer.start_as_current_span("llm", attributes=llm_attrs(messages, answer)):
+            pass
+        return answer
+
+    result = await arun_experiment(
+        dataset="chat-otel", agent="sdk", task=task, tracer_provider=provider, poll_interval=0.2
+    )
+    [summary] = result.runs
+    assert summary.status == "completed" and summary.trajectory_status == "valid"
+    _, [run] = await srv.experiment(result.experiment_id)
+    record = run.agent_run
+    assert record.harness_run_id == summary.session_id
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{record.trajectory_key}"])
+    steps = [(s["source"], s["message"]) for s in doc["steps"]]
+    assert steps == [
+        ("user", "hi"),
+        ("agent", "a1"),
+        ("user", "more"),
+        ("agent", "a2"),
+        ("user", "thanks"),
+        ("agent", "a3"),
+    ]
+    assert record.metrics["input_tokens"] == 9
+
+
+async def test_otel_conversation_keeps_repeated_user_text(env, tmp_path):
+    srv, blob, provider = env
+    chat_suite(tmp_path, "chat-yes", ["yes", "yes"])
+    tracer = provider.get_tracer("client")
+
+    def task(messages):
+        latest = messages[-1:]
+        with tracer.start_as_current_span("llm", attributes=llm_attrs(latest, "ok")):
+            pass
+        return "ok"
+
+    result = await arun_experiment(
+        dataset="chat-yes", agent="sdk", task=task, tracer_provider=provider, poll_interval=0.2
+    )
+    _, [run] = await srv.experiment(result.experiment_id)
+    record = run.agent_run
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{record.trajectory_key}"])
+    users = [s["message"] for s in doc["steps"] if s["source"] == "user"]
+    assert users == ["hi", "yes", "yes"]
+
+
+async def test_a_conversation_task_without_messages_is_refused_before_any_run(env, tmp_path):
+    srv, blob, provider = env
+    chat_suite(tmp_path, "chat-refused", ["more"])
+    before = await srv.count()
+    with pytest.raises(TypeError, match="`messages` parameter"):
+        await arun_experiment(
+            dataset="chat-refused",
+            agent="pushed",
+            task=lambda input: "x",
+            trajectory_wait_seconds=0,
+        )
+    assert await srv.count() == before

@@ -37,6 +37,46 @@ def test_summary_without_any_scored_bucket_has_no_buckets_heading():
     assert "buckets:" not in lines
 
 
+def _reliability(**kw):
+    return {
+        "runs": 18,
+        "cases": 5,
+        "skipped_cases": 0,
+        "pass_1": 0.72,
+        "pass_1_ci": {"low": 0.61, "high": 0.81},
+        "pass_k": [
+            {"k": 1, "value": 0.72, "cases": 5},
+            {"k": 4, "value": 0.4, "cases": 5},
+        ],
+        "mean_spread": 0.35,
+        **kw,
+    }
+
+
+def test_summary_shows_reliability_line_after_buckets():
+    lines = summary_lines({**REPORT, "reliability": _reliability()})
+    at = lines.index("reliability: pass^1 0.72 (0.61–0.81) · pass^4 0.40 · P90–P10 0.35")
+    assert lines[at + 1] == "  (18 runs over 5 cases)"
+    assert lines[at - 1].startswith("  trajectory")
+
+
+def test_summary_reliability_names_partial_coverage_and_skipped_cases():
+    rel = _reliability(
+        skipped_cases=1,
+        pass_k=[{"k": 1, "value": 0.72, "cases": 5}, {"k": 3, "value": 0.5, "cases": 2}],
+        mean_spread=None,
+    )
+    lines = summary_lines({**REPORT, "reliability": rel})
+    assert "reliability: pass^1 0.72 (0.61–0.81) · pass^3 0.50 (2 of 5 cases)" in lines
+    assert "  (18 runs over 5 cases, 1 without a counted run)" in lines
+
+
+def test_summary_without_reliability_has_no_line():
+    assert not any(line.startswith("reliability") for line in summary_lines(REPORT))
+    lines = summary_lines({**REPORT, "reliability": None})
+    assert not any(line.startswith("reliability") for line in lines)
+
+
 def _case(case_id, overall, **scores):
     return {
         "case_id": case_id,
@@ -180,6 +220,61 @@ def test_summary_reports_a_case_with_one_errored_repetition_as_partly_errored():
     lines = summary_lines(report)
     assert "cases: 2, 1 partly errored (scored only on the runs that completed)" in lines
     assert "  content        1.00" in lines
+
+
+def test_summary_counts_invalid_runs():
+    report = {
+        **REPORT,
+        "buckets": {"content": 1.0},
+        "selected_cases": 2,
+        "invalid_runs": 1,
+        "total_runs": 4,
+        "cases": [_case("a", 1.0), _case("b", 1.0)],
+    }
+    lines = summary_lines(report)
+    assert (
+        "cases: 2, 1 of 4 runs invalid (evalkit's judge failed playing the user or checking"
+        " a turn; not scored, resume the experiment to run them again)"
+    ) in lines
+
+
+def test_summary_counts_invalid_runs_without_a_total():
+    report = {**REPORT, "invalid_runs": 1, "cases": [_case("a", 1.0)]}
+    assert any(line.startswith("cases: 1, 1 run invalid (") for line in summary_lines(report))
+
+
+def test_summary_counts_flagged_conversations():
+    report = {**REPORT, "flagged_runs": 2, "cases": [_case("a", 1.0)]}
+    assert (
+        "cases: 1, 2 conversations flagged (the simulated user broke its scenario; scores kept,"
+        " left out of pass^k, read them before trusting them)"
+    ) in summary_lines(report)
+
+
+def test_summary_counts_conversations_with_an_ungrounded_claim():
+    report = {**REPORT, "ungrounded_runs": 1, "cases": [_case("a", 1.0)]}
+    assert (
+        "cases: 1, 1 conversation gave a figure or link that what the agent was given contradicts"
+        " or never mentions (scores kept; see claim_grounding)"
+    ) in summary_lines(report)
+
+
+def test_a_low_claim_grounding_does_not_make_a_case_failing():
+    report = {**REPORT, "cases": [_case("a", 1.0, claim_grounding=0.0)]}
+    assert not any(line.startswith("failing cases") for line in summary_lines(report))
+
+
+def test_summary_counts_conversations_that_were_not_tested():
+    report = {**REPORT, "not_tested_runs": 1, "cases": [_case("a", 1.0)]}
+    assert (
+        "cases: 1, 1 conversation not tested (what the case tests never came up; neither"
+        " passed nor failed)"
+    ) in summary_lines(report)
+
+
+def test_a_low_simulator_fidelity_does_not_make_a_case_failing():
+    report = {**REPORT, "cases": [_case("a", 1.0, simulator_fidelity=0.2)]}
+    assert not any(line.startswith("failing cases") for line in summary_lines(report))
 
 
 def test_summary_counts_coverage_against_the_selected_cases():

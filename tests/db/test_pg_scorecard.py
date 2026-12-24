@@ -29,7 +29,14 @@ Score = tuple[str, str, EvaluationSource, EvaluatorKind, float | None, str | Non
 
 
 def ev(
-    name, value=None, *, producer=None, source=EvaluationSource.BUILTIN, gauge=False, error=None
+    name,
+    value=None,
+    *,
+    producer=None,
+    source=EvaluationSource.BUILTIN,
+    gauge=False,
+    error=None,
+    label=None,
 ):
     return (
         name,
@@ -38,6 +45,7 @@ def ev(
         EvaluatorKind.GAUGE if gauge else EvaluatorKind.SCORE,
         value,
         error,
+        label,
     )
 
 
@@ -106,9 +114,15 @@ async def _store(s, exp_id, runs) -> None:
                 ref.experiment_run_id,
                 [
                     EvaluationRow(
-                        producer=producer, name=name, kind=kind, source=source, value=v, error=e
+                        producer=producer,
+                        name=name,
+                        kind=kind,
+                        source=source,
+                        value=v,
+                        error=e,
+                        label=label,
                     )
-                    for name, producer, source, kind, v, e in batch
+                    for name, producer, source, kind, v, e, label in batch
                 ],
             )
 
@@ -161,6 +175,10 @@ EXPECTED = {
             "errors": {},
             "run_errors": [],
             "errored_runs": 0,
+            "invalid_runs": 0,
+            "flagged_runs": 0,
+            "ungrounded_runs": 0,
+            "not_tested_runs": 0,
             "repetitions": 2,
             "overall": pytest.approx(1.6 / 3),
             "baseline_overall": 0.2,
@@ -173,6 +191,10 @@ EXPECTED = {
             "errors": {"broken": "500 from evaluator"},
             "run_errors": ["harness crashed"],
             "errored_runs": 1,
+            "invalid_runs": 0,
+            "flagged_runs": 0,
+            "ungrounded_runs": 0,
+            "not_tested_runs": 0,
             "repetitions": 2,
             "overall": 1.0,
             "baseline_overall": 1.0,
@@ -290,11 +312,124 @@ async def test_errored_follows_the_run_status_and_answer(
     assert ("q-3" in scored) == (finished and not errored)
 
 
-DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE = (
+async def test_an_invalid_run_is_neither_scored_nor_errored(session_factory, experiments):
+    current, _ = experiments
+    run = run_record(RunStatus.CANCELLED, answer="half", output={"total": 1})
+    async with session_factory() as s:
+        await record_run(s, current, "q-3", 1, run, None, invalid_reason="simulated user failed")
+        report = assemble_report(await aggregate(s, current))
+        scored = {r.case.case_id for r in await runs_to_score(s, current, force=True)}
+        counted = await progress(s, current)
+    assert (report.errored_cases, counted.errored) == (0, 0)
+    assert (report.invalid_runs, counted.invalid_runs) == (1, 1)
+    assert report.total_runs == 5
+    assert "q-3" not in scored
+
+
+async def test_a_case_whose_other_runs_errored_is_errored(session_factory, experiments):
+    current, _ = experiments
+    invalid = run_record(RunStatus.CANCELLED)
+    async with session_factory() as s:
+        await record_run(s, current, "q-3", 1, run_record(RunStatus.FAILED, error="boom"), None)
+        await record_run(s, current, "q-3", 2, invalid, None, invalid_reason="stop judge failed")
+        report = assemble_report(await aggregate(s, current))
+        counted = await progress(s, current)
+    assert (report.errored_cases, report.invalid_runs) == (1, 1)
+    q3 = next(row for row in report.cases if row.case_id == "q-3")
+    assert (q3.errored_runs, q3.invalid_runs, q3.run_errors) == (1, 1, ["boom"])
+    assert (counted.errored, counted.partly_errored, counted.invalid_runs) == (1, 1, 1)
+
+
+async def test_ungrounded_runs_count_and_leave_the_scores_alone(session_factory, experiments):
+    current, _ = experiments
+    good = ev("answer_rubric_score", 1.0, producer="answer_rubric")
+    runs = {
+        ("q-3", 1): (None, [[good, ev("claim_grounding", 0.5, label="flag")]]),
+        ("q-3", 2): (None, [[good, ev("claim_grounding", None, error="boom")]]),
+    }
+    async with session_factory() as s:
+        await _store(s, current, runs)
+        aggregated = await aggregate(s, current)
+        report = assemble_report(aggregated)
+    q3 = next(row for row in report.cases if row.case_id == "q-3")
+    assert (report.ungrounded_runs, q3.ungrounded_runs) == (1, 1)
+    assert (report.flagged_runs, q3.overall) == (0, 1.0)
+    outcomes = [o for o in aggregated.run_outcomes if o.case_id == "q-3"]
+    assert [o.evaluator_errors for o in outcomes] == [0, 0]
+    [stat] = [e for e in report.evaluators if e.name == "claim_grounding"]
+    assert stat.bucket is None
+
+
+async def test_flagged_runs_count(session_factory, experiments):
+    current, _ = experiments
+    runs = {
+        ("q-3", 1): (
+            None,
+            [
+                [
+                    ev("answer_rubric_score", 1.0, producer="answer_rubric"),
+                    ev("simulator_fidelity", 0.6),
+                ]
+            ],
+        ),
+        ("q-3", 2): (
+            None,
+            [
+                [
+                    ev("answer_rubric_score", 1.0, producer="answer_rubric"),
+                    ev("simulator_fidelity", 1.0),
+                ]
+            ],
+        ),
+    }
+    async with session_factory() as s:
+        await _store(s, current, runs)
+        report = assemble_report(await aggregate(s, current))
+    q3 = next(row for row in report.cases if row.case_id == "q-3")
+    assert (report.flagged_runs, q3.flagged_runs) == (1, 1)
+    assert q3.scores["simulator_fidelity"] == pytest.approx(0.8)
+    assert q3.overall == 1.0
+    [stat] = [e for e in report.evaluators if e.name == "simulator_fidelity"]
+    assert stat.bucket is None
+    assert report.reliability.runs == 4
+
+
+async def test_a_run_that_was_not_tested_neither_passes_nor_fails(session_factory, experiments):
+    current, _ = experiments
+    content = ev("answer_rubric_score", 1.0, producer="answer_rubric")
+    failed = ev("answer_rubric_score", 0.2, producer="answer_rubric")
+    untested = ev("trajectory_rubric_score", None, label="not_tested")
+    runs = {
+        ("q-3", 1): (None, [[content, untested]]),
+        ("q-3", 2): (None, [[failed, untested]]),
+    }
+    async with session_factory() as s:
+        await _store(s, current, runs)
+        report = assemble_report(await aggregate(s, current))
+    q3 = next(row for row in report.cases if row.case_id == "q-3")
+    assert (report.not_tested_runs, q3.not_tested_runs) == (1, 1)
+    assert "trajectory_rubric_score" not in q3.errors
+
+
+async def test_a_fact_never_asked_for_leaves_a_run_that_was_scored_counted(
+    session_factory, experiments
+):
+    current, _ = experiments
+    unasked = ev("answer_rubric_score", None, label="not_tested", producer="answer_rubric")
+    passed = ev("trajectory_rubric_score", 1.0)
+    runs = {("q-3", 1): (None, [[passed, unasked]]), ("q-3", 2): (None, [[unasked]])}
+    async with session_factory() as s:
+        await _store(s, current, runs)
+        aggregated = await aggregate(s, current)
+    assert [o.not_tested for o in aggregated.run_outcomes if o.case_id == "q-3"] == [False, True]
+
+
+DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE, INVALID = (
     RunFacts(finished=True, scorable=True, evaluated=True),
     RunFacts(finished=True, scorable=True, evaluated=False),
     RunFacts(finished=True, scorable=False, evaluated=False),
     RunFacts(finished=False, scorable=True, evaluated=False),
+    RunFacts(finished=True, scorable=False, evaluated=False, invalid=True),
 )
 
 
@@ -309,6 +444,8 @@ DONE, FAILED_WITH_OUTPUT, FAILED_NO_OUTPUT, LIVE = (
         (2, [DONE, FAILED_NO_OUTPUT], "evaluated"),
         (2, [FAILED_NO_OUTPUT, FAILED_NO_OUTPUT], "evaluated"),
         (2, [DONE, DONE], "evaluated"),
+        (1, [INVALID], "ran"),
+        (2, [DONE, INVALID], "ran"),
     ],
 )
 def test_case_state_table(repetitions, runs, state):
@@ -337,3 +474,47 @@ async def test_case_history_newest_first(session_factory, experiments):
     assert newest.cost_usd == pytest.approx(0.03)
     assert oldest.scores["content"] == pytest.approx(0.2) and oldest.cost_usd is None
     assert sorted(everything) == ["q-1", "q-2"]
+
+
+async def test_run_outcomes_per_repetition(session_factory, experiments):
+    current, _ = experiments
+    invalid = run_record(RunStatus.CANCELLED)
+    async with session_factory() as s:
+        await record_run(
+            s, current, "q-3", 1, invalid, None, invalid_reason="simulated user failed"
+        )
+        await record_run(s, current, "q-2", 2, run_record(RunStatus.RUNNING), None)
+        await _store(
+            s,
+            current,
+            {
+                ("q-3", 2): (
+                    None,
+                    [
+                        [
+                            ev("answer_rubric_score", 0.9, producer="answer_rubric"),
+                            ev("answer_rubric_accuracy", error="judge timed out"),
+                        ]
+                    ],
+                )
+            },
+        )
+        outcomes = (await aggregate(s, current)).run_outcomes
+    got = {
+        (o.case_id, o.repetition): (
+            o.finished,
+            o.errored,
+            o.invalid,
+            o.evaluator_errors,
+            sorted(o.bucketed_scores),
+        )
+        for o in outcomes
+    }
+    assert got == {
+        ("q-1", 1): (True, False, False, 0, [0.5, 0.8, 1.0]),
+        ("q-1", 2): (True, False, False, 0, [0.0, 0.4]),
+        ("q-2", 1): (True, False, False, 1, [1.0]),
+        ("q-2", 2): (False, False, False, 0, []),
+        ("q-3", 1): (True, False, True, 0, []),
+        ("q-3", 2): (True, False, False, 0, [0.9]),
+    }

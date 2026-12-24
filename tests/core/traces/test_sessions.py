@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from evalkit.contracts.esf import MappingDocument
 from evalkit.core.traces.convert import to_atif
 from evalkit.core.traces.mapping import mapping_for, to_esf
+from evalkit.core.traces.poll import poll_trajectory
 from evalkit.core.traces.raw import RawSpan
 from evalkit.core.traces.sessions import (
     agent_spans,
@@ -161,6 +162,64 @@ def test_agent_spans_drops_a_linked_sdk_trace_once_the_agents_trace_is_in():
     assert agent_spans(continued) == continued
     unlinked = [raw("sdk", attributes={"evalkit.sdk_root": True}), *agent]
     assert agent_spans(unlinked) == unlinked
+
+
+def test_a_linked_run_span_holds_the_session_open_for_the_last_turn():
+    def settled_when_the_last_turn_ended(seconds_ago: int) -> bool:
+        ended = NOW - timedelta(seconds=seconds_ago)
+        spans = [
+            raw("turn-1", received_ago=55, attributes={"session.id": "own"}),
+            linked_root("a" * 32).model_copy(update={"received_at": NOW - timedelta(seconds=58)}),
+            linked_root("b" * 32).model_copy(update={"received_at": ended}),
+        ]
+        result = build_session_trajectory(
+            spans,
+            agent_name="a",
+            active_mapping=None,
+            mapping_version=None,
+            now=NOW,
+            settle_seconds=10,
+        )
+        assert result.root_present and result.span_count == 1
+        return result.settled
+
+    assert settled_when_the_last_turn_ended(1) is False
+    assert settled_when_the_last_turn_ended(11) is True
+
+
+async def test_the_poll_waits_for_the_last_turn_s_late_spans():
+    ended = NOW + timedelta(seconds=60)
+    elapsed = [0.0]
+
+    def arriving(span: RawSpan, at: datetime) -> RawSpan:
+        return span.model_copy(update={"received_at": at})
+
+    spans = [
+        arriving(raw("turn-1", attributes={"session.id": "own"}), NOW + timedelta(seconds=5)),
+        arriving(linked_root("a" * 32), NOW + timedelta(seconds=2)),
+        arriving(linked_root("b" * 32), ended),
+        arriving(raw("turn-2", attributes={"session.id": "own"}), ended + timedelta(seconds=5)),
+    ]
+
+    class Reader:
+        async def trajectory(self, agent: str, session_id: str):
+            now = ended + timedelta(seconds=elapsed[0])
+            return build_session_trajectory(
+                [s for s in spans if s.received_at is not None and s.received_at <= now],
+                agent_name=agent,
+                active_mapping=None,
+                mapping_version=None,
+                now=now,
+                settle_seconds=10,
+            ).model_copy(update={"trajectory": {"read_at": elapsed[0]}})
+
+    async def sleep(seconds: float) -> None:
+        elapsed[0] += seconds
+
+    doc, status, _ = await poll_trajectory(
+        Reader(), "a", "own", 60, poll_interval=1, clock=lambda: elapsed[0], sleep=sleep
+    )
+    assert status == "valid" and doc is not None and doc["read_at"] >= 15
 
 
 def _copy(text: str) -> str:

@@ -119,6 +119,7 @@ sequenceDiagram
 - `--case-id` limits the selection; `--runs N` gives N repetitions per case.
 - `--model` is recorded on the experiment; if the harness doesn't accept a model override the server logs a warning and still runs.
 - If the harness accepts neither files nor file URLs, fixture cases are dropped with `skipped <n> case(s) with fixture files; …` and the expected-run count shrinks to match.
+- Conversation cases are dropped unless the harness declares `accepts.conversation` and `provides.trajectory` and serves its own trajectories, with `skipped <n> conversation case(s); this agent cannot hold a conversation: …`. Golden conversation cases are always dropped, with `skipped <n> golden conversation case(s); golden cases run only in SDK runs: …`.
 - A personal agent's experiment lives in the personal workspace of the user who starts it, even against a shared dataset such as `finance@prod`.
 - The experiment's status moves `running` → `evaluating` → `completed`, or `failed`.
 - The CLI holds a lease on the experiment while it works and renews it. If the CLI dies, the server marks the experiment `failed` once the lease expires; it can then be resumed.

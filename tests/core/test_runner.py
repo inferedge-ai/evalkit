@@ -21,6 +21,7 @@ from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings, RemoteEvaluatorSettings
 from evalkit.core import runner as runner_module
 from evalkit.core.blob import tenant_prefix
+from evalkit.core.capabilities import SDK_CONTRACT_VERSION
 from evalkit.core.evaluators import presentation, rubrics, trajectory_rubrics
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
 from evalkit.core.evaluators.rubrics import ANSWER_RUBRIC_EMITS
@@ -29,23 +30,26 @@ from evalkit.core.judge import JudgeUsage
 from evalkit.core.python_eval import PythonEvaluator
 from evalkit.core.remote_evaluators import RemoteEvaluator
 from evalkit.core.runner import (
+    DroppedCases,
     ExperimentRequest,
     InvalidCaseInputs,
     LeaseLost,
     MissingJudgeKey,
+    NothingRunnable,
     ScoringFailed,
     drive_experiment,
     evaluate_experiment,
     rescore_experiment,
     run_experiment,
+    runnable,
 )
 from evalkit.core.scorecard import assemble_report
 from evalkit.core.traces.sessions import SessionTrajectory
 from evalkit.credentials import CredentialRegistry
-from evalkit.db.models import AgentRun, Evaluation
+from evalkit.db.models import AgentRun, Evaluation, ExperimentRun
 from evalkit.db.models import Experiment as ExperimentRow
 from evalkit.db.workspaces import WorkspaceStore
-from evalkit.store.base import AgentRunRecord, IncomingOverlay, Selection
+from evalkit.store.base import AgentRunRecord, CaseFile, CaseView, IncomingOverlay, Selection
 from tests.fake_agents import (
     FAKE_SETTINGS,
     JUDGE_URL,
@@ -431,6 +435,117 @@ async def test_fixture_case_gated_without_accepts_files(tmp_path, stub_judges, s
     assert {c.case_id for c in await env.store.pinned_cases(exp.id)} == {"case-1", "case-2"}
 
 
+CHAT_CASE = Case.model_validate(
+    {
+        "id": "case-chat",
+        "tags": ["finance"],
+        "input": {"question": "Hi, my order arrived broken."},
+        "conversation": {"user": {"mode": "scripted", "turns": ["It is 123."]}},
+    }
+)
+
+
+async def test_conversation_case_is_skipped_when_the_harness_does_not_accept_conversations(
+    tmp_path, stub_judges, session_factory
+):
+    env = await seed_env(session_factory, tmp_path)
+    await sync_cases(env, [CHAT_CASE])
+    await approve(env, case_ids=["case-chat"])
+    exp = await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
+    assert {c.case_id for c in await env.store.pinned_cases(exp.id)} == {"case-1", "case-2"}
+
+
+async def test_only_conversation_cases_is_nothing_runnable(tmp_path, stub_judges, session_factory):
+    env = await seed_env(session_factory, tmp_path)
+    await sync_cases(env, [CHAT_CASE])
+    await approve(env, case_ids=["case-chat"])
+    req = ExperimentRequest(
+        dataset="finance@canonical",
+        agent="fake@canonical",
+        selection=Selection(case_ids=["case-chat"]),
+    )
+    with pytest.raises(NothingRunnable, match="serve its own trajectories: case-chat"):
+        await prepare(env, req)
+
+
+def test_dropped_cases_name_each_reason():
+    dropped = DroppedCases(files=("fx-1",), conversations=("chat-1", "chat-2"), golden=("gold-1",))
+    assert dropped.lines() == [
+        "skipped 1 case(s) with fixture files; the agent accepts neither files nor file urls: fx-1",
+        "skipped 2 conversation case(s); this agent cannot hold a conversation: it must "
+        "declare provides.trajectory, and a harness must also declare accepts.conversation and "
+        "serve its own trajectories: chat-1, chat-2",
+        "skipped 1 golden conversation case(s); golden cases run only in SDK runs: gold-1",
+    ]
+    assert DroppedCases().lines() == []
+
+
+def conversation_view(case_id: str, conversation: dict) -> CaseView:
+    return CaseView(
+        case_ref=1,
+        case_id=case_id,
+        content_hash="h",
+        input={"question": "q"},
+        conversation=conversation,
+    )
+
+
+SCRIPTED = {"user": {"mode": "scripted", "turns": ["more"]}}
+GOLDEN = {
+    "user": {"mode": "golden"},
+    "history": [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}],
+}
+
+
+def test_conversation_cases_run_when_the_harness_accepts_them():
+    caps = Capabilities(agent="a", accepts={"conversation": True}, provides={"trajectory": True})
+    kept, dropped = runnable([conversation_view("chat", SCRIPTED)], caps, traced=False)
+    assert [c.case_id for c in kept] == ["chat"]
+    assert dropped == DroppedCases()
+
+
+def test_conversation_cases_are_dropped_for_a_traced_harness_agent():
+    caps = Capabilities(agent="a", accepts={"conversation": True}, provides={"trajectory": True})
+    kept, dropped = runnable([conversation_view("chat", SCRIPTED)], caps, traced=True)
+    assert kept == []
+    assert dropped == DroppedCases(conversations=("chat",))
+
+
+def test_golden_cases_are_dropped_for_harness_agents():
+    caps = Capabilities(agent="a", accepts={"conversation": True}, provides={"trajectory": True})
+    cases = [conversation_view("gold", GOLDEN), conversation_view("chat", SCRIPTED)]
+    kept, dropped = runnable(cases, caps, traced=False)
+    assert [c.case_id for c in kept] == ["chat"]
+    assert dropped == DroppedCases(golden=("gold",))
+
+
+def test_golden_cases_run_in_sdk_runs():
+    caps = Capabilities(
+        contract_version=SDK_CONTRACT_VERSION, agent="a", provides={"trajectory": True}
+    )
+    kept, dropped = runnable([conversation_view("gold", GOLDEN)], caps, traced=False)
+    assert [c.case_id for c in kept] == ["gold"]
+    assert dropped == DroppedCases()
+
+
+@pytest.mark.parametrize("file_input", [True, False])
+def test_a_conversation_case_with_files_is_dropped_for_each_reason(file_input):
+    view = CaseView(
+        case_ref=1,
+        case_id="chat-fx",
+        content_hash="h",
+        input={"question": "q"},
+        files=[CaseFile(key="a.csv", sha256="s", context="")],
+        conversation={"user": {"mode": "scripted"}},
+    )
+    caps = Capabilities(agent="a", accepts={"files": file_input})
+    kept, dropped = runnable([view], caps, traced=False)
+    assert kept == []
+    assert dropped == DroppedCases(
+        files=() if file_input else ("chat-fx",), conversations=("chat-fx",)
+    )
+
+
 async def test_shared_run_includes_every_review_state(tmp_path, stub_judges, session_factory):
     env = await seed_env(session_factory, tmp_path, approved=False)
     await approve(env, case_ids=["case-1"])
@@ -741,6 +856,61 @@ async def test_refetch_trajectories_rescored_from_blob(tmp_path, stub_judges, se
         env.blob.objects[f"{tenant_prefix('default')}trajectories/{exp.agent_id}/{session_id}.json"]
     )
     assert stored["extra"]["trajectory_status"] == "valid"
+
+
+@pytest.mark.parametrize("timed", [True, False])
+async def test_refetch_splits_a_conversation_into_its_turns(
+    tmp_path, stub_judges, session_factory, timed
+):
+    fake = FakeHarness(capabilities_overrides={"provides": {"trajectory": False}})
+    env = await seed_env(session_factory, tmp_path, fake)
+    exp = await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
+    first = (await env.details(exp.id))[0]
+    conversation = {
+        "turns": 2,
+        "max_turns": 2,
+        "ended_by": "script_end",
+        "mode": "scripted",
+        "user_messages": ["hi", "and now?"],
+        "turn_started_at": ["2026-01-01T00:00:00Z", "2026-01-01T00:00:10Z"] if timed else None,
+        "turn_wall_ms": [1000, 1000] if timed else None,
+    }
+    async with session_factory() as s:
+        await s.execute(
+            update(AgentRun)
+            .where(AgentRun.id == first.agent_run_id)
+            .values(trajectory_status="unavailable", answer="done")
+        )
+        await s.execute(
+            update(ExperimentRun)
+            .where(ExperimentRun.agent_run_id == first.agent_run_id)
+            .values(conversation=conversation)
+        )
+        await s.commit()
+    session_id = first.agent_run.harness_run_id
+    messages = [("user", "hi"), ("agent", "hello"), ("user", "and now?"), ("agent", "done")]
+    fetched = {
+        "schema_version": "ATIF-v1.8",
+        "agent": {"name": "chat"},
+        "steps": [
+            {"step_id": i, "source": source, "message": text}
+            for i, (source, text) in enumerate(messages, 1)
+        ],
+    }
+    env.deps.sessions = StubSessions(
+        {
+            session_id: SessionTrajectory(
+                settled=True, root_present=True, span_count=4, trajectory=fetched
+            )
+        }
+    )
+    await evaluate_experiment(env.deps, exp.id, refetch_trajectories=True)
+    key = f"{tenant_prefix('default')}trajectories/{exp.agent_id}/{session_id}.json"
+    if not timed:
+        assert key not in env.blob.objects
+        return
+    extra = json.loads(env.blob.objects[key])["extra"]
+    assert [turn["first_step_id"] for turn in extra["conversation_turns"]] == [1, 3]
 
 
 async def test_harness_agent_with_traces_polls_the_session(tmp_path, stub_judges, session_factory):

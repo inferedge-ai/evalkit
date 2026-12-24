@@ -285,6 +285,8 @@ Returns:
   {"data": [{"id", "number", "workspace", "dataset", "agent", "created_by", "status",
     "status_error", "repetitions", "started_at", "ended_at", "progress", "scores", ...}],
    "meta": {"count", "total": null, "has_more", "next_offset"?}}
+  `progress.invalid_runs` counts runs whose simulated user or stop judge failed: not \
+scored, not errored; resuming the experiment runs them again.
 
 Errors:
   - `not_found` — unknown workspace.
@@ -292,7 +294,8 @@ Errors:
 
 GET_EXPERIMENTS = """\
 Experiments by id ('scorecard of experiment 12', 'how did eval 40 score'): progress and, on \
-request, the scorecard: buckets, evaluator means, gauges.
+request, the scorecard: buckets, evaluator means, gauges, and with 2+ repetitions \
+reliability (pass^k, Wilson interval, P90-P10 spread).
 
 Sibling tools — pick the right one:
   - For aggregate scores of an experiment -> this tool with include=["scorecard"]
@@ -326,14 +329,15 @@ get_trajectory.
 
 Args:
   experiment_id: One experiment id.
-  failed_only: Only runs with an error or a score below 1. Default false.
+  failed_only: Only runs with an error, an `invalid_reason` or a score below 1. Default
+    false.
   limit: 1-200. Default 50.
   offset: Pass `meta.next_offset` while `meta.has_more` is true.
 
 Returns:
-  {"data": [{"id", "case_id", "repetition", "status", "error", "answer", "started_at",
-    "ended_at", "metrics", "evaluations": [{"name", "kind", "value", "label", "explanation",
-    "error"}]}],
+  {"data": [{"id", "case_id", "repetition", "status", "error", "invalid_reason", "answer",
+    "started_at", "ended_at", "metrics", "evaluations": [{"name", "kind", "value", "label",
+    "explanation", "error"}]}],
    "meta": {"count", "total", "has_more", "next_offset"?, "agent"}}
 
 Errors:

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -57,10 +57,10 @@ function serveCase(
   return reviews;
 }
 
-function openCase() {
+function openCase(caseId = "acme-revenue") {
   renderPage(
     member({ dev: ["reviewer"] }),
-    "/datasets/acme@dev/cases/acme-revenue",
+    `/datasets/acme@dev/cases/${encodeURIComponent(caseId)}`,
     <Route path="/datasets/:ref/cases/:caseId" element={<CasePage />} />,
   );
 }
@@ -178,4 +178,87 @@ test("when its changelog and comments cannot load, the case page says so", async
   openCase();
   expect(await screen.findByText(/events unavailable/)).toBeInTheDocument();
   expect(await screen.findByText(/comments unavailable/)).toBeInTheDocument();
+});
+
+const point = { experiment_id: 12, number: 3, repetitions: 1, scores: {} };
+
+function serveChat(conversation: CaseView["conversation"]) {
+  const asked: string[] = [];
+  serveCase((url) => {
+    asked.push(url);
+    if (url.endsWith(CASE_URL))
+      return Response.json({
+        ...revenue,
+        input: { question: "How long do refunds take?" },
+        conversation,
+      });
+    if (url.includes("/scores")) return Response.json({ points: [point] });
+  });
+  return asked;
+}
+
+test("a conversation case shows its definition and loads no run", async () => {
+  const asked = serveChat({
+    user: {
+      mode: "hybrid",
+      turns: ["In days?"],
+      persona: "A terse shopper.",
+      goal: "Learn the delay.",
+      known: { order: "A-17" },
+      unknown: ["the payment method"],
+      constraints: ["Never gives a card number."],
+      difficulty: "hard",
+    },
+    max_turns: 5,
+    success_condition: "The agent named the delay in days.",
+  });
+  openCase();
+  expect(
+    await screen.findByText("Scripted, then simulated user"),
+  ).toBeVisible();
+  for (const text of [
+    "5",
+    "A terse shopper.",
+    "Learn the delay.",
+    "order: A-17",
+    "the payment method",
+    "Never gives a card number.",
+    "hard",
+    "The agent named the delay in days.",
+  ])
+    expect(screen.getByText(text)).toBeVisible();
+  const second = screen.getByRole("listitem", { name: "Message 2" });
+  expect(within(second).getByText("In days?")).toBeVisible();
+  expect(
+    screen.getByText(/simulated user writes every message after these/),
+  ).toBeVisible();
+  expect(screen.queryByText("Question")).toBeNull();
+  expect(asked.filter((url) => url.includes("/api/experiments/"))).toEqual([]);
+});
+
+test("a scripted case shows what each reply must do", async () => {
+  serveChat({
+    user: { mode: "scripted", turns: ["In days?"], difficulty: "normal" },
+    stop_on_stuck: true,
+    expect: { "2": "Gives a number of days." },
+  });
+  openCase();
+  const second = await screen.findByRole("listitem", { name: "Message 2" });
+  expect(within(second).getByText(/Gives a number of days/)).toBeVisible();
+  expect(screen.getByText("Stops early")).toBeVisible();
+  expect(screen.queryByText("Difficulty")).toBeNull();
+  expect(screen.queryByText(/simulated user/)).toBeNull();
+});
+
+test("a golden case shows its fixed history", async () => {
+  serveChat({
+    user: { mode: "golden" },
+    history: [
+      { role: "user", content: "Hi" },
+      { role: "assistant", content: "Hello, how can I help?" },
+    ],
+  });
+  openCase();
+  expect(await screen.findByText(/fixed by the case \(2\)/)).toBeVisible();
+  expect(screen.getByText("Hello, how can I help?")).toBeInTheDocument();
 });

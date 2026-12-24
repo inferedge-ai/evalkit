@@ -10,14 +10,20 @@ export function columnShown(report: Report, col: string): boolean {
 
 export function describeErroredRuns(row: CaseRow): string | null {
   if (row.errored_runs === 0) return null;
-  return row.errored_runs >= row.repetitions ? "errored" : "partly errored";
+  return row.errored_runs >= row.repetitions - (row.invalid_runs ?? 0)
+    ? "errored"
+    : "partly errored";
 }
+
+const NOT_AGENT_SCORES = new Set(["simulator_fidelity", "claim_grounding"]);
 
 export function rowFailing(row: CaseRow): boolean {
   return (
     row.errored_runs > 0 ||
-    Object.keys(row.errors).length > 0 ||
-    Object.values(row.scores).some((s) => s !== null && s < 0.8)
+    Object.keys(row.errors).some((name) => !NOT_AGENT_SCORES.has(name)) ||
+    Object.entries(row.scores).some(
+      ([name, s]) => !NOT_AGENT_SCORES.has(name) && s !== null && s < 0.8,
+    )
   );
 }
 

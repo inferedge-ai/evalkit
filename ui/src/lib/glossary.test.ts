@@ -14,6 +14,8 @@ const SCORE_NAMES = [
   "tool_trajectory_match",
   "required_tools_called",
   "presentation_judge",
+  "simulator_fidelity",
+  "claim_grounding",
   "max_response_time",
 ];
 
@@ -24,6 +26,7 @@ const GAUGE_NAMES = [
   "gauge_cached_tokens",
   "gauge_agent_cost_usd",
   "gauge_judge_cost_usd",
+  "gauge_conversation_judge_cost_usd",
   "gauge_total_tool_calls",
   "gauge_errored_tool_calls",
   "gauge_subagents",
@@ -52,6 +55,11 @@ describe("glossary", () => {
   it("covers every bucket under the bucket: prefix", () => {
     for (const name of BUCKET_NAMES)
       expect(describeTerm(`bucket:${name}`), name).toBeTruthy();
+  });
+
+  it("covers the reliability terms", () => {
+    for (const name of ["pass_1", "pass_k", "spread"])
+      expect(describeTerm(`reliability:${name}`), name).toBeTruthy();
   });
 
   it("covers the answer_rubric group title and config key", () => {

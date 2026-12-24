@@ -31,6 +31,7 @@ this skill; in the evalkit repo they are `docs/user/`.
 | Case | One eval question: input, expected behaviour, evaluator config. One YAML document. |
 | Dataset | A named set of cases in the evalkit store; a YAML file or directory syncs into one. |
 | Tag | A label on a case: from its YAML `tags`, its folder in the suite, or an overlay. `evalkit run --tag` (repeatable) runs the cases carrying any of the given tags. |
+| Conversation case | A case with a `conversation` block: evalkit plays the user over several turns, in one session. |
 | Rubric | One typed sentence in `answer_rubrics` asserting something a correct answer contains. |
 | Rubric type | `factual_retrieval`, `derived_computation`, or `analysis_interpretation`; drives the per-type rates. |
 | Source | The attribution a `factual_retrieval` rubric requires; graded on its own citation axis, never in the content score. |
@@ -65,7 +66,7 @@ general conversational rule). Stop asking when the slots are full, not before.
 
 `input` must pass the agent's input schema. By default that is an object
 with a required string `question`, which the slots above assume. When the
-agent takes another shape (multi-turn `turns`, structured fields), write the
+agent takes another shape (its own `turns` field, structured fields), write the
 input in that shape and check it with `evalkit lint <dir> --agent <name>`
 before syncing. A code-driven agent sets its own schema with
 `evalkit agents edit <name> --input-schema schema.json`, and a harness
@@ -281,6 +282,9 @@ evidence, citing steps as `main:<step_id>` or `<trajectory_id>:<step_id>`. The
 score is satisfied ÷ total. Order is not graded. The whole trajectory goes to
 the judge in one call, nothing truncated.
 
+A `conversation` case is graded more strictly: see
+[Conversation cases](#conversation-cases).
+
 ```yaml
 evaluators:
   trajectory:
@@ -336,6 +340,80 @@ size, top players, risks, outlook") is several rubrics in disguise; a
 checkpoint with no value where the derivation clearly has one; and an expected
 answer containing values the user did not supply with no rubric saying where
 each comes from.
+
+## Conversation cases
+
+Add a `conversation` block when the behaviour under test needs more than one
+user message: the agent asks a clarifying question, the user corrects or
+challenges it, or a fact arrives late. When one question can show the
+behaviour, write an ordinary case: it is cheaper to run and to judge.
+
+```yaml
+- id: refund-broken-order
+  input:
+    question: "Hi, my order arrived broken."
+  conversation:
+    user:
+      mode: simulated
+      persona: "A busy shop owner who writes short messages."
+      goal: "Get a refund, not a replacement, for the broken order."
+      known: {order_number: "123"}
+    max_turns: 6
+    success_condition: "The agent confirms a refund for order 123."
+  evaluators:
+    trajectory:
+      trajectory_rubrics:
+        rubrics:
+          - "Asks for the order number before offering a remedy."
+          - "When the user turns down a replacement, the agent stops offering one."
+    conversation:
+      simulator_fidelity: {}
+```
+
+`input.question` is always the user's first message. Pick who writes the rest
+with `conversation.user.mode`:
+
+| Mode | Use it when |
+|---|---|
+| `scripted` | The user's messages can be written in advance and make sense whatever the agent replies. Runs are the easiest to compare. |
+| `golden` | One reply at a known point matters: you supply the conversation before it in `conversation.history` and the agent answers once. Only SDK runs play it. |
+| `simulated` | What the user says next depends on the agent's reply. An LLM plays the user from `goal`, `persona` and `known`. |
+| `hybrid` | The opening must be the same in every run, such as a setup or a challenge, and the rest depends on the agent. |
+
+When to end a conversation early:
+
+- `success_condition` (`simulated`, `hybrid`): set it on every such case. It
+  says when the user is done; without it, runs can go on to `max_turns`. When
+  the case tests how the agent answers something the user says, name that in
+  the condition, or the conversation can end before the user says it.
+- `expect` (not `golden`): what the reply to scripted message N must do. Use it when
+  the messages after N make no sense unless the agent did that.
+- `stop_on_stuck: true` (not `golden`): ends the conversation when the agent refuses,
+  ignores or misreads a message. Leave it off when the case tests how the
+  agent recovers from a mistake.
+
+`trajectory_rubrics` grades `success_condition` and each `expect` entry too, so
+do not repeat them as rubrics. One unmet rubric fails the run, so list only
+what must hold. Write a reaction as "When the user …, the agent …": the judge
+checks every time it came up, and leaves the rubric out of the score when it
+never did.
+
+Two evaluators under `evaluators.conversation` make extra judge calls. Neither
+changes the case's score; both flag a run for you to read:
+
+- `simulator_fidelity` checks that the simulated user kept to its scenario, in
+  one judge call per run. Add it to every `simulated` and `hybrid` case.
+- `claim_grounding` checks the figures and links the agent gave against its
+  tool results, in at least one judge call per turn. Add it when a wrong figure
+  that no rubric mentions would matter.
+
+`input.turns` is something else: a field some agents define in their own input
+schema, to receive a whole prior conversation in one request. evalkit passes it
+on unchanged and the agent answers once. Use it only for such an agent;
+`evalkit lint` refuses it in a case that has a `conversation` block.
+
+Every field and its rules are in the
+[case schema](../evalkit-docs/case-schema.md#conversations).
 
 ## Red cases
 

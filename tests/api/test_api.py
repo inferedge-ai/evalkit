@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from evalkit.api import experiments as experiments_module
+from evalkit.api import harness_check as harness_check_api
 from evalkit.contracts.enums import ExperimentStatus
 from evalkit.core import runner as runner_module
 from evalkit.core.blob import tenant_prefix
@@ -181,6 +182,7 @@ async def test_experiment_lifecycle_and_scorecard(api):
         "evaluated": 2,
         "errored": 0,
         "partly_errored": 0,
+        "invalid_runs": 0,
     }
     assert status["case_states"] == {"case-1": "evaluated", "case-2": "evaluated"}
     exp_id = status["id"]
@@ -388,6 +390,14 @@ async def test_harness_check(api):
     assert checks["workspace"]["status"] == "pass"
     assert checks["run_listing"]["status"] == "pass"
     assert checks["stop"]["status"] == "pass"
+
+
+async def test_harness_check_over_its_time_limit_answers_504(api, monkeypatch):
+    client, *_ = api
+    monkeypatch.setattr(harness_check_api, "CHECK_TIMEOUT_SECONDS", 0)
+    resp = await client.post(f"/api/agents/{AGENT}/check")
+    assert resp.status_code == 504
+    assert "evalkit harness check" in resp.json()["detail"]
 
 
 async def test_usernames_match_in_any_case(api):

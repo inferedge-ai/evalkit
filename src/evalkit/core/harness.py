@@ -14,6 +14,8 @@ from evalkit.contracts.harness import (
     Capabilities,
     FileList,
     FileRef,
+    RunConversation,
+    RunCreated,
     RunList,
     RunListParams,
     RunMetadata,
@@ -117,11 +119,25 @@ class HarnessClient:
         model: str | None = None,
         metadata: RunMetadata | None = None,
     ) -> str:
+        created = await self.create_run(input, files, file_refs, model, metadata)
+        return created.run_id
+
+    async def create_run(
+        self,
+        input: dict,
+        files: Sequence[tuple[str, bytes | IO[bytes]]] | None = None,
+        file_refs: list[FileRef] | None = None,
+        model: str | None = None,
+        metadata: RunMetadata | None = None,
+        conversation: RunConversation | None = None,
+    ) -> RunCreated:
         payload: dict = {"input": input}
         if model is not None:
             payload["model"] = model
         if metadata is not None:
             payload["metadata"] = metadata.model_dump(exclude_none=True)
+        if conversation is not None:
+            payload["conversation"] = conversation.model_dump(exclude_none=True)
         if file_refs:
             payload["files"] = [ref.model_dump(exclude_none=True) for ref in file_refs]
         if files:
@@ -133,31 +149,34 @@ class HarnessClient:
         else:
             resp = await self._client.post("/runs", json=payload)
         _raise_for_status(resp)
-        return resp.json()["run_id"]
+        return RunCreated.model_validate(resp.json())
 
     async def status(self, run_id: str) -> RunStatus:
         resp = await self._get(f"/runs/{_run_segment(run_id)}")
         _raise_for_status(resp)
         return RunStatus.model_validate(resp.json())
 
-    async def poll_until_terminal(self, run_id: str) -> RunStatus:
-        deadline = time.monotonic() + self.agent.settings.run_timeout_seconds
-        last: RunStatus | None = None
-        while time.monotonic() < deadline:
-            last = await self.status(run_id)
-            if last.status in TERMINAL_STATUSES:
-                return last
+    async def poll_until_terminal(
+        self, run_id: str, timeout_seconds: float | None = None
+    ) -> RunStatus:
+        if timeout_seconds is None:
+            timeout_seconds = self.agent.settings.run_timeout_seconds
+        deadline = time.monotonic() + timeout_seconds
+        last = await self.status(run_id)
+        while last.status not in TERMINAL_STATUSES and time.monotonic() < deadline:
             await asyncio.sleep(self.agent.settings.poll_interval_seconds)
+            last = await self.status(run_id)
+        if last.status in TERMINAL_STATUSES:
+            return last
         caps = await self.capabilities()
-        if caps.accepts.stop:
-            await self.stop(run_id)
-            last = await self._poll_after_stop(run_id, last)
-        else:
+        if not caps.accepts.stop:
             LOGGER.warning(
                 "run %s timed out and harness does not accept stop — resources may leak",
                 run_id,
             )
-        raise RunTimeout(run_id, last)
+            raise RunTimeout(run_id, last)
+        await self.stop(run_id)
+        raise RunTimeout(run_id, await self._poll_after_stop(run_id, last))
 
     async def _poll_after_stop(self, run_id: str, last: RunStatus | None) -> RunStatus | None:
         deadline = time.monotonic() + self.agent.settings.stop_grace_seconds

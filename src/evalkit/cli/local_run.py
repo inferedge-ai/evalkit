@@ -17,7 +17,7 @@ from evalkit.client.sessions import build_session_reader
 from evalkit.client.store import HttpStore, local_holder
 from evalkit.config import LocalConfig
 from evalkit.contracts.enums import ExperimentStatus
-from evalkit.contracts.settings import JudgeSettings
+from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.agents import AgentDefinition, explicit
 from evalkit.core.harness_check import check_harness
 from evalkit.core.runner import (
@@ -25,7 +25,6 @@ from evalkit.core.runner import (
     ExperimentRequest,
     RunnerDeps,
     check_judge_key,
-    dropped_cases_text,
     harness_capabilities,
     missing_local_keys,
     rescore_experiment,
@@ -87,6 +86,7 @@ async def run_local(
     progress: Callable[[str], None],
     judge: JudgeSettings | None = None,
     judge_api_key: str | None = None,
+    simulator: SimulatorSettings | None = None,
     evaluation_concurrency: int = EVALUATION_CONCURRENCY,
     transport: httpx2.AsyncBaseTransport | None = None,
     custom_eval_transport: httpx2.AsyncBaseTransport | None = None,
@@ -113,13 +113,14 @@ async def run_local(
                     cases=revision,
                     evalkit_version=version.current(),
                     judge=judge,
+                    simulator=simulator,
                     holder=holder,
                 )
             )
-            if dropped:
-                progress(dropped_cases_text(dropped))
+            for line in dropped.lines():
+                progress(line)
         else:
-            await check_judge_key(store, resume, judge_api_key)
+            await check_judge_key(store, resume, judge_api_key, plays_user=True)
             exp = await store.transition(resume, ExperimentStatus.RUNNING, holder)
         progress(f"experiment {exp.id} (#{exp.number} of {exp.dataset})")
         deps = _deps(

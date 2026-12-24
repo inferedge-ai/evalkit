@@ -68,6 +68,7 @@ def test_flow_07_local_run_syncs_drives_scores_and_lands_in_my_workspace(
         "evaluated": 2,
         "errored": 0,
         "partly_errored": 0,
+        "invalid_runs": 0,
     }
 
     runs = experiment_runs(exp_id)
