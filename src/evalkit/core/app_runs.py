@@ -20,7 +20,7 @@ from evalkit.core.blob import BlobStore
 from evalkit.core.capabilities import sdk_capabilities
 from evalkit.core.errors import error_text
 from evalkit.core.harness import HarnessClient
-from evalkit.core.pull import MAX_HARNESS_SCAN, list_harness_runs
+from evalkit.core.pull import MAX_HARNESS_SCAN, list_harness_runs, matching_runs, session_ids
 from evalkit.core.retry import Retry
 from evalkit.core.run_digest import Turn, turns
 from evalkit.core.scoring import build_context, run_gauges
@@ -29,6 +29,7 @@ from evalkit.core.traces.raw import RawSpan
 from evalkit.core.traces.sessions import SessionReader, SessionTooLarge
 from evalkit.core.traces.settle import is_settled_since
 from evalkit.core.traces.trace_session import find_llm_traces
+from evalkit.core.turn_view import UserFacingTools
 from evalkit.store.base import AgentRunRecord, EvaluationRow
 
 LOGGER = logging.getLogger(__name__)
@@ -112,6 +113,8 @@ class AppRunStore(Protocol):
     async def fill_harness_fields(self, agent_id: int, items: list[RunListItem]) -> None: ...
 
     async def eval_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]: ...
+
+    async def eval_session_ids(self, agent_id: int, session_ids: list[str]) -> set[str]: ...
 
     async def save(
         self, agent_id: int, run: AgentRunRecord, rows: list[EvaluationRow]
@@ -222,7 +225,13 @@ async def build_app_run(
 async def score_app_run(
     deps: AppRunDeps, agent: AgentDefinition, run: AgentRunRecord, caps: Capabilities
 ) -> list[EvaluationRow]:
-    ctx, _ = await build_context(deps.blob_store, agent, deps.cost_map, run)
+    ctx, _ = await build_context(
+        deps.blob_store,
+        agent,
+        deps.cost_map,
+        run,
+        user_facing=UserFacingTools.declared(caps.provides),
+    )
     rows = await run_gauges(ctx, caps, SKIPPED_GAUGES)
     return [row.model_copy(update={"scored_on": ScoredOn.SERVER}) for row in rows]
 
@@ -467,7 +476,9 @@ async def list_harness_window(
     deps: AppRunDeps, agent: AgentDefinition, client: HarnessClient, since: datetime, now: datetime
 ) -> tuple[list[RunListItem], datetime] | str:
     async def eval_runs(items: list[RunListItem]) -> set[str]:
-        return await deps.store.eval_run_ids(agent.id, [item.run_id for item in items])
+        run_ids = await deps.store.eval_run_ids(agent.id, [item.run_id for item in items])
+        sessions = await deps.store.eval_session_ids(agent.id, session_ids(items))
+        return matching_runs(items, run_ids, sessions)
 
     # The harness lists newest first and a listing stops at MAX_HARNESS_SCAN
     # runs, so a window that reaches it is halved: its oldest runs were not

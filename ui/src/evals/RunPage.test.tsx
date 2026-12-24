@@ -266,3 +266,156 @@ test("a run whose trajectory is missing says why", async () => {
     ),
   ).toBeInTheDocument();
 });
+
+const hybrid: CaseView = {
+  ...refundPolicy,
+  conversation: {
+    user: { mode: "hybrid", turns: ["In days?"], goal: "Learn the delay." },
+    max_turns: 5,
+  },
+};
+
+interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+const chatTrajectory = (messages: ChatMessage[]) =>
+  Response.json({
+    schema_version: "ATIF-v1.7",
+    steps: messages.map((m, i) => ({
+      step_id: i + 1,
+      source: m.role === "user" ? "user" : "agent",
+      message: m.content,
+    })),
+  });
+
+function serveConversation(
+  cases: () => Response,
+  messages: ChatMessage[],
+  trajectory: (messages: ChatMessage[]) => Response = chatTrajectory,
+) {
+  serveRun((url) => {
+    if (url.endsWith("/api/experiments/12/cases")) return cases();
+    if (url.endsWith(RUNS_URL))
+      return Response.json([
+        {
+          ...run,
+          agent_run: {
+            ...run.agent_run,
+            answer: "You're welcome.",
+          },
+          conversation: {
+            turns: messages.filter((m) => m.role === "user").length,
+            max_turns: 5,
+            ended_by: "goal_met",
+            reason: "The agent named the delay.",
+            mode: "hybrid",
+            user_messages: messages
+              .filter((m) => m.role === "user")
+              .map((m) => m.content),
+          },
+        },
+      ]);
+    if (url.endsWith(`${RUNS_URL}/40/trajectory`)) return trajectory(messages);
+  });
+}
+
+const refundChat = [
+  { role: "user" as const, content: "How long do refunds take?" },
+  { role: "assistant" as const, content: "About a week." },
+  { role: "user" as const, content: "In days?" },
+  { role: "assistant" as const, content: "Five working days." },
+  { role: "user" as const, content: "Thanks!" },
+  { role: "assistant" as const, content: "You're welcome." },
+];
+
+test("a conversation run shows every turn and who wrote each user message", async () => {
+  serveConversation(() => Response.json([hybrid]), refundChat);
+  openRun();
+  const second = await screen.findByRole("listitem", { name: "Turn 2" });
+  expect(within(second).getByText("In days?")).toBeInTheDocument();
+  expect(
+    await within(second).findByText("Five working days."),
+  ).toBeInTheDocument();
+  expect(within(second).getByText("Message from the case")).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("listitem", { name: "Turn 3" })).getByText(
+      "Message by the simulated user",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/3 of at most 5 turns.*the success condition was met/),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Learn the delay.")).toBeInTheDocument();
+  expect(screen.queryByText("Answer")).toBeNull();
+  expect(screen.queryByText("Question")).toBeNull();
+});
+
+test("an invalid run says why it is not counted", async () => {
+  serveRun((url) => {
+    if (url.endsWith(RUNS_URL))
+      return Response.json([
+        { ...run, invalid_reason: "simulated user failed: judge is down" },
+      ]);
+  });
+  openRun();
+  expect(
+    await screen.findByText(
+      "invalid run, not counted: simulated user failed: judge is down",
+    ),
+  ).toBeInTheDocument();
+});
+
+test("when the replies cannot load, the user's messages still show", async () => {
+  serveConversation(
+    () => Response.json([hybrid]),
+    refundChat,
+    () => failure("blob unavailable"),
+  );
+  openRun();
+  expect(
+    await screen.findByText(/replies could not be loaded.*blob unavailable/),
+  ).toBeVisible();
+  expect(screen.getByText("In days?")).toBeVisible();
+  expect(screen.queryByText("The agent did not reply.")).toBeNull();
+});
+
+test("a turn the agent never answered says so", async () => {
+  serveConversation(() => Response.json([hybrid]), refundChat.slice(0, 3));
+  openRun();
+  const second = await screen.findByRole("listitem", { name: "Turn 2" });
+  expect(
+    await within(second).findByText("The agent did not reply."),
+  ).toBeInTheDocument();
+});
+
+test("when the case fails to load, the conversation shows without naming its authors", async () => {
+  serveConversation(() => failure("store unavailable"), refundChat);
+  openRun();
+  expect(
+    await screen.findByRole("listitem", { name: "Turn 3" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Message from the case")).toBeNull();
+  expect(screen.queryByText("Message by the simulated user")).toBeNull();
+});
+
+test("a long message is folded until it is opened", async () => {
+  serveConversation(
+    () => Response.json([hybrid]),
+    [
+      refundChat[0],
+      { role: "assistant", content: "Refund rule. ".repeat(200) },
+    ],
+  );
+  openRun();
+  const toggle = await screen.findByRole("button", {
+    name: "Show the whole message",
+  });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(toggle);
+  expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+});

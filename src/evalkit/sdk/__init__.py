@@ -1,5 +1,6 @@
 from evalkit.contracts.custom_evaluator import EvalCase, EvalRun, ScoreItem
 from evalkit.contracts.settings import JudgeSettings as Judge
+from evalkit.contracts.settings import SimulatorSettings as Simulator
 from evalkit.sdk import tracing
 from evalkit.sdk.binding import Fixture
 from evalkit.sdk.evaluators import evaluator
@@ -24,6 +25,7 @@ __all__ = [
     "RunResult",
     "RunSummary",
     "ScoreItem",
+    "Simulator",
     "aevaluate_experiment",
     "arun_experiment",
     "evaluate_experiment",

@@ -47,7 +47,7 @@ import type {
   LintFinding,
 } from "../lib/types";
 import { CodeBlock, CopyButton, InfoTip } from "../lib/ui";
-import { fmtGauge, toYaml } from "../lib/format";
+import { fmtGauge, gaugeLabel, toYaml } from "../lib/format";
 import { gaugeRows } from "../lib/scores";
 import { downloadFile, serverNow } from "../lib/api";
 import { fixtureEntries } from "../lib/fixtures";
@@ -380,6 +380,7 @@ function HeadCell({
 const LONG_CELL = 240;
 
 function Cell({ value }: { value: unknown }) {
+  if (value === undefined) return null;
   // A judge can nest a whole sub-verdict inside an item field (the citation
   // check rides along in `source`); the shape router draws it as a row of
   // stats rather than a wall of yaml.
@@ -1078,8 +1079,7 @@ export function GaugeReadings({ rows }: { rows: EvaluationRow[] }) {
           className="inline-flex items-center gap-1"
           title={g.explanation ?? g.name}
         >
-          {g.name.replace(/^gauge_/, "").replaceAll("_", " ")}{" "}
-          {fmtGauge(g.name, g.value)}
+          {gaugeLabel(g.name)} {fmtGauge(g.name, g.value)}
           <InfoTip term={g.name} />
         </span>
       ))}

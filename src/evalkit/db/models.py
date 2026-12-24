@@ -414,6 +414,7 @@ class CaseVersion(AuditMixin, Base):
     expected: Mapped[dict | None] = mapped_column(JSONB, default=None)
     evaluators: Mapped[dict] = mapped_column(JSONB)
     tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    conversation: Mapped[dict | None] = mapped_column(JSONB, default=None)
 
 
 class FixtureBlob(AuditMixin, Base):
@@ -651,6 +652,9 @@ class ExperimentRun(AuditMixin, Base):
     case_ref: Mapped[int] = mapped_column(Integer)
     repetition: Mapped[int] = mapped_column(Integer)
     agent_run_id: Mapped[int] = mapped_column(ForeignKey("agent_runs.id"))
+    # Why this attempt does not count, when evalkit's own part of it failed.
+    invalid_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    conversation: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), default=None)
 
 
 class Evaluation(AuditMixin, Base):

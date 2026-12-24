@@ -21,6 +21,14 @@ MAX_HARNESS_SCAN = 10000
 Exclude = Callable[[list[RunListItem]], Awaitable[set[str]]]
 
 
+def session_ids(items: list[RunListItem]) -> list[str]:
+    return sorted({item.session_id for item in items if item.session_id is not None})
+
+
+def matching_runs(items: list[RunListItem], run_ids: set[str], sessions: set[str]) -> set[str]:
+    return {item.run_id for item in items if item.run_id in run_ids or item.session_id in sessions}
+
+
 class HarnessRuns(BaseModel):
     runs: list[RunListItem]
     total: int
@@ -85,6 +93,13 @@ async def list_harness_runs(
         sessions.add(run.session_id)
         return True
 
+    def keep(run: RunListItem, excluded: set[str]) -> bool:
+        if run.run_id not in excluded:
+            return new_session(run)
+        if run.session_id is not None:
+            sessions.add(run.session_id)
+        return False
+
     while True:
         page = await harness.list_runs(
             RunListParams(
@@ -110,7 +125,7 @@ async def list_harness_runs(
         ignored_until = ignored_until or bool(later)
         sessions |= {run.session_id for run in later if run.session_id is not None}
         excluded = await exclude(window) if exclude and window else set()
-        fresh = [run for run in window if run.run_id not in excluded and new_session(run)]
+        fresh = [run for run in window if keep(run, excluded)]
         kept += fresh
         dropped += len(page.runs) - len(fresh)
         offset += len(page.runs)
@@ -193,6 +208,7 @@ def index_row(bundle: RunBundle) -> dict:
         "repetition": context.repetition if context else None,
         "scores": scores(context.evaluations) if context else None,
         "error": bundle.run.get("error"),
+        "invalid_reason": context.invalid_reason if context else None,
         "pull_error": bundle.pull_error,
     }
 
@@ -219,11 +235,14 @@ def bundle_files(bundle: RunBundle) -> dict[str, bytes]:
                 "expected": case.expected,
                 "evaluators": case.effective_evaluators,
                 "tags": case.tags,
+                "conversation": case.conversation,
             }
         )
         files[f"{base}/evaluations.json"] = _json(
             [row.model_dump(mode="json", exclude_none=True) for row in bundle.eval.evaluations]
         )
+        if bundle.eval.conversation is not None:
+            files[f"{base}/conversation.json"] = _json(bundle.eval.conversation)
     return files
 
 

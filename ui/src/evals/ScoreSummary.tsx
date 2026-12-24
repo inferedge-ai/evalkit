@@ -1,5 +1,11 @@
 import { erroredNote, selectedCases } from "../lib/experimentStatus";
-import { fmtDelta, fmtGauge, fmtScore, severity } from "../lib/format";
+import {
+  fmtDelta,
+  fmtGauge,
+  fmtScore,
+  gaugeLabel,
+  severity,
+} from "../lib/format";
 import {
   bucketCards,
   compareCards,
@@ -14,9 +20,6 @@ export const HEADLINE_GAUGES = [
   "gauge_agent_cost_usd",
   "gauge_duration_seconds",
 ];
-
-const gaugeLabel = (name: string) =>
-  name.replace(/^gauge_/, "").replaceAll("_", " ");
 
 function Delta({ value }: { value: number | null }) {
   if (value === null || Math.abs(value) < 0.005) return null;
@@ -185,6 +188,52 @@ export function ScoresSkeleton() {
         <Skeleton className="h-4 w-48" />
       </div>
     </>
+  );
+}
+
+export function ReliabilityLine({ report }: { report: Report }) {
+  const rel = report.reliability;
+  if (!rel) return null;
+  const top = rel.pass_k[rel.pass_k.length - 1];
+  return (
+    <div className="mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-meta">
+      <span className="flex items-baseline gap-1.5">
+        <span className="tile-label">pass^1</span>
+        <InfoTip term="reliability:pass_1" />
+        <span className={`num font-semibold sev-fg-${severity(rel.pass_1)}`}>
+          {fmtScore(rel.pass_1)}
+        </span>
+        <span className="num text-micro text-ink-3">
+          {fmtScore(rel.pass_1_ci.low)}–{fmtScore(rel.pass_1_ci.high)}
+        </span>
+      </span>
+      {top && top.k > 1 && (
+        <span className="flex items-baseline gap-1.5">
+          <span className="tile-label">pass^{top.k}</span>
+          <InfoTip term="reliability:pass_k" />
+          <span className={`num font-semibold sev-fg-${severity(top.value)}`}>
+            {fmtScore(top.value)}
+          </span>
+          {top.cases < rel.cases && (
+            <span className="num text-micro text-warn">
+              {top.cases} of {rel.cases} cases
+            </span>
+          )}
+        </span>
+      )}
+      {rel.mean_spread !== null && (
+        <span className="flex items-baseline gap-1.5">
+          <span className="tile-label">P90–P10</span>
+          <InfoTip term="reliability:spread" />
+          <span className="num font-semibold">{fmtScore(rel.mean_spread)}</span>
+        </span>
+      )}
+      <span className="num text-micro text-ink-3">
+        {rel.runs} runs over {rel.cases} cases
+        {rel.skipped_cases > 0 &&
+          `, ${rel.skipped_cases} without a counted run`}
+      </span>
+    </div>
   );
 }
 

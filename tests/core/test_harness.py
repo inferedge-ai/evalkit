@@ -4,7 +4,13 @@ import httpx2
 import pytest
 
 from evalkit.contracts.atif import TrajectoryValidationError
-from evalkit.contracts.harness import FileRef, RunListParams, RunMetadata
+from evalkit.contracts.harness import (
+    ConversationMessage,
+    FileRef,
+    RunConversation,
+    RunListParams,
+    RunMetadata,
+)
 from evalkit.contracts.settings import AgentSettings
 from evalkit.core.harness import KEEPALIVE_EXPIRY_SECONDS, HarnessClient, RunTimeout
 from evalkit.core.paths import UnsafePathError
@@ -294,3 +300,67 @@ async def test_file_requests_refuse_unsafe_paths(run_id, path):
     )
     with pytest.raises(UnsafePathError):
         await client.get_file(run_id, path)
+
+
+async def test_create_run_sends_conversation_and_returns_session():
+    fake = FakeHarness(conversation="stateful")
+    client = make_client(fake)
+    first = await client.create_run(
+        {"question": "hi"},
+        metadata=RunMetadata(case_id="c1", turn=1),
+        conversation=RunConversation(messages=[ConversationMessage(role="user", content="hi")]),
+    )
+    assert first.session_id is not None
+    sent = fake.received_payloads[first.run_id]
+    assert sent["conversation"] == {"messages": [{"role": "user", "content": "hi"}]}
+    assert sent["metadata"]["turn"] == 1
+    second = await client.create_run(
+        {"question": "hi"},
+        conversation=RunConversation(
+            session_id=first.session_id,
+            messages=[
+                ConversationMessage(role="user", content="hi"),
+                ConversationMessage(role="assistant", content="reply 1: hi"),
+                ConversationMessage(role="user", content="more"),
+            ],
+        ),
+    )
+    assert second.session_id == first.session_id
+    assert second.run_id != first.run_id
+    status = await client.poll_until_terminal(second.run_id)
+    assert status.answer == "reply 2: more"
+
+
+async def test_start_run_still_returns_run_id():
+    fake = FakeHarness()
+    client = make_client(fake)
+    run_id = await client.start_run({"question": "hi"})
+    assert run_id in fake.received_payloads
+    assert "conversation" not in fake.received_payloads[run_id]
+
+
+async def test_poll_until_terminal_takes_a_shorter_timeout():
+    fake = FakeHarness(complete_after_polls=10_000)
+    client = make_client(fake, run_timeout_seconds=60, stop_grace_seconds=0)
+    run_id = await client.start_run({"question": "hi"})
+    with pytest.raises(RunTimeout):
+        await client.poll_until_terminal(run_id, timeout_seconds=0)
+    assert fake.stop_calls == [run_id]
+
+
+async def test_poll_until_terminal_polls_once_with_a_spent_budget():
+    fake = FakeHarness()
+    client = make_client(fake)
+    run_id = await client.start_run({"question": "hi"})
+    status = await client.poll_until_terminal(run_id, timeout_seconds=0)
+    assert status.status == "completed"
+    assert fake.stop_calls == []
+
+
+async def test_start_run_accepts_a_numeric_run_id():
+    async def numeric(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"run_id": 42})
+
+    agent = fake_agent(settings=AgentSettings(poll_interval_seconds=0))
+    client = HarnessClient(agent, "k", transport=httpx2.MockTransport(numeric))
+    assert await client.start_run({"question": "hi"}) == "42"

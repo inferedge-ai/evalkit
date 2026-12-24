@@ -169,8 +169,8 @@ evalkit agents create ouragent --workspace prod --harness-url https://agent.inte
 Changing the harness URL later clears the stored key unless the same `agents
 edit` sets a new one.
 
-Run settings (`--max-concurrent-runs`, `--run-timeout`, `--poll-interval`,
-`--stop-grace`, `--trajectory-wait`) are flags on `agents create` and
+Run settings (`--max-concurrent-runs`, `--run-timeout`,
+`--conversation-timeout`, `--poll-interval`, `--stop-grace`, `--trajectory-wait`) are flags on `agents create` and
 `agents edit`; see `evalkit agents create --help`. Two more rules:
 
 - **Capabilities honesty.** Declare only what actually works; evalkit

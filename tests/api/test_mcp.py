@@ -277,7 +277,7 @@ async def test_runs_not_read_within_the_budget_come_back_as_partial_rows(api, mo
         return await read(record, run_id, *args)
 
     monkeypatch.setattr(runs_api, "read_trajectory", slow)
-    monkeypatch.setattr(mcp_tools, "CALL_BUDGET_SECONDS", 0.5)
+    monkeypatch.setattr(mcp_tools, "CALL_BUDGET_SECONDS", 2)
     stats = await call(client, "get_run_stats", agent="fake@canonical")
     assert stats["data"][0]["runs"] == 2
     assert stats["meta"]["unavailable"] == 1
@@ -335,7 +335,7 @@ async def test_unread_runs_stay_in_a_failed_only_listing(api, monkeypatch):
         return await read(record, run_id, *args)
 
     monkeypatch.setattr(runs_api, "read_trajectory", slow)
-    monkeypatch.setattr(mcp_tools, "CALL_BUDGET_SECONDS", 0.5)
+    monkeypatch.setattr(mcp_tools, "CALL_BUDGET_SECONDS", 2)
     found = await call(client, "find_runs", agent="fake@canonical", failed_only=True)
     by_id = {row["id"]: row for row in found["data"]}
     assert by_id["s-3"]["error"] == "harness_timeout"

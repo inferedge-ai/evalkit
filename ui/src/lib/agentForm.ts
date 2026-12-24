@@ -64,6 +64,11 @@ export const SETTING_FIELDS: {
 }[] = [
   { key: "max_concurrent_runs", label: "Max concurrent runs", min: 1 },
   { key: "run_timeout_seconds", label: "Run timeout (s)", min: 0 },
+  {
+    key: "conversation_timeout_seconds",
+    label: "Conversation timeout (s)",
+    min: 1,
+  },
   { key: "poll_interval_seconds", label: "Poll interval (s)", min: 0 },
   { key: "stop_grace_seconds", label: "Stop grace (s)", min: 0 },
   { key: "trajectory_wait_seconds", label: "Trajectory wait (s)", min: 0 },
@@ -81,6 +86,7 @@ export const IMPORT_FIELDS: {
 const DEFAULTS: AgentFormValues["settings"] = {
   max_concurrent_runs: "4",
   run_timeout_seconds: "840",
+  conversation_timeout_seconds: "3600",
   poll_interval_seconds: "5",
   stop_grace_seconds: "120",
   trajectory_wait_seconds: "60",

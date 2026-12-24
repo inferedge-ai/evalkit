@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from evalkit.contracts.cases import Case, FixtureEntry, Overlay
+from evalkit.contracts.conversation import SIMULATED_MODES, ConversationSpec
 from evalkit.contracts.harness import input_errors
 
 _DATE_ANCHOR = re.compile(
@@ -62,7 +63,30 @@ def _blackbox_texts(case: Case) -> list[tuple[str, str]]:
     if pj is not None:
         for pr in pj.rubrics:
             texts.append(("presentation_judge.rubric", pr.rubric or pr.forbid or ""))
+    if case.conversation is not None:
+        texts.extend(("conversation.user.turns", turn) for turn in case.conversation.user.turns)
+        texts.extend(
+            ("conversation.history", turn.content)
+            for turn in case.conversation.history
+            if turn.role == "user"
+        )
+        texts.extend(_scenario_texts(case.conversation))
     return texts
+
+
+def _scenario_texts(spec: ConversationSpec) -> list[tuple[str, str]]:
+    user = spec.user
+    single = [
+        ("conversation.user.persona", user.persona),
+        ("conversation.user.goal", user.goal),
+        ("conversation.success_condition", spec.success_condition),
+    ]
+    return [
+        *((where, text) for where, text in single if text is not None),
+        *(("conversation.user.known", value) for value in user.known.values()),
+        *(("conversation.user.unknown", text) for text in user.unknown),
+        *(("conversation.user.constraints", text) for text in user.constraints),
+    ]
 
 
 def _jargon_hits(text: str) -> set[str]:
@@ -93,6 +117,155 @@ def _w_jargon(case: Case) -> list[Finding]:
                 )
             )
     return findings
+
+
+def _conversation_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if conversation is None:
+        if not case.evaluators.conversation.model_dump(exclude_none=True):
+            return []
+        return [
+            _finding(
+                "error",
+                "E-CONVERSATION-EVALUATORS",
+                case,
+                "evaluators.conversation scores a conversation: add a conversation block or remove "
+                "evaluators.conversation",
+            )
+        ]
+    findings = []
+    question = case.input.get("question")
+    if not isinstance(question, str) or not question.strip():
+        findings.append(
+            _finding(
+                "error",
+                "E-CONVERSATION-QUESTION",
+                case,
+                "input.question must be a non-empty string: it is the user's first message",
+            )
+        )
+    if "turns" in case.input:
+        findings.append(
+            _finding(
+                "error",
+                "E-CONVERSATION-INPUT-TURNS",
+                case,
+                "evalkit plays the conversation itself; put later user messages under "
+                "conversation.user.turns, not in input",
+            )
+        )
+    if case.evaluators.output.max_response_time is not None:
+        findings.append(
+            _finding(
+                "error",
+                "E-CONVERSATION-MAX-RESPONSE-TIME",
+                case,
+                "max_response_time caps one run; a conversation is several replies",
+            )
+        )
+    findings.extend(_script_findings(case))
+    findings.extend(_simulated_findings(case))
+    findings.extend(_expect_findings(case))
+    findings.extend(_unscored_goal_findings(case))
+    return findings
+
+
+def _unscored_goal_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if conversation is None or case.evaluators.trajectory.trajectory_rubrics is not None:
+        return []
+    fields = [name for name in ("success_condition", "expect") if getattr(conversation, name)]
+    if not fields:
+        return []
+    named = " and ".join(f"conversation.{name}" for name in fields)
+    return [
+        _finding(
+            "warning",
+            "W-CONVERSATION-GOAL-UNSCORED",
+            case,
+            f"{named} only ends the conversation: add evaluators.trajectory.trajectory_rubrics, "
+            "which grades it with the rubrics",
+        )
+    ]
+
+
+def _expect_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if conversation is None or conversation.user.mode != "scripted" or not conversation.expect:
+        return []
+    last = 1 + len(conversation.user.turns)
+    if conversation.max_turns is not None:
+        last = min(last, conversation.max_turns)
+    if min(conversation.expect) < last:
+        return []
+    return [
+        _finding(
+            "warning",
+            "W-CONVERSATION-EXPECT-LAST-TURN",
+            case,
+            "conversation.expect only checks the last turn, which ends the conversation anyway; "
+            "put what the final reply must do in evaluators.output",
+        )
+    ]
+
+
+def _simulated_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if conversation is None or conversation.user.mode not in SIMULATED_MODES:
+        return []
+    findings = []
+    if conversation.success_condition is None:
+        findings.append(
+            _finding(
+                "warning",
+                "W-SIM-NO-STOP",
+                case,
+                "without conversation.success_condition the simulated user has no stated "
+                "end point, so runs can go on to max_turns",
+            )
+        )
+    if case.evaluators.conversation.simulator_fidelity is None:
+        findings.append(
+            _finding(
+                "warning",
+                "W-SIM-NO-FIDELITY",
+                case,
+                "add evaluators.conversation.simulator_fidelity: {} to flag runs where the "
+                "simulated user broke its scenario",
+            )
+        )
+    return findings
+
+
+def _script_findings(case: Case) -> list[Finding]:
+    conversation = case.conversation
+    if conversation is None or conversation.user.mode != "scripted":
+        return []
+    turns = conversation.user.turns
+    if not turns:
+        return [
+            _finding(
+                "warning",
+                "W-CONVERSATION-ONE-TURN",
+                case,
+                "a scripted conversation with no conversation.user.turns has one turn",
+            )
+        ]
+    if conversation.max_turns is not None and conversation.max_turns < 1 + len(turns):
+        return [
+            _finding(
+                "warning",
+                "W-CONVERSATION-TRUNCATED",
+                case,
+                f"max_turns {conversation.max_turns} stops before the last of "
+                f"{1 + len(turns)} scripted user messages",
+            )
+        ]
+    return []
+
+
+def _finding(severity: Literal["error", "warning"], code: str, case: Case, message: str) -> Finding:
+    return Finding(severity=severity, code=code, case_id=case.id, message=message)
 
 
 def _e_reserved_tags(case_id: str, tags: list[str]) -> list[Finding]:
@@ -233,6 +406,7 @@ def lint(
         findings.extend(_w_custom_unknown(case.id, case.evaluators.custom, known_custom_evaluators))
         findings.extend(_w_undated(case))
         findings.extend(_w_thin_rubrics(case))
+        findings.extend(_conversation_findings(case))
 
     if input_schema is not None:
         for case in cases:

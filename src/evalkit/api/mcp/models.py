@@ -244,6 +244,7 @@ class ExperimentRunRow(Out):
     repetition: int
     status: str
     error: str | None
+    invalid_reason: str | None
     answer: str | None
     started_at: datetime
     ended_at: datetime | None

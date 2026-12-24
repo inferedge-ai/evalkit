@@ -5,6 +5,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
+from evalkit.contracts.conversation import SIMULATED_MODES
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, BuiltinEval
 from evalkit.core.judge import JudgeUsage
@@ -58,7 +59,7 @@ def resolve_location(evaluator: BuiltinEval, judge: JudgeSettings | None) -> Loc
 
 def configured_builtins(evaluators: dict) -> dict[str, dict]:
     configured: dict[str, dict] = {}
-    for family in ("output", "trajectory"):
+    for family in ("output", "trajectory", "conversation"):
         for name, config in (evaluators.get(family) or {}).items():
             if name in BUILTIN_EVALUATORS:
                 configured[name] = config
@@ -79,6 +80,16 @@ def judging_extension_evaluators(
             if name in extension_evaluators and extension_evaluators[name].uses_judge
         }
     )
+
+
+def judges_conversations(cases: Iterable[CaseView]) -> bool:
+    return any(_judged(case.conversation) for case in cases if case.conversation)
+
+
+def _judged(conversation: dict) -> bool:
+    if conversation.get("user", {}).get("mode") in SIMULATED_MODES:
+        return True
+    return bool(conversation.get("stop_on_stuck") or conversation.get("expect"))
 
 
 def needs_judge(

@@ -63,6 +63,17 @@
         },
         "evaluators": {
           "$ref": "#/$defs/CaseEvaluators"
+        },
+        "conversation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ConversationSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -81,6 +92,9 @@
         "trajectory": {
           "$ref": "#/$defs/TrajectoryEvaluators"
         },
+        "conversation": {
+          "$ref": "#/$defs/ConversationEvaluators"
+        },
         "custom": {
           "additionalProperties": {
             "additionalProperties": true,
@@ -91,6 +105,111 @@
         }
       },
       "title": "CaseEvaluators",
+      "type": "object"
+    },
+    "ClaimGrounding": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "ClaimGrounding",
+      "type": "object"
+    },
+    "ConversationEvaluators": {
+      "additionalProperties": false,
+      "properties": {
+        "simulator_fidelity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SimulatorFidelity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Simulated and hybrid modes: checks that the simulated user kept to its scenario. Takes no settings: write `simulator_fidelity: {}`."
+        },
+        "claim_grounding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClaimGrounding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Checks every figure and link the assistant gave against the tool results and user messages it had at that point. A flag outside every bucket. Takes no settings: write `claim_grounding: {}`."
+        }
+      },
+      "title": "ConversationEvaluators",
+      "type": "object"
+    },
+    "ConversationSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "user": {
+          "$ref": "#/$defs/UserSpec"
+        },
+        "history": {
+          "description": "Golden mode: the fixed conversation before input.question, alternating user and assistant turns and ending with an assistant turn.",
+          "items": {
+            "$ref": "#/$defs/Turn"
+          },
+          "title": "History",
+          "type": "array"
+        },
+        "max_turns": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The most user messages evalkit sends, input.question included. Required in simulated and hybrid modes, on the case or in the suite's defaults.max_turns.",
+          "title": "Max Turns"
+        },
+        "success_condition": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Simulated and hybrid modes: when the conversation is over from the user's side. A judge checks it after each agent reply and ends the conversation once it holds.",
+          "title": "Success Condition"
+        },
+        "stop_on_stuck": {
+          "default": false,
+          "description": "End the conversation as soon as a judge finds the agent failed the user message it was just given. Leave it off for cases that test recovering from a mistake.",
+          "title": "Stop On Stuck",
+          "type": "boolean"
+        },
+        "expect": {
+          "additionalProperties": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "description": "What the agent's reply to scripted user message N must do, keyed by N (1 is input.question). A reply that does not ends the conversation. The reply to the last message sent is not checked: nothing would follow it.",
+          "propertyNames": {
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "title": "Expect",
+          "type": "object"
+        }
+      },
+      "required": [
+        "user"
+      ],
+      "title": "ConversationSpec",
       "type": "object"
     },
     "ExpectedToolCall": {
@@ -417,6 +536,12 @@
       "title": "Rubric",
       "type": "object"
     },
+    "SimulatorFidelity": {
+      "additionalProperties": false,
+      "properties": {},
+      "title": "SimulatorFidelity",
+      "type": "object"
+    },
     "SuiteDefaults": {
       "additionalProperties": false,
       "properties": {
@@ -447,6 +572,20 @@
           ],
           "default": null,
           "title": "Max Response Time"
+        },
+        "max_turns": {
+          "anyOf": [
+            {
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Turns"
         },
         "agents": {
           "anyOf": [
@@ -586,6 +725,128 @@
         "rubrics"
       ],
       "title": "TrajectoryRubrics",
+      "type": "object"
+    },
+    "Turn": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "content": {
+          "minLength": 1,
+          "title": "Content",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "title": "Turn",
+      "type": "object"
+    },
+    "UserSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "Who plays the user. scripted: evalkit sends input.question, then each of `turns`. golden: the agent answers input.question once, after the fixed `history`. simulated: after input.question, an LLM plays the user from the scenario fields. hybrid: evalkit sends input.question and `turns`, then the LLM takes over.",
+          "enum": [
+            "scripted",
+            "golden",
+            "simulated",
+            "hybrid"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "turns": {
+          "description": "Scripted and hybrid modes: the user's messages after input.question, in order.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Turns",
+          "type": "array"
+        },
+        "persona": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Simulated and hybrid modes: who the user is and how they talk.",
+          "title": "Persona"
+        },
+        "goal": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Simulated and hybrid modes: what the user wants from the conversation. Required in those modes; the user never pastes it verbatim.",
+          "title": "Goal"
+        },
+        "known": {
+          "description": "Simulated and hybrid modes: facts the user can give when asked, keyed by a snake_case name, at most one new fact per message.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "title": "Known",
+          "type": "object"
+        },
+        "unknown": {
+          "description": "Simulated and hybrid modes: things the user does not know and answers \"I don't know\" to.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Unknown",
+          "type": "array"
+        },
+        "constraints": {
+          "description": "Simulated and hybrid modes: rules the user holds to throughout.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Constraints",
+          "type": "array"
+        },
+        "difficulty": {
+          "default": "normal",
+          "description": "Simulated and hybrid modes: how terse the user is and how much they push back.",
+          "enum": [
+            "cooperative",
+            "normal",
+            "hard"
+          ],
+          "title": "Difficulty",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "UserSpec",
       "type": "object"
     }
   },

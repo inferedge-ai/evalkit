@@ -37,6 +37,7 @@ from evalkit.core.access import (
 )
 from evalkit.core.agents import AgentDefinition, explicit, server_may_drive
 from evalkit.core.blob import trajectory_key
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.endpoints import check_llm_provider_endpoint, check_model_name
 from evalkit.core.errors import error_text
@@ -45,6 +46,7 @@ from evalkit.core.runner import (
     ACTIVE,
     ExperimentRequest,
     InvalidCaseInputs,
+    NeedsOwnConversationJudge,
     NeedsServerJudge,
     NoJudge,
     NothingRunnable,
@@ -66,6 +68,7 @@ from evalkit.core.server_evaluators import (
     ServerScore,
 )
 from evalkit.core.trajectory import backfill_step_costs
+from evalkit.core.turn_view import UserFacingTools
 from evalkit.core.workspace import Reference, parse_slug
 from evalkit.db import experiments as db_experiments
 from evalkit.db import scorecard as db_scorecard
@@ -117,6 +120,8 @@ class RunPost(BaseModel):
     case_id: str
     repetition: int
     run: AgentRunRecord
+    invalid_reason: str | None = None
+    conversation: ConversationRecord | None = None
     holder: str
 
 
@@ -279,6 +284,8 @@ async def create_experiment(
 ) -> dict:
     if body.judge is not None:
         check_model_name(body.judge.model)
+    if body.simulator is not None and body.simulator.model is not None:
+        check_model_name(body.simulator.model)
     agent = await stores.agents.get(explicit(slug_or_400(body.agent)))
     if agent.archived:
         raise HTTPException(status_code=409, detail=f"agent {agent.ref} is archived")
@@ -355,14 +362,27 @@ async def create_experiment(
             if body.cases is not None
             else await _last_git_revision(session, stores.tenant_id, body.dataset),
             extension_evaluators=stores.deps.extension_evaluators,
+            server_driven=server_driven,
         )
-    except (InvalidCaseInputs, NothingRunnable, NoJudge, NeedsServerJudge) as exc:
+    except (
+        InvalidCaseInputs,
+        NothingRunnable,
+        NoJudge,
+        NeedsServerJudge,
+        NeedsOwnConversationJudge,
+    ) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except httpx2.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"could not start experiment: {exc}") from exc
     if server_driven:
         _track(request, exp.id, holder, f"run:{exp.id}", run_experiment(run_deps, exp.id, holder))
-    return {**exp.model_dump(mode="json"), "dropped_cases": dropped, "warnings": warnings}
+    return {
+        **exp.model_dump(mode="json"),
+        "dropped_cases": list(dropped.files),
+        "dropped_conversation_cases": list(dropped.conversations),
+        "dropped_golden_conversation_cases": list(dropped.golden),
+        "warnings": warnings,
+    }
 
 
 async def with_progress(session: AsyncSession, experiments: list[Experiment]) -> list[dict]:
@@ -439,7 +459,8 @@ async def get_experiment(
 
 @router.get("/{exp_id}/cases")
 async def pinned_cases(exp_id: int, stores: StoresDep) -> list[dict]:
-    return [case.model_dump(mode="json") for case in await stores.store.pinned_cases(exp_id)]
+    cases = await stores.store.pinned_cases(exp_id)
+    return [case.model_dump(mode="json") for case in cases]
 
 
 @router.get("/{exp_id}/runs")
@@ -474,6 +495,10 @@ async def record_run(
             body.repetition,
             body.run,
             actor.id,
+            invalid_reason=body.invalid_reason,
+            conversation=(
+                None if body.conversation is None else body.conversation.model_dump(mode="json")
+            ),
             holder=body.holder,
         )
     except InvalidRun as exc:
@@ -571,6 +596,7 @@ async def score_on_server(
         raise HTTPException(
             status_code=400, detail=f"case {run.case.case_id} does not name the evaluator {name}"
         )
+    caps = Capabilities.model_validate(exp.config.snapshot.capabilities)
     ctx, view = await build_context(
         deps.blob_store,
         agent,
@@ -579,13 +605,14 @@ async def score_on_server(
         run.case,
         resolved,
         api_key,
+        conversation=run.conversation,
+        user_facing=UserFacingTools.declared(caps.provides),
     )
     if extension is not None and custom_config is not None:
         rows = await score_extension_evaluator(
             extension, name, ctx, view, custom_eval_case(run.case, custom_config)
         )
     else:
-        caps = Capabilities.model_validate(exp.config.snapshot.capabilities)
         rows, _ = await score_builtin(deps, exp, ctx, caps, run_id, name, body.config)
     return ServerScore(rows=rows, judge_usage=ctx.judge_usage).model_dump(mode="json")
 

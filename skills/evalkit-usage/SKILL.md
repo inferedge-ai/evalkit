@@ -280,10 +280,13 @@ Rules of the road:
   waits for each session to settle, and records runs and scores through the
   API. `dataset`, `case_ids`, `tags`, `repetitions`, `model` and `resume` mean
   what they mean on `evalkit run` (see `evalkit --help`).
-- The task's parameters bind **by name** from `input`, `files`, `model` and
-  `metadata`, in any order; any other required parameter is an error, and
-  a task with one parameter of another name (`def task(q)`) gets the input.
+- The task's parameters bind **by name** from `input`, `messages`, `files`,
+  `model` and `metadata`, in any order; any other required parameter is an
+  error, and a task with one parameter of another name (`def task(q)`) gets the
+  input.
   - `input`: the case input, minus `files`.
+  - `messages`: the conversation so far, for
+    [conversation cases](#conversation-cases).
   - `files`: a list of `Fixture` with `name` (the fixture key), `path` (the
     downloaded file) and `context` (the file's description from the fixture
     registry, the text a Harness API agent gets with the file; show it to
@@ -318,8 +321,8 @@ Rules of the road:
   `--provides thinking=true` to `evalkit agents create` (or `edit`) when its
   spans carry the model's reasoning.
 - A code-driven agent's case inputs must pass its input schema, by default
-  an object with a required string `question`. For other inputs (multi-turn
-  `turns`, structured fields), write a JSON Schema file and run
+  an object with a required string `question`. For other inputs (the agent's own
+  `turns` field, structured fields), write a JSON Schema file and run
   `evalkit agents edit <agent> --input-schema schema.json`.
   `run_experiment(dry_run=...)` checks it too.
 - Python evaluators (`@evaluator`) see the same payload as the HTTP Custom
@@ -345,6 +348,35 @@ Rules of the road:
   tokens (`evalkit tokens list` / `revoke <id>`, with `--workspace`); any
   writer may revoke any of them. Older agent tokens keep working until
   removed: `evalkit tokens list --legacy` finds them.
+
+## Conversation cases
+
+A case with a `conversation` block is played over several user turns and
+stored as one run. The **authoring-eval-cases** skill covers writing them.
+
+- **Which agents play them:** an SDK run's task needs a parameter named
+  `messages`: the conversation so far as `{"role", "content"}` dicts, the new
+  user message last. evalkit calls the task once per turn; without the
+  parameter `run_experiment` raises `TypeError`. A harness must declare
+  `accepts.conversation` and `provides.trajectory` and serve its own
+  trajectories; other agents skip these cases, and `evalkit run` says how many.
+  See [SDK runs](../evalkit-docs/sdk-runs.md#conversations).
+- **The simulated user:** in `simulated` and `hybrid` cases the experiment's
+  judge model plays the user. `evalkit run --simulator-model M`,
+  `--simulator-temperature` and `--simulator-seed` change that for one
+  experiment; in the SDK, pass `simulator=Simulator(...)`. A resumed
+  experiment keeps its own settings and refuses new ones.
+- **Invalid runs:** when evalkit's own judge fails while it plays the user or
+  checks a turn, the run is invalid. It is not scored and does not count
+  against the agent. Its `invalid_reason` says what failed; fix that, then
+  `evalkit run … --resume <id>` runs it again.
+- **Flagged runs:** the summary counts conversations in which the simulated
+  user left its scenario or the agent gave a figure with no source. Read them
+  before trusting their scores.
+- **Reliability:** a simulated user does not say the same thing twice, so one
+  run proves little. Use `--runs 3` or more and read pass^k: the
+  estimated chance that k runs in a row all pass. Invalid runs, `not_tested`
+  runs and runs in which the simulated user left its scenario are left out.
 
 ## Already have a Harness API?
 

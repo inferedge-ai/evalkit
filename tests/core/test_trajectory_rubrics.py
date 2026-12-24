@@ -78,6 +78,30 @@ def test_trajectory_json_is_compact_atif():
     assert ": " not in text
 
 
+def test_trajectory_json_leaves_out_when_a_step_ended():
+    def document(ended: dict, kept: dict) -> dict:
+        step = {
+            "step_id": 1,
+            "source": "agent",
+            "message": "hi",
+            "observation": {"results": [{"content": "x", "extra": {"is_error": True}}]},
+        }
+        steps = [{**step, **ended}, {**step, "step_id": 2, **kept}]
+        nested = {"schema_version": "ATIF-v1.8", "trajectory_id": "sub", "steps": steps}
+        return {
+            "schema_version": "ATIF-v1.8",
+            "steps": steps,
+            "subagent_trajectories": [{**nested, "subagent_trajectories": [nested]}],
+        }
+
+    at = {"ended_at": "2026-12-24T10:00:00+00:00"}
+    recorded = validate_trajectory(document({"extra": at}, {"extra": {**at, "note": "n"}}))
+    before = recorded.model_copy(deep=True)
+    plain = validate_trajectory(document({}, {"extra": {"note": "n"}}))
+    assert tr.trajectory_json(recorded) == tr.trajectory_json(plain)
+    assert recorded == before
+
+
 # --- evaluator
 
 

@@ -26,6 +26,7 @@ import {
   Tag,
   TimeSpan,
 } from "./bits";
+import { ConversationView } from "./ConversationView";
 import { RunTabs, TRAJECTORY_TABS } from "../runs/RunTabs";
 import { Select } from "../lib/Select";
 import { useFollowWorkspace } from "../shell/workspace";
@@ -148,12 +149,16 @@ export function RunPage() {
   const run =
     runs?.find((r) => r.repetition === repetition) ?? runs?.[0] ?? null;
 
+  // A conversation's replies are in its trajectory, so its case tab loads it too.
+  const needsTrajectory =
+    (TRAJECTORY_TABS as readonly string[]).includes(tab) ||
+    (tab === "case" && run?.conversation != null);
   // Loads once a trajectory tab opens, and once per run: a disabled query keeps
   // its data, so the toolbar badge stays on the other tabs. Dropped on close.
   const trajectoryQuery = useApi<AtifTrajectory>(
     run ? `${base}/runs/${run.experiment_run_id}/trajectory` : null,
     {
-      enabled: (TRAJECTORY_TABS as readonly string[]).includes(tab),
+      enabled: needsTrajectory,
       staleTime: Infinity,
       gcTime: 0,
     },
@@ -228,6 +233,7 @@ export function RunPage() {
 
   const record = run?.agent_run ?? null;
   const scores = run ? toEvalScores(run.evaluations) : {};
+  const conversation = run?.conversation ?? null;
   const structured = outputText(record?.output);
   const hasAnswer = record?.answer != null;
   const agent = status?.agent;
@@ -315,6 +321,12 @@ export function RunPage() {
           <div className="pane-status error">run error: {record.error}</div>
         )}
 
+        {run?.invalid_reason && (
+          <div className="pane-status error">
+            invalid run, not counted: {run.invalid_reason}
+          </div>
+        )}
+
         {run && <GaugeReadings rows={run.evaluations} />}
 
         <div className="mt-3">
@@ -363,15 +375,35 @@ export function RunPage() {
         <div className="mt-3 flex min-h-96 flex-1 flex-col">
           {tab === "case" ? (
             <div className="shrink-0">
+              {!example && conversation && (
+                <ConversationView
+                  key={run?.experiment_run_id}
+                  record={conversation}
+                  trajectory={trajectory}
+                  trajectoryError={trajectoryError}
+                />
+              )}
               {example && (
                 <div className="grid gap-x-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
                   <div className="min-w-0">
-                    <div className="eyebrow">Question</div>
-                    <Card>
-                      <CardContent>
-                        <Markdown text={questionText(example.input)} math />
-                      </CardContent>
-                    </Card>
+                    {conversation ? (
+                      <ConversationView
+                        key={run?.experiment_run_id}
+                        record={conversation}
+                        spec={example.conversation}
+                        trajectory={trajectory}
+                        trajectoryError={trajectoryError}
+                      />
+                    ) : (
+                      <>
+                        <div className="eyebrow">Question</div>
+                        <Card>
+                          <CardContent>
+                            <Markdown text={questionText(example.input)} math />
+                          </CardContent>
+                        </Card>
+                      </>
+                    )}
                   </div>
                   <div className="min-w-0">
                     <FixtureList files={example.files} />
@@ -390,7 +422,7 @@ export function RunPage() {
                 </>
               )}
 
-              {(hasAnswer || !structured) && (
+              {!conversation && (hasAnswer || !structured) && (
                 <>
                   <div className="eyebrow">Answer</div>
                   <Card className="lg:py-6">

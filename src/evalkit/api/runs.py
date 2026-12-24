@@ -28,7 +28,13 @@ from evalkit.core.blob import artifact_key, workspace_key
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.harness import HarnessClient, HarnessFile
 from evalkit.core.paths import is_safe_path, is_safe_run_id
-from evalkit.core.pull import SCAN_NOTE, latest_bound, list_harness_runs
+from evalkit.core.pull import (
+    SCAN_NOTE,
+    latest_bound,
+    list_harness_runs,
+    matching_runs,
+    session_ids,
+)
 from evalkit.core.runner import RunnerDeps, case_title
 from evalkit.core.traces.settle import is_settled_since
 from evalkit.core.trajectory import backfill_step_costs
@@ -39,6 +45,7 @@ from evalkit.db.runs import (
     agent_run,
     agent_run_evaluations,
     app_runs_by_session,
+    eval_sessions_among,
     list_agent_runs,
     runs_by_harness_ids,
 )
@@ -216,10 +223,12 @@ async def resolve_runs(
     # leaves the newer ones out. The chat's stored run stands for it, and the
     # date bounds of the stored runs decide whether the chat is in the window.
     async def exclude(items: list[RunListItem]) -> set[str]:
-        excluded: set[str] = set()
-        if source == "app":
-            known = await runs_by_harness_ids(session, record.id, [item.run_id for item in items])
-            excluded = {id for id, run in known.items() if run.experiment_id is not None}
+        known = await runs_by_harness_ids(session, record.id, [item.run_id for item in items])
+        eval_runs = {run_id for run_id, run in known.items() if run.experiment_id is not None}
+        eval_sessions = await eval_sessions_among(session, record.id, session_ids(items))
+        excluded = matching_runs(items, eval_runs, eval_sessions)
+        if source != "app":
+            excluded -= eval_runs
         stored_chats = await app_runs_by_session(
             session, record.id, {item.session_id for item in items if item.session_id}
         )
@@ -308,6 +317,7 @@ async def list_runs(
     session_since: datetime | None = None,
     session_until: datetime | None = None,
     run_id: Annotated[list[str] | None, Query()] = None,
+    session_id: Annotated[list[str] | None, Query()] = None,
 ) -> dict:
     record = await agent_or_404(stores.agents, agent)
     page = await resolve_runs(
@@ -329,9 +339,15 @@ async def list_runs(
         no_session=no_session,
         run_ids=run_id,
     )
-    return page.model_dump(
+    body = page.model_dump(
         mode="json", exclude={"harness_note"} if page.harness_note is None else None
     )
+    if session_id is None:
+        return body
+    return {
+        **body,
+        "eval_sessions": sorted(await eval_sessions_among(session, record.id, session_id)),
+    }
 
 
 async def read_trajectory(

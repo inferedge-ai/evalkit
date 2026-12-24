@@ -11,6 +11,7 @@ from evalkit.core.harness_check import check_harness
 from evalkit.core.workspace import parse_slug
 
 router = APIRouter(prefix="/api/agents", tags=["agents"])
+CHECK_TIMEOUT_SECONDS = 120
 
 
 @router.post("/{agent}/check")
@@ -34,14 +35,21 @@ async def run_check(
             f"evalkit harness check {definition.ref}",
         )
     keys, _ = await server_keys(stores, definition, None, rule=rule)
-    report = await asyncio.wait_for(
-        check_harness(
-            definition,
-            keys.key_for("agent", definition.ref),
-            stores.deps.blob_store,
-            transport=stores.deps.harness_transport,
-            sessions=stores.deps.sessions,
-        ),
-        timeout=120,
-    )
+    try:
+        report = await asyncio.wait_for(
+            check_harness(
+                definition,
+                keys.key_for("agent", definition.ref),
+                stores.deps.blob_store,
+                transport=stores.deps.harness_transport,
+                sessions=stores.deps.sessions,
+            ),
+            timeout=CHECK_TIMEOUT_SECONDS,
+        )
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail=f"the check of {definition.ref} took longer than {CHECK_TIMEOUT_SECONDS}s; "
+            f"run evalkit harness check {definition.ref} to check it without a limit",
+        ) from exc
     return {"agent": agent, "checks": report}

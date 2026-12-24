@@ -35,7 +35,12 @@ import { ComparePicker } from "./ComparePicker";
 import { agentRevision, agentTag } from "./experimentRow";
 import { ProgressBar } from "./ProgressBar";
 import { LoadingScoreMatrix, ScoreMatrix } from "./ScoreMatrix";
-import { BucketCards, CostSpeedLine, ScoresSkeleton } from "./ScoreSummary";
+import {
+  BucketCards,
+  CostSpeedLine,
+  ReliabilityLine,
+  ScoresSkeleton,
+} from "./ScoreSummary";
 import { MultiSelect, Select } from "../lib/Select";
 import { hasAnyTag, sortedTags, tagCounts } from "../lib/tags";
 import { useFollowWorkspace } from "../shell/workspace";
@@ -328,6 +333,7 @@ function ExperimentView() {
           <>
             <div className="eyebrow">Scores</div>
             <BucketCards report={report} onPick={setEvaluator} />
+            <ReliabilityLine report={report} />
             <CostSpeedLine report={report} />
           </>
         )}

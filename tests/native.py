@@ -148,6 +148,24 @@ def suite_case(
     )
 
 
+def simulated_case(case_id: str = "sim-1", *, mode: str = "simulated") -> Case:
+    return Case.model_validate(
+        {
+            "id": case_id,
+            "input": {"question": "I want a refund."},
+            "conversation": {
+                "user": {
+                    "mode": mode,
+                    "goal": "a refund for order 123",
+                    **({"turns": ["Order 123 came broken."]} if mode == "hybrid" else {}),
+                },
+                "max_turns": 4,
+                "success_condition": "a refund is offered",
+            },
+        }
+    )
+
+
 async def sync_cases(
     env: Env,
     cases: list[Case],

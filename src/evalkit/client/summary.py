@@ -1,5 +1,5 @@
 from evalkit.core.evaluators.base import PASS_THRESHOLD
-from evalkit.core.scorecard import ANSWER_RUBRIC_DIAGNOSTICS
+from evalkit.core.scorecard import ANSWER_RUBRIC_DIAGNOSTICS, NOT_AGENT_SCORES
 
 CHANGE_THRESHOLD = 0.05
 SHOWN_DELTA = 0.005
@@ -90,6 +90,10 @@ def _selected(report: dict) -> int:
     return max(report.get("selected_cases", 0), len(report["cases"]))
 
 
+def _runs(count: int) -> str:
+    return f"{count} run" if count == 1 else f"{count} runs"
+
+
 def _cases_text(report: dict) -> str:
     selected, ran = _selected(report), len(report["cases"])
     parts = [f"{selected}" if ran == selected else f"{ran} of {selected} ran"]
@@ -99,6 +103,31 @@ def _cases_text(report: dict) -> str:
         )
     if partly := report.get("partly_errored_cases", 0):
         parts.append(f"{partly} partly errored (scored only on the runs that completed)")
+    if invalid := report.get("invalid_runs", 0):
+        total = report.get("total_runs")
+        count = f"{invalid} of {total} runs" if total else _runs(invalid)
+        parts.append(
+            f"{count} invalid (evalkit's judge failed playing the user or checking a turn;"
+            " not scored, resume the experiment to run them again)"
+        )
+    if flagged := report.get("flagged_runs", 0):
+        noun = "conversation" if flagged == 1 else "conversations"
+        parts.append(
+            f"{flagged} {noun} flagged (the simulated user broke its scenario; scores kept,"
+            " left out of pass^k, read them before trusting them)"
+        )
+    if ungrounded := report.get("ungrounded_runs", 0):
+        noun = "conversation" if ungrounded == 1 else "conversations"
+        parts.append(
+            f"{ungrounded} {noun} gave a figure or link that what the agent was given"
+            " contradicts or never mentions (scores kept; see claim_grounding)"
+        )
+    if untested := report.get("not_tested_runs", 0):
+        noun = "conversation" if untested == 1 else "conversations"
+        parts.append(
+            f"{untested} {noun} not tested (what the case tests never came up; neither"
+            " passed nor failed)"
+        )
     return ", ".join(parts)
 
 
@@ -106,6 +135,27 @@ def _bucket_coverage(report: dict, bucket: str) -> str:
     total = _selected(report)
     covered = report.get("bucket_cases", {}).get(bucket, total)
     return f"  ({covered} of {total} cases)" if covered < total else ""
+
+
+def _reliability_lines(report: dict) -> list[str]:
+    rel = report.get("reliability")
+    if not rel:
+        return []
+    ci = rel["pass_1_ci"]
+    parts = [f"pass^1 {_fmt(rel['pass_1'])} ({ci['low']:.2f}–{ci['high']:.2f})"]
+    top = rel["pass_k"][-1]
+    if top["k"] > 1:
+        covered = (
+            f" ({top['cases']} of {rel['cases']} cases)" if top["cases"] < rel["cases"] else ""
+        )
+        parts.append(f"pass^{top['k']} {_fmt(top['value'])}{covered}")
+    if rel["mean_spread"] is not None:
+        parts.append(f"P90–P10 {_fmt(rel['mean_spread'])}")
+    skipped = f", {rel['skipped_cases']} without a counted run" if rel["skipped_cases"] else ""
+    return [
+        f"reliability: {' · '.join(parts)}",
+        f"  ({_runs(rel['runs'])} over {rel['cases']} cases{skipped})",
+    ]
 
 
 def summary_lines(report: dict, base: dict | None = None) -> list[str]:
@@ -125,6 +175,7 @@ def summary_lines(report: dict, base: dict | None = None) -> list[str]:
             f"{_fmt_delta(base_buckets.get(bucket), value)}"
             for bucket, value in scored.items()
         ]
+    lines += _reliability_lines(report)
     lines.append("evaluators:")
     for stat in report["evaluators"]:
         errored = f", {stat['errors']} errored" if stat.get("errors") else ""
@@ -147,6 +198,7 @@ def summary_lines(report: dict, base: dict | None = None) -> list[str]:
             name: score
             for name, score in (case.get("scores") or {}).items()
             if name not in ANSWER_RUBRIC_DIAGNOSTICS
+            and name not in NOT_AGENT_SCORES
             and score is not None
             and score < PASS_THRESHOLD
         }

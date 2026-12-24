@@ -1,30 +1,38 @@
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
+from evalkit.contracts.cases import Case
 from evalkit.contracts.enums import ExperimentStatus, ScoredOn
-from evalkit.contracts.settings import JudgeSettings
+from evalkit.contracts.harness import Capabilities
+from evalkit.contracts.settings import JudgeSettings, SimulatorSettings
 from evalkit.core.agents import explicit
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS
 from evalkit.core.evaluators.rubrics import ANSWER_RUBRIC_EMITS
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.runner import (
     ExperimentRequest,
+    MissingJudgeKey,
+    NeedsOwnConversationJudge,
     NoJudge,
     evaluate_experiment,
     harness_capabilities,
+    judge_key_for,
     prepare_experiment,
 )
 from evalkit.core.server_evaluators import (
     ExtensionEvaluatorInfo,
     Location,
     ServerScore,
+    judges_conversations,
     resolve_location,
 )
 from evalkit.core.workspace import parse_slug
 from evalkit.store.base import ScoreRow
 from tests.fake_agents import JUDGE_URL
-from tests.native import HOLDER, seed_env, start, suite_case, sync_cases
+from tests.native import HOLDER, seed_env, simulated_case, start, suite_case, sync_cases
 
 PROVIDER = JudgeSettings(provider="judge", model="judge-model")
 BYOK = JudgeSettings(base_url=JUDGE_URL, model="judge-model")
@@ -162,3 +170,177 @@ async def test_no_judge_is_refused_only_when_a_case_needs_one(
     )
     exp, _ = await prepare_without_judge("plain@canonical")
     assert exp.config.judge is None
+
+
+CHAT_CAPS = Capabilities(
+    agent="fake", accepts={"conversation": True}, provides={"trajectory": True}
+)
+
+
+async def prepare_simulated(
+    env, judge, *, server_driven, simulator=None, cases=None, caps=CHAT_CAPS
+):
+    await sync_cases(env, cases or [simulated_case()], dataset="chat")
+    agent = await env.deps.agents.get(explicit(parse_slug("fake@canonical")))
+    return await prepare_experiment(
+        env.store,
+        ExperimentRequest(dataset="chat@canonical", agent="fake@canonical", simulator=simulator),
+        agent=agent,
+        caps=caps,
+        remote_evaluators={},
+        judge=judge,
+        runner="admin",
+        holder=HOLDER,
+        server_driven=server_driven,
+    )
+
+
+@pytest.mark.parametrize("mode", ["simulated", "hybrid"])
+async def test_prepare_refuses_provider_judge_for_local_simulated_cases(
+    tmp_path, stub_judges, session_factory, mode
+):
+    env = await seed_env(session_factory, tmp_path)
+    with pytest.raises(NeedsOwnConversationJudge, match="--judge-base-url"):
+        await prepare_simulated(
+            env, PROVIDER, server_driven=False, cases=[simulated_case(mode=mode)]
+        )
+
+
+async def test_prepare_drops_simulated_case_the_harness_cannot_hold(
+    tmp_path, stub_judges, session_factory
+):
+    env = await seed_env(session_factory, tmp_path)
+    plain = suite_case("plain-1", "What is 2+2?", evaluators={})
+    exp, dropped = await prepare_simulated(
+        env,
+        PROVIDER,
+        server_driven=False,
+        cases=[simulated_case(), plain],
+        caps=Capabilities(agent="fake"),
+    )
+    assert dropped.conversations == ("sim-1",)
+    assert exp.config.judge == PROVIDER
+
+
+async def test_prepare_needs_no_judge_for_a_scripted_case(tmp_path, stub_judges, session_factory):
+    env = await seed_env(session_factory, tmp_path)
+    scripted = Case.model_validate(
+        {
+            "id": "scripted-1",
+            "input": {"question": "Hi"},
+            "conversation": {"user": {"mode": "scripted", "turns": ["And then?"]}},
+            "evaluators": {},
+        }
+    )
+    exp, _ = await prepare_simulated(env, None, server_driven=False, cases=[scripted])
+    assert exp.config.judge is None
+
+
+def stop_checked_case(extra):
+    return Case.model_validate(
+        {
+            "id": "stop-1",
+            "input": {"question": "Hi"},
+            "conversation": {
+                "user": {"mode": "scripted", "turns": ["And then?", "Thanks"]},
+                **extra,
+            },
+            "evaluators": {},
+        }
+    )
+
+
+STOP_CHECKS = [{"stop_on_stuck": True}, {"expect": {1: "Greets the user"}}]
+
+
+@pytest.mark.parametrize("extra", STOP_CHECKS)
+async def test_prepare_refuses_provider_judge_for_local_stop_checked_cases(
+    tmp_path, stub_judges, session_factory, extra
+):
+    env = await seed_env(session_factory, tmp_path)
+    with pytest.raises(NeedsOwnConversationJudge, match="--judge-base-url"):
+        await prepare_simulated(
+            env, PROVIDER, server_driven=False, cases=[stop_checked_case(extra)]
+        )
+
+
+@pytest.mark.parametrize("extra", STOP_CHECKS)
+async def test_prepare_needs_a_judge_for_stop_checked_cases(
+    tmp_path, stub_judges, session_factory, extra
+):
+    env = await seed_env(session_factory, tmp_path)
+    with pytest.raises(NoJudge):
+        await prepare_simulated(env, None, server_driven=False, cases=[stop_checked_case(extra)])
+
+
+async def test_prepare_allows_provider_judge_when_server_driven(
+    tmp_path, stub_judges, session_factory
+):
+    env = await seed_env(session_factory, tmp_path)
+    simulator = SimulatorSettings(model="user-model", temperature=0.7, seed=3)
+    exp, _ = await prepare_simulated(env, PROVIDER, server_driven=True, simulator=simulator)
+    assert exp.config.simulator == simulator
+    assert (await env.experiment(exp.id)).config.simulator == simulator
+
+
+async def test_prepare_allows_own_judge_for_local_simulated_cases(
+    tmp_path, stub_judges, session_factory
+):
+    env = await seed_env(session_factory, tmp_path)
+    exp, _ = await prepare_simulated(env, BYOK, server_driven=False)
+    assert exp.config.simulator is None
+
+
+async def test_simulated_case_needs_a_judge(tmp_path, stub_judges, session_factory):
+    env = await seed_env(session_factory, tmp_path)
+    with pytest.raises(NoJudge):
+        await prepare_simulated(env, None, server_driven=True)
+
+
+def test_judges_conversations_with_a_simulated_user_or_stop_checks():
+    views = {
+        mode: SimpleNamespace(conversation={"user": {"mode": mode}})
+        for mode in ("scripted", "simulated", "hybrid")
+    }
+    assert not judges_conversations([views["scripted"], SimpleNamespace(conversation=None)])
+    assert judges_conversations([views["scripted"], views["simulated"]])
+    assert judges_conversations([views["hybrid"]])
+    for extra in ({"stop_on_stuck": True}, {"expect": {2: "Finds the order"}}):
+        case = SimpleNamespace(conversation={"user": {"mode": "scripted"}, **extra})
+        assert judges_conversations([case])
+    stopless = {"user": {"mode": "scripted"}, "stop_on_stuck": False, "expect": {}}
+    assert not judges_conversations([SimpleNamespace(conversation=stopless)])
+
+
+@pytest.mark.parametrize("plays_user", [True, False])
+@pytest.mark.parametrize(
+    "conversation",
+    [
+        {"user": {"mode": "simulated"}},
+        {"user": {"mode": "scripted"}, "stop_on_stuck": True},
+        {"user": {"mode": "scripted"}, "expect": {1: "Greets the user"}},
+    ],
+)
+def test_judge_key_for_judged_conversations_only_when_playing_the_user(plays_user, conversation):
+    cases = [SimpleNamespace(conversation=conversation, effective_evaluators={})]
+    if plays_user:
+        with pytest.raises(MissingJudgeKey, match=JUDGE_URL):
+            judge_key_for(BYOK, None, cases, plays_user=True)
+    else:
+        assert judge_key_for(BYOK, None, cases) is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"temperature": -0.1},
+        {"temperature": 2.5},
+        {"seed": -1},
+        {"model": ""},
+        {"model": "m", "top_p": 0.9},
+        {"temperature": "0.5"},
+    ],
+)
+def test_simulator_settings_reject(body):
+    with pytest.raises(ValidationError):
+        SimulatorSettings.model_validate(body)

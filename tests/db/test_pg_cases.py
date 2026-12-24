@@ -298,3 +298,16 @@ async def test_case_ids_are_per_tenant(raw_session_factory):
         theirs = await case_ref_for(s, "tenant-2", "q-1")
         await s.commit()
     assert ours != theirs
+
+
+async def test_a_conversation_round_trips_and_a_plain_case_has_none(session_factory, world):
+    spec = {"user": {"mode": "scripted", "turns": ["It is 123."]}, "max_turns": 2}
+    chat = incoming("q-chat").model_copy(update={"conversation": spec})
+    plain = incoming("q-plain")
+    async with session_factory() as s:
+        await sync(s, world.dev, world.admin_id, [chat, plain])
+        await s.commit()
+        cases = await current_cases(s, await get_dataset(s, "default", "dev", "finance"))
+    by_id = {case.case_id: case for case in cases}
+    assert by_id["q-chat"].conversation == spec
+    assert by_id["q-plain"].conversation is None

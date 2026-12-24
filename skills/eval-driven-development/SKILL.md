@@ -30,7 +30,7 @@ guessing. Loop 1 leans on `sync`, `run`, `runs pull --experiment` and
 | Case | One eval question: input, expected behaviour, evaluator config. A YAML document. |
 | Surface | The part of the agent where a problem's root cause is: a skill, a tool description, a prompt, a data source, or the infrastructure, network or model provider the agent runs on. The fix usually lands there. |
 | Working set | The failing case ids plus sibling cases that exercise the same surfaces; what Step 6 re-runs. |
-| Run directory | One run pulled by `evalkit runs pull` — `runs/<run_id>/` with `run.json`, `trajectory.json`, `case.json`, `evaluations.json`; `files.json` and `files/` only after `evalkit runs files`. |
+| Run directory | One run pulled by `evalkit runs pull` — `runs/<run_id>/` with `run.json`, `trajectory.json`, `case.json`, `evaluations.json`, and `conversation.json` for a conversation case; `files.json` and `files/` only after `evalkit runs files`. |
 | Finding | The one JSON diagnosis Step 4 produces per failing case. |
 | Type | What kind of problem a finding or a failure in an observation is: `incorrect`, `incomplete`, `inefficient`, `presentation` or `security`. |
 | Severity | How much a finding's problem cost in its run: `high` when it made the case fail on any evaluator or cost far more tokens, money or time than the task warrants, `low` when the case passed or was near the threshold. |
@@ -245,6 +245,8 @@ experiment to `evalkit-runs/experiment-<id>/` (keep that directory out of
 git): `index.json` and one `runs/<run_id>/` per run with `run.json` (status,
 answer, metrics), `trajectory.json` (ATIF), `case.json` (the case version the
 run answered) and `evaluations.json` (every evaluator's score and explanation).
+A conversation case also has `conversation.json` (the user messages evalkit
+sent and why the conversation ended).
 
 The pull does not fetch files: not the run's workspace files (deliverables)
 and not the full outputs of tool results the harness shortened (the

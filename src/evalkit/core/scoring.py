@@ -10,8 +10,11 @@ from evalkit.contracts.harness import Capabilities, answer_text
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.agents import AgentDefinition
 from evalkit.core.blob import BlobStore, trajectory_key
+from evalkit.core.conversation.record import ConversationRecord
+from evalkit.core.conversation.trajectory_merge import messages_only
 from evalkit.core.evaluators.base import BUILTIN_GAUGES, EvalContext, execute
 from evalkit.core.trajectory import RunMetrics, TrajectoryView, derive_metrics
+from evalkit.core.turn_view import NO_USER_FACING_TOOLS, UserFacingTools
 from evalkit.store.base import AgentRunRecord, CaseView, EvaluationRow, ScoreRow
 
 SCORABLE = (TrajectoryStatus.VALID, TrajectoryStatus.PARTIAL)
@@ -32,13 +35,17 @@ async def stored_trajectory_doc(
     return None, status
 
 
-async def load_view(
+async def _load_views(
     blob_store: BlobStore, agent_id: int, run: AgentRunRecord
-) -> TrajectoryView | None:
+) -> tuple[TrajectoryView | None, TrajectoryView | None]:
+    """The run's trajectory, and the messages of a conversation whose steps were not recorded."""
     doc, status = await stored_trajectory_doc(blob_store, agent_id, run)
-    if doc is None or status not in SCORABLE:
-        return None
-    return TrajectoryView(validate_trajectory(doc))
+    if doc is None:
+        return None, None
+    view = TrajectoryView(validate_trajectory(doc))
+    if messages_only(view.trajectory):
+        return None, view
+    return (view if status in SCORABLE else None), None
 
 
 def evaluation_rows(
@@ -71,13 +78,16 @@ async def build_context(
     case: CaseView | None = None,
     judge: JudgeSettings | None = None,
     judge_api_key: str | None = None,
+    *,
+    conversation: dict | None = None,
+    user_facing: UserFacingTools = NO_USER_FACING_TOOLS,
 ) -> tuple[EvalContext, TrajectoryView | None]:
     structured = record.output
     answer = (
         answer_text(record.answer, structured) if structured is not None else record.answer or ""
     )
     metrics_dict = dict(record.metrics)
-    view = await load_view(blob_store, agent.id, record)
+    view, messages_view = await _load_views(blob_store, agent.id, record)
     if view is not None:
         wall = metrics_dict.get("duration_ms")
         metrics_dict = {**metrics_dict, **derive_metrics(view, wall).model_dump(exclude_none=True)}
@@ -86,12 +96,17 @@ async def build_context(
         answer=answer,
         output=structured,
         trajectory_view=view,
+        messages_view=messages_view,
         wall_ms=metrics_dict.get("duration_ms") or 0,
         judge_cfg=judge,
         judge_api_key=judge_api_key,
         metrics=RunMetrics.model_validate(metrics_dict) if metrics_dict else None,
         session_id=record.harness_run_id,
         cost_map=cost_map,
+        conversation=(
+            None if conversation is None else ConversationRecord.model_validate(conversation)
+        ),
+        user_facing=user_facing,
     )
     return ctx, view
 

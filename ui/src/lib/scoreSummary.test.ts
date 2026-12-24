@@ -56,6 +56,9 @@ function report(over: Partial<Report>): Report {
     selected_cases: 0,
     errored_cases: 0,
     partly_errored_cases: 0,
+    invalid_runs: 0,
+    total_runs: 0,
+    flagged_runs: 0,
     gauges: [],
     evaluator_columns: [],
     baseline_id: null,
@@ -251,6 +254,46 @@ describe("failedChecks", () => {
       lines: ["absent: States the share count", "missing: Shows a table"],
       more: 0,
     });
+  });
+
+  it("lists simulator_fidelity lapses by check, not induced ones", () => {
+    const text = JSON.stringify({
+      held: 3,
+      total: 5,
+      verdicts: [
+        { check: "persona", verdict: "lapse", turn: 2, note: "" },
+        { check: "role", verdict: "induced", turn: 3, note: "" },
+        { check: "goal_leak", verdict: "held", turn: null, note: "" },
+      ],
+    });
+    expect(failedChecks(text)).toEqual({ lines: ["lapse: persona"], more: 0 });
+  });
+
+  it("lists the figures claim_grounding flagged, not the harmless ones", () => {
+    const text = JSON.stringify({
+      contradicted: 1,
+      unsupported: 2,
+      not_checked: 1,
+      claims_not_checked: [{ value: "9 March", note: "the result is cut" }],
+      verdicts: [
+        { value: "€612.40", verdict: "grounded", note: "" },
+        { value: "€621.40", verdict: "contradicted", flagged: true, note: "" },
+        { value: "1,340", verdict: "unsupported", flagged: true, note: "" },
+        { value: "one tin", verdict: "general", note: "" },
+        { value: "free", verdict: "unsupported", note: "" },
+      ],
+    });
+    expect(failedChecks(text)).toEqual({
+      lines: ["contradicted: €621.40", "unsupported: 1,340"],
+      more: 0,
+    });
+  });
+
+  it("does not list rubrics that never came up", () => {
+    const text = JSON.stringify({
+      verdicts: [{ rubric: "Checks again", verdict: "not_exercised" }],
+    });
+    expect(failedChecks(text)).toEqual({ lines: [], more: 0 });
   });
 
   it("caps the list and counts the rest", () => {

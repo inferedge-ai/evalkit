@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -6,6 +7,7 @@ from evalkit.contracts.atif import ToolCall, validate_trajectory
 from evalkit.contracts.cases import ExpectedToolCall
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.evaluators import tool_trajectory as tt
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext, execute
 from evalkit.core.trajectory import TrajectoryView
@@ -308,6 +310,55 @@ async def test_required_tools_called_compares_names_exactly():
 async def test_required_tools_called_skips_without_trajectory():
     [row] = await tt.required_tools_called(ctx(None), {"tools": ["a"]})
     assert row.score is None and row.label == "skip"
+
+
+# --- calls that returned an error
+
+
+def with_results(calls: list[tuple[str, dict, bool]], *, conversation: bool) -> EvalContext:
+    steps = [
+        {
+            "step_id": i,
+            "source": "agent",
+            "tool_calls": [{"tool_call_id": "c", "function_name": name, "arguments": args}],
+            "observation": {
+                "results": [{"source_call_id": "c", "content": "x", "extra": {"is_error": failed}}]
+            },
+        }
+        for i, (name, args, failed) in enumerate(calls, 1)
+    ]
+    doc = validate_trajectory({"schema_version": "ATIF-v1.8", "steps": steps})
+    record = ConversationRecord(
+        turns=1, max_turns=1, ended_by="script_end", mode="scripted", user_messages=[]
+    )
+    return replace(
+        ctx([]), trajectory_view=TrajectoryView(doc), conversation=record if conversation else None
+    )
+
+
+@pytest.mark.parametrize(("conversation", "score"), [(True, 0.0), (False, 1.0)])
+async def test_a_failed_call_does_not_count_in_a_conversation(conversation, score):
+    context = with_results([("pay", {"id": 1}, True)], conversation=conversation)
+    [match] = await tt.tool_trajectory_match(context, {"expected": [{"name": "pay"}]})
+    [required] = await tt.required_tools_called(context, {"tools": ["pay"]})
+    assert (match.score, required.score) == (score, score)
+    for row in (match, required):
+        [verdict] = json.loads(row.explanation)["verdicts"]
+        assert (verdict.get("note") == tt.CALL_FAILED) is conversation
+
+
+async def test_a_retry_that_works_counts():
+    context = with_results([("pay", {}, True), ("pay", {}, False)], conversation=True)
+    [match] = await tt.tool_trajectory_match(context, {"expected": [{"name": "pay"}]})
+    [required] = await tt.required_tools_called(context, {"tools": ["pay"]})
+    assert (match.score, required.score) == (1.0, 1.0)
+    assert "note" not in json.loads(required.explanation)["verdicts"][0]
+
+
+async def test_a_call_never_made_is_not_reported_as_failed():
+    context = with_results([("search", {}, True)], conversation=True)
+    [required] = await tt.required_tools_called(context, {"tools": ["pay"]})
+    assert json.loads(required.explanation)["verdicts"] == [{"tool": "pay", "verdict": "missing"}]
 
 
 # --- registration and gating

@@ -42,6 +42,7 @@ export function progressLabel(progress: Progress): string {
     `${ran}/${total} ran`,
     `${evaluated}/${total} evaluated`,
     ...erroredParts(progress, "errored", "partly errored"),
+    ...invalidParts(progress, false),
   ].join(" · ");
 }
 
@@ -58,10 +59,18 @@ function erroredParts(
   ];
 }
 
+function invalidParts(progress: Progress, short: boolean): string[] {
+  const count = progress.invalid_runs;
+  if (!count) return [];
+  if (short) return [`${count} invalid`];
+  return [`${count} ${count === 1 ? "run" : "runs"} invalid`];
+}
+
 export function shortProgress(progress: Progress): string {
   return [
     `${progress.evaluated}/${progress.total}`,
     ...erroredParts(progress, "err", "part err"),
+    ...invalidParts(progress, true),
   ].join(" · ");
 }
 
@@ -79,6 +88,22 @@ export function erroredNote(report: Report): string | null {
   if (report.partly_errored_cases)
     notes.push(
       `${report.partly_errored_cases} of ${total} cases partly errored: scored only on the runs that completed.`,
+    );
+  if (report.invalid_runs)
+    notes.push(
+      `${report.invalid_runs} of ${report.total_runs} runs invalid: evalkit's judge failed playing the user or checking a turn, so they are not scored or counted against the agent. Resume the experiment to run them again.`,
+    );
+  if (report.flagged_runs)
+    notes.push(
+      `${report.flagged_runs} ${report.flagged_runs === 1 ? "conversation" : "conversations"} flagged: the simulated user broke its scenario; their scores are kept, and pass^k leaves them out.`,
+    );
+  if (report.ungrounded_runs)
+    notes.push(
+      `${report.ungrounded_runs} ${report.ungrounded_runs === 1 ? "conversation" : "conversations"} gave a figure or link that what the agent was given contradicts or never mentions; see claim_grounding. Their scores are kept.`,
+    );
+  if (report.not_tested_runs)
+    notes.push(
+      `${report.not_tested_runs} ${report.not_tested_runs === 1 ? "conversation" : "conversations"} not tested: what the case tests never came up, so they neither passed nor failed.`,
     );
   return notes.length ? notes.join(" ") : null;
 }

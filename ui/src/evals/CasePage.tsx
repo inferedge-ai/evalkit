@@ -24,6 +24,7 @@ import { CopyText } from "../lib/ui";
 import { NotFound } from "../shell/NotFound";
 import { CaseChangelog } from "./CaseChangelog";
 import { CaseComments } from "./CaseComments";
+import { CaseConversation } from "./CaseConversation";
 import { ReviewPanel } from "./ReviewPanel";
 import {
   CostCell,
@@ -45,6 +46,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 const PAGE = 10;
 
 const NO_POINTS: CaseScorePoint[] = [];
+
+function caseScoresPath(dataset: string, caseId: string, offset = 0): string {
+  return `/datasets/${encodeURIComponent(dataset)}/cases/${encodeURIComponent(caseId)}/scores${qs(
+    { limit: String(PAGE), offset: String(offset) },
+  )}`;
+}
 
 const getExperimentId = (p: CaseScorePoint) => String(p.experiment_id);
 
@@ -121,9 +128,7 @@ function ScoreHistory({
 }) {
   const [offset, setOffset] = useState(0);
   const scores = useApi<CaseScoresResponse>(
-    `/datasets/${encodeURIComponent(dataset)}/cases/${encodeURIComponent(caseId)}/scores${qs(
-      { limit: String(PAGE), offset: String(offset) },
-    )}`,
+    caseScoresPath(dataset, caseId, offset),
   );
   const points = scores.data?.points ?? null;
   const error = scores.error ? String(scores.error) : null;
@@ -287,12 +292,21 @@ export function CasePage() {
 
         <div className="grid gap-x-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
           <div className="min-w-0">
-            <div className="eyebrow">Question</div>
-            <Card>
-              <CardContent>
-                <Markdown text={questionText(example.input)} math />
-              </CardContent>
-            </Card>
+            {example.conversation ? (
+              <CaseConversation
+                opening={questionText(example.input)}
+                spec={example.conversation}
+              />
+            ) : (
+              <>
+                <div className="eyebrow">Question</div>
+                <Card>
+                  <CardContent>
+                    <Markdown text={questionText(example.input)} math />
+                  </CardContent>
+                </Card>
+              </>
+            )}
             <FixtureList files={example.files} />
             <details className="mt-2 text-micro">
               <summary className="cursor-pointer text-muted-foreground">

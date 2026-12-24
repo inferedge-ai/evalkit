@@ -10,6 +10,7 @@ from evalkit.cli.client import ApiClient, ApiError
 from evalkit.cli.traces_commands import MAPPING_HELP, load_mapping
 from evalkit.client import links
 from evalkit.client.api import encode
+from evalkit.contracts.harness import Provides
 from evalkit.contracts.notes import API_TYPE_NOTE, ENDPOINT_NOTE, JUDGE_MODEL_NOTE
 from evalkit.core.agents import explicit
 from evalkit.core.workspace import parse_reference
@@ -100,6 +101,12 @@ IMPORT_SETTLE = typer.Option(
 IMPORT_WAIT = typer.Option(
     None, "--import-wait", help="Seconds to wait for an imported session to complete (120)."
 )
+CONVERSATION_TIMEOUT = typer.Option(
+    None,
+    "--conversation-timeout",
+    help="Seconds a conversation case may take over all its turns, at least 1 (3600). "
+    "Each turn still stops at --run-timeout.",
+)
 APP_RUNS_CRON = typer.Option(
     None,
     "--app-runs-cron",
@@ -129,15 +136,25 @@ INPUT_SCHEMA = typer.Option(
 )
 
 
-def _provides(pairs: list[str]) -> dict[str, bool] | None:
+BOOLS = ("true", "false")
+
+
+def _provides(pairs: list[str]) -> dict[str, bool | list[str]] | None:
     if not pairs:
         return None
-    parsed: dict[str, bool] = {}
+    parsed: dict[str, bool | list[str]] = {}
     for pair in pairs:
         key, sep, value = pair.partition("=")
-        if not sep or value not in ("true", "false"):
-            raise ApiError(f"--provides takes key=true or key=false, got {pair!r}")
-        parsed[key] = value == "true"
+        field = Provides.model_fields.get(key)
+        if sep and field is not None and field.annotation == list[str] and value not in BOOLS:
+            parsed[key] = [name.strip() for name in value.split(",") if name.strip()]
+        elif sep and value in BOOLS and (field is None or field.annotation is bool):
+            parsed[key] = value == "true"
+        else:
+            raise ApiError(
+                f"--provides takes key=true, key=false or a tool list such as "
+                f"user_input_tools=a,b, got {pair!r}"
+            )
     return parsed
 
 
@@ -510,6 +527,7 @@ def register(
         repo_url: str | None = typer.Option(None, "--repo-url"),
         max_concurrent_runs: int | None = typer.Option(None, "--max-concurrent-runs"),
         run_timeout: int | None = typer.Option(None, "--run-timeout"),
+        conversation_timeout: int | None = CONVERSATION_TIMEOUT,
         poll_interval: int | None = typer.Option(None, "--poll-interval"),
         stop_grace: int | None = typer.Option(None, "--stop-grace"),
         trajectory_wait: int | None = typer.Option(None, "--trajectory-wait"),
@@ -521,7 +539,9 @@ def register(
         app_runs_cron: str | None = APP_RUNS_CRON,
         app_runs_per_pass: int | None = APP_RUNS_PER_PASS,
         app_runs_since: str | None = APP_RUNS_SINCE,
-        provides: list[str] = typer.Option([], "--provides", help="key=true|false, repeatable."),
+        provides: list[str] = typer.Option(
+            [], "--provides", help="key=true|false, or a tool list key=a,b; repeatable."
+        ),
         input_schema: Path | None = INPUT_SCHEMA,
         api_key_env: str | None = API_KEY_ENV,
     ):
@@ -542,6 +562,7 @@ def register(
             {
                 "max_concurrent_runs": max_concurrent_runs,
                 "run_timeout_seconds": run_timeout,
+                "conversation_timeout_seconds": conversation_timeout,
                 "poll_interval_seconds": poll_interval,
                 "stop_grace_seconds": stop_grace,
                 "trajectory_wait_seconds": trajectory_wait,
@@ -587,6 +608,7 @@ def register(
         ),
         max_concurrent_runs: int | None = typer.Option(None, "--max-concurrent-runs"),
         run_timeout: int | None = typer.Option(None, "--run-timeout"),
+        conversation_timeout: int | None = CONVERSATION_TIMEOUT,
         poll_interval: int | None = typer.Option(None, "--poll-interval"),
         stop_grace: int | None = typer.Option(None, "--stop-grace"),
         trajectory_wait: int | None = typer.Option(None, "--trajectory-wait"),
@@ -598,7 +620,9 @@ def register(
         app_runs_cron: str | None = APP_RUNS_CRON,
         app_runs_per_pass: int | None = APP_RUNS_PER_PASS,
         app_runs_since: str | None = APP_RUNS_SINCE,
-        provides: list[str] = typer.Option([], "--provides", help="key=true|false, repeatable."),
+        provides: list[str] = typer.Option(
+            [], "--provides", help="key=true|false, or a tool list key=a,b; repeatable."
+        ),
         input_schema: Path | None = INPUT_SCHEMA,
         clear_input_schema: bool = typer.Option(
             False, "--clear-input-schema", help="Go back to the default input schema."
@@ -630,6 +654,7 @@ def register(
             {
                 "max_concurrent_runs": max_concurrent_runs,
                 "run_timeout_seconds": run_timeout,
+                "conversation_timeout_seconds": conversation_timeout,
                 "poll_interval_seconds": poll_interval,
                 "stop_grace_seconds": stop_grace,
                 "trajectory_wait_seconds": trajectory_wait,

@@ -29,6 +29,7 @@ from evalkit.client import connection
 from evalkit.client import oidc as client_oidc
 from evalkit.client.oidc import ClientCredentialsRefused, EvalkitAuth, LoginExpired
 from evalkit.contracts.enums import DatasetKind, SyncSource, TrajectorySource
+from evalkit.contracts.settings import SimulatorSettings
 from evalkit.core.harness import HarnessClient
 from evalkit.core.importer import incoming_case
 from evalkit.core.pull import safe_dir
@@ -38,7 +39,7 @@ from evalkit.db.session import make_session_factory, tenant_session
 from evalkit.db.store import PgStore
 from evalkit.db.users import UserStore
 from evalkit.db.workspaces import WorkspaceStore
-from evalkit.store.base import CaseFile, Experiment, RunDetail
+from evalkit.store.base import CaseFile, Experiment, GitRevision, RunDetail, Selection
 from tests.fake_agents import fake_agent, reference_mapping
 from tests.fake_harness import FakeHarness
 from tests.identity import FakeIdp, seed_agent
@@ -374,7 +375,14 @@ def test_status_shows_the_lease_holder_of_an_active_experiment(monkeypatch):
 
 
 def test_status_and_experiments_list_tell_errored_from_partly_errored_cases(monkeypatch):
-    progress = {"total": 6, "ran": 6, "evaluated": 6, "errored": 3, "partly_errored": 1}
+    progress = {
+        "total": 6,
+        "ran": 6,
+        "evaluated": 6,
+        "errored": 3,
+        "partly_errored": 1,
+        "invalid_runs": 2,
+    }
     exp = {
         "id": 7,
         "number": 3,
@@ -396,10 +404,13 @@ def test_status_and_experiments_list_tell_errored_from_partly_errored_cases(monk
         main_module, "_connection", lambda: connection.Connection("u", "t", "admin")
     )
     status = runner.invoke(cli_app, ["status", "7"])
-    assert "6/6 ran, 6/6 evaluated, 3 errored, 1 partly errored" in status.output
+    assert "6/6 ran, 6/6 evaluated, 3 errored, 1 partly errored, 2 runs invalid" in status.output
     listed = runner.invoke(cli_app, ["experiments", "list"])
     assert listed.exit_code == 0, listed.output
-    assert "3 of 6 cases errored, 1 of 6 cases partly errored  content 1.00" in listed.output
+    assert (
+        "3 of 6 cases errored, 1 of 6 cases partly errored, 2 runs invalid  content 1.00"
+        in listed.output
+    )
 
 
 def test_summary_lists_run_and_evaluator_errors(capsys):
@@ -1580,6 +1591,51 @@ def test_run_judge_flags_start_from_the_server_default(
         ["run", "finance", "--agent", "fake", "--judge-provider", "judge", "--judge-base-url", "u"],
     )
     assert both.exit_code == 1 and "not both" in both.output
+
+
+def test_run_records_simulator_flags(env, tmp_path, monkeypatch, harness_url):
+    write_local_config(tmp_path, harness_url)
+    monkeypatch.chdir(tmp_path)
+    flags = ["--simulator-model", "user-model", "--simulator-temperature", "0.4"]
+    exp_id = _local_run("finance", "--agent", "fake", *flags)
+    simulator = latest_experiment("finance@admin").config.simulator
+    assert simulator is not None
+    assert (simulator.model, simulator.temperature, simulator.seed) == ("user-model", 0.4, None)
+    resumed = runner.invoke(
+        cli_app, ["run", "finance", "--agent", "fake", "--resume", str(exp_id), *flags]
+    )
+    assert resumed.exit_code == 1 and "keeps its simulator" in resumed.output
+    hot = runner.invoke(
+        cli_app, ["run", "finance", "--agent", "fake", "--simulator-temperature", "3"]
+    )
+    assert hot.exit_code == 2
+    negative = runner.invoke(
+        cli_app, ["run", "finance", "--agent", "fake", "--simulator-seed", "-1"]
+    )
+    assert negative.exit_code == 2
+    empty = runner.invoke(cli_app, ["run", "finance", "--agent", "fake", "--simulator-model", ""])
+    assert empty.exit_code == 1 and "needs a model name" in empty.output
+
+
+def test_run_sends_simulator_settings(monkeypatch):
+    posted: list[dict] = []
+
+    class StubClient:
+        def post(self, path, json=None, **kwargs):
+            posted.append(json)
+            return httpx2.Response(200, json={"id": 7})
+
+        def get(self, path, **kwargs):
+            return httpx2.Response(200, json={"status": "completed", "progress": {}})
+
+    monkeypatch.setattr(main_module, "_client", lambda: StubClient())
+    monkeypatch.setattr(main_module, "_echo_experiment_link", lambda exp_id: None)
+    monkeypatch.setattr(main_module, "_progress_text", lambda progress: "")
+    args = ("chat@dev", "agent@dev", Selection(), 1, None, None, GitRevision(), None, None)
+    main_module._run_on_server(*args, SimulatorSettings(model="user-model", seed=2))
+    main_module._run_on_server(*args)
+    assert posted[0]["simulator"] == {"model": "user-model", "seed": 2}
+    assert posted[1]["simulator"] is None
 
 
 def test_a_full_base_url_judge_runs_without_a_default_judge(

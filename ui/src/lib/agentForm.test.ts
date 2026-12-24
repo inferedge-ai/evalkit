@@ -109,6 +109,26 @@ describe("agent form", () => {
     });
   });
 
+  it("keeps, checks and sends the conversation timeout", () => {
+    expect(createAgentBody(emptyAgentForm("dev")).settings).toMatchObject({
+      conversation_timeout_seconds: 3600,
+    });
+    const agent = {
+      trajectory_source: "atif",
+      settings: { conversation_timeout_seconds: 900 },
+    } as unknown as AgentInfo;
+    const values = agentFormFrom(agent);
+    expect(values.settings.conversation_timeout_seconds).toBe("900");
+    values.settings.conversation_timeout_seconds = "0";
+    expect(agentFormErrors(values, "edit")).toEqual([
+      "Conversation timeout (s) must be a whole number of at least 1.",
+    ]);
+    values.settings.conversation_timeout_seconds = "1200";
+    expect(editAgentBody(values, agent)).toMatchObject({
+      settings: { conversation_timeout_seconds: 1200 },
+    });
+  });
+
   it("sends a trajectory source switch only when it changes", () => {
     const atif = {
       trajectory_source: "atif",

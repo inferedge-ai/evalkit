@@ -70,6 +70,16 @@ async def _leased_experiment(
     return exp
 
 
+def _holds_id(harness_run_id: str) -> ColumnElement[bool]:
+    return and_(
+        models.AgentRun.kind == RunKind.EVAL.value,
+        or_(
+            models.AgentRun.harness_run_id == harness_run_id,
+            models.AgentRun.session_id == harness_run_id,
+        ),
+    )
+
+
 async def _used_harness_run_id(session: AsyncSession, agent_id: int, harness_run_id: str) -> str:
     row = (
         await session.execute(
@@ -77,10 +87,9 @@ async def _used_harness_run_id(session: AsyncSession, agent_id: int, harness_run
             .outerjoin(
                 models.ExperimentRun, models.ExperimentRun.agent_run_id == models.AgentRun.id
             )
-            .where(
-                models.AgentRun.agent_id == agent_id,
-                models.AgentRun.harness_run_id == harness_run_id,
-            )
+            .where(models.AgentRun.agent_id == agent_id, _holds_id(harness_run_id))
+            .order_by((models.AgentRun.harness_run_id == harness_run_id).desc())
+            .limit(1)
         )
     ).one()
     where = f" in experiment {row[1]}" if row[1] is not None else ""
@@ -95,10 +104,9 @@ async def harness_run_id_used(
 ) -> str | None:
     exp = await _experiment(session, exp_id)
     taken = await session.scalar(
-        select(models.AgentRun.id).where(
-            models.AgentRun.agent_id == exp.agent_id,
-            models.AgentRun.harness_run_id == harness_run_id,
-        )
+        select(models.AgentRun.id)
+        .where(models.AgentRun.agent_id == exp.agent_id, _holds_id(harness_run_id))
+        .limit(1)
     )
     if taken is None:
         return None
@@ -127,7 +135,8 @@ async def insert_agent_run(
             ).returning(models.AgentRun.id)
         )
     # An eval run's session can be stored as an app run before the experiment
-    # records it. The eval run takes that row over and its app-run readings go.
+    # records it. The eval run takes that row over and its app-run readings go;
+    # app rows of the session's other runs go too.
     replaced = {
         column.name: statement.excluded[column.name]
         for column in models.AgentRun.__table__.columns
@@ -144,7 +153,29 @@ async def insert_agent_run(
         await session.execute(
             delete(models.Evaluation).where(models.Evaluation.agent_run_id == agent_run_id)
         )
+        if run.session_id is not None:
+            await _delete_app_runs_of_session(session, agent_id, run)
     return agent_run_id
+
+
+async def _delete_app_runs_of_session(
+    session: AsyncSession, agent_id: int, run: AgentRunRecord
+) -> None:
+    found = await session.scalars(
+        select(models.AgentRun.id).where(
+            models.AgentRun.agent_id == agent_id,
+            models.AgentRun.kind == RunKind.APP.value,
+            models.AgentRun.session_id == run.session_id,
+            models.AgentRun.harness_run_id != run.harness_run_id,
+        )
+    )
+    app_run_ids = found.all()
+    if not app_run_ids:
+        return
+    await session.execute(
+        delete(models.Evaluation).where(models.Evaluation.agent_run_id.in_(app_run_ids))
+    )
+    await session.execute(delete(models.AgentRun).where(models.AgentRun.id.in_(app_run_ids)))
 
 
 async def record_run(
@@ -155,6 +186,8 @@ async def record_run(
     run: AgentRunRecord,
     created_by: int | None,
     *,
+    invalid_reason: str | None = None,
+    conversation: dict | None = None,
     holder: str | None = None,
 ) -> RunRef:
     exp = await _leased_experiment(session, exp_id, holder)
@@ -196,12 +229,16 @@ async def record_run(
             case_ref=case_ref,
             repetition=repetition,
             agent_run_id=agent_run_id,
+            invalid_reason=invalid_reason,
+            conversation=conversation,
         )
         session.add(experiment_run)
         await session.flush()
     else:
         experiment_run = current[0]
         experiment_run.agent_run_id = agent_run_id
+        experiment_run.invalid_reason = invalid_reason
+        experiment_run.conversation = conversation
         await session.flush()
     return RunRef(experiment_run_id=experiment_run.id, agent_run_id=agent_run_id)
 
@@ -300,6 +337,7 @@ async def runs_to_score(
             repetition=er.repetition,
             agent_run=_record(ar),
             agent_run_id=ar.id,
+            conversation=er.conversation,
             done=done.get(ar.id, set()),
         )
         for er, ar, _ in rows
@@ -403,6 +441,8 @@ async def run_details(session: AsyncSession, exp_id: int) -> list[RunDetail]:
             repetition=er.repetition,
             agent_run_id=ar.id,
             agent_run=_record(ar),
+            invalid_reason=er.invalid_reason,
+            conversation=er.conversation,
             evaluations=evaluations.get(ar.id, []),
         )
         for er, ar, case_id in rows
@@ -410,18 +450,35 @@ async def run_details(session: AsyncSession, exp_id: int) -> list[RunDetail]:
 
 
 FINISHED = frozenset(
-    {RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.TIMEOUT, RunStatus.CANCELLED}
+    {
+        RunStatus.COMPLETED,
+        RunStatus.FAILED,
+        RunStatus.TIMEOUT,
+        RunStatus.CANCELLED,
+    }
 )
 
 
+def is_invalid_run() -> ColumnElement[bool]:
+    return models.ExperimentRun.invalid_reason.is_not(None)
+
+
 def is_scorable_run() -> ColumnElement[bool]:
-    return models.AgentRun.output.is_not(None) | (
-        (models.AgentRun.status == RunStatus.COMPLETED.value) & models.AgentRun.answer.is_not(None)
+    return ~is_invalid_run() & (
+        models.AgentRun.output.is_not(None)
+        | (
+            (models.AgentRun.status == RunStatus.COMPLETED.value)
+            & models.AgentRun.answer.is_not(None)
+        )
     )
 
 
 def is_errored_run() -> ColumnElement[bool]:
-    return models.AgentRun.status.in_([s.value for s in FINISHED]) & ~is_scorable_run()
+    return (
+        models.AgentRun.status.in_([s.value for s in FINISHED])
+        & ~is_invalid_run()
+        & ~is_scorable_run()
+    )
 
 
 class AgentRunItem(BaseModel):
@@ -553,6 +610,14 @@ def eval_run_ids(agent_id: int) -> Select:
     )
 
 
+def eval_session_ids(agent_id: int) -> Select:
+    return select(models.AgentRun.session_id).where(
+        models.AgentRun.agent_id == agent_id,
+        models.AgentRun.kind == RunKind.EVAL.value,
+        models.AgentRun.session_id.is_not(None),
+    )
+
+
 async def runs_by_harness_ids(
     session: AsyncSession, agent_id: int, harness_run_ids: list[str]
 ) -> dict[str, AgentRunItem]:
@@ -582,6 +647,21 @@ async def app_runs_by_session(
         .order_by(models.AgentRun.started_at)
     )
     return {item.session_id: item for item in map(_item, rows.all()) if item.session_id}
+
+
+async def eval_sessions_among(
+    session: AsyncSession, agent_id: int, session_ids: list[str]
+) -> set[str]:
+    if not session_ids:
+        return set()
+    found = await session.scalars(
+        select(models.AgentRun.session_id).where(
+            _match_agent(session, agent_id),
+            models.AgentRun.kind == RunKind.EVAL.value,
+            models.AgentRun.session_id.in_(session_ids),
+        )
+    )
+    return {session_id for session_id in found.all() if session_id is not None}
 
 
 async def trajectory_keys(
@@ -663,6 +743,8 @@ async def eval_context(
         experiment_id=exp.id,
         repetition=experiment_run.repetition,
         case=view.model_copy(update={"effective_evaluators": pinned.effective_evaluators}),
+        invalid_reason=experiment_run.invalid_reason,
+        conversation=experiment_run.conversation,
         evaluations=[_evaluation(e) for e in found.all()],
     )
 

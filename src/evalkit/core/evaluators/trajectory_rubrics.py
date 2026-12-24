@@ -4,7 +4,7 @@ One judge call over the full ATIF trajectory: every tool call, every tool
 result and the agent's reasoning, with nothing truncated. Sized against 100
 production sessions, a single eval run renders to ~45k chars at the median and
 under 400k at the worst turn seen; compact ATIF JSON is 7-17% larger, so one
-call fits.
+call fits. A conversation is graded turn by turn in trajectory_conversation.
 
     score = satisfied / total
 """
@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from evalkit.contracts.atif import Trajectory
 from evalkit.contracts.cases import TrajectoryRubrics
 from evalkit.core.evaluators.base import EvalContext, builtin_evaluator, neutral_skip
+from evalkit.core.evaluators.trajectory_conversation import grade_conversation
 from evalkit.core.fixtures import compose_input
 from evalkit.core.judge import call_judge
 from evalkit.store.base import ScoreRow
@@ -83,9 +84,27 @@ rubric states its own band. Grade every rubric independently of the others."""
 
 
 def trajectory_json(trajectory: Trajectory) -> str:
-    return json.dumps(
-        trajectory.model_dump(exclude_none=True), ensure_ascii=False, separators=(",", ":")
-    )
+    document = _without_step_ends(trajectory.model_dump(exclude_none=True))
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+
+
+def _without_step_ends(document: dict[str, Any]) -> dict[str, Any]:
+    """`extra.ended_at` is there to split a session into turns; the judge has no use for it."""
+    shown = {**document, "steps": [_without_end(step) for step in document["steps"]]}
+    if document.get("subagent_trajectories"):
+        shown["subagent_trajectories"] = [
+            _without_step_ends(nested) for nested in document["subagent_trajectories"]
+        ]
+    return shown
+
+
+def _without_end(step: dict[str, Any]) -> dict[str, Any]:
+    extra = step.get("extra")
+    if not isinstance(extra, dict) or "ended_at" not in extra:
+        return step
+    kept = {key: value for key, value in extra.items() if key != "ended_at"}
+    rest = {key: value for key, value in step.items() if key != "extra"}
+    return {**rest, "extra": kept} if kept else rest
 
 
 def user_prompt(question: str, rubrics: list[str], trajectory: str, answer: str) -> str:
@@ -179,21 +198,24 @@ def _explanation(rubrics: list[str], verdicts: list[TrajectoryVerdict]) -> str:
 )
 async def trajectory_rubrics(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     cfg = TrajectoryRubrics.model_validate(config)
+    if ctx.conversation is not None:
+        if ctx.trajectory_view is None:
+            raise ValueError("no trajectory recorded for this conversation")
+        return [await grade_conversation(ctx, cfg, SCORE_NAME)]
     if ctx.trajectory_view is None:
         return [neutral_skip(SCORE_NAME, "no trajectory recorded for this run")]
 
     trajectory = trajectory_json(ctx.trajectory_view.trajectory)
     case = ctx.require_case()
     question = str(compose_input(case.input, case.files).get("question", ""))
-    parsed = await _judge(
-        ctx, user_prompt(question, cfg.rubrics, trajectory, ctx.answer), len(cfg.rubrics)
-    )
-    score = sum(1 for v in parsed.verdicts if v.satisfied) / len(cfg.rubrics)
+    rubrics = cfg.rubrics
+    parsed = await _judge(ctx, user_prompt(question, rubrics, trajectory, ctx.answer), len(rubrics))
+    score = sum(1 for v in parsed.verdicts if v.satisfied) / len(rubrics)
     return [
         ScoreRow(
             name=SCORE_NAME,
             score=score,
-            explanation=_explanation(cfg.rubrics, parsed.verdicts),
+            explanation=_explanation(rubrics, parsed.verdicts),
             annotator_kind="LLM",
         )
     ]

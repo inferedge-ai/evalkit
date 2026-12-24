@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 
+from evalkit.contracts.harness import Provides
 from evalkit.contracts.notes import API_TYPES
 
 NonEmptyText = Annotated[str, StringConstraints(min_length=1)]
@@ -120,6 +121,28 @@ class JudgeSettings(BaseModel):
         return data
 
 
+class SimulatorSettings(BaseModel):
+    """How the simulated user of a conversation case is played; exported from
+    `evalkit.sdk` as `Simulator`.
+
+    The simulated user calls the experiment's judge endpoint. Every field left unset
+    takes the judge's value, `seed` included when the judge's sampling parameters
+    set one.
+
+    Attributes:
+        model: The model that plays the user, as the judge's endpoint knows it.
+        temperature: The sampling temperature of the simulated user's replies,
+            from 0 to 2.
+        seed: Passed to the model as `seed`, for models that take one; 0 or more.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    model: str | None = Field(default=None, min_length=1)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    seed: int | None = Field(default=None, ge=0)
+
+
 DEFAULT_APP_RUNS_CRON = "*/5 * * * *"
 MAX_APP_RUNS_PER_PASS = 1000
 
@@ -130,9 +153,10 @@ class AgentSettings(BaseModel):
     max_concurrent_runs: int = Field(default=4, ge=1)
     trajectory_wait_seconds: int = Field(default=60, ge=0)
     run_timeout_seconds: int = Field(default=840, ge=0)
+    conversation_timeout_seconds: int = Field(default=3600, ge=1)
     poll_interval_seconds: int = Field(default=5, ge=0)
     stop_grace_seconds: int = Field(default=120, ge=0)
-    provides: dict[str, bool] | None = None
+    provides: dict[str, bool | list[str]] | None = None
     input_schema: dict | None = None
     trace_source: str | None = None
     project: str | None = None
@@ -149,6 +173,15 @@ class AgentSettings(BaseModel):
         if self.trace_filter is not None and self.trace_source is None:
             raise ValueError("trace_filter needs trace_source")
         return self
+
+    @field_validator("provides")
+    @classmethod
+    def _check_provides(
+        cls, provides: dict[str, bool | list[str]] | None
+    ) -> dict[str, bool | list[str]] | None:
+        if provides is not None:
+            Provides.model_validate(provides)
+        return provides
 
     @field_validator("input_schema")
     @classmethod

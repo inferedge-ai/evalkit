@@ -77,7 +77,7 @@ sequenceDiagram
   D->>CLI: evalkit runs pull --experiment #lt;id#gt; [--out DIR]
   loop pages until every run is pulled
     CLI->>S: POST agent runs pull (experiment id, limit, offset)
-    S-->>CLI: zip: index.json, runs/#lt;run_id#gt;/run.json, trajectory.json, case.json, evaluations.json
+    S-->>CLI: zip: index.json, runs/#lt;run_id#gt;/run.json, trajectory.json, case.json, evaluations.json, conversation.json
   end
   CLI-->>D: "pulled N run(s) to #lt;absolute path#gt;/evalkit-runs/experiment-#lt;id#gt;"
 
