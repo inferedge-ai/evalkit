@@ -1,252 +1,115 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
+
+_Released 2026-12-24._ evalkit can evaluate multi-turn conversations: a case
+describes the conversation, evalkit plays the user, and the evaluators score
+every turn. Repeated runs now report how reliable the agent is.
 
 ### Before you upgrade
 
+- **CLI:** Run `evalkit update --server <url>` once the server is on 0.13.0;
+  a 0.12 CLI refuses every other command against it.
 - **Server:** Run `evalkit db upgrade` before the server starts: migration
-  `0031` adds the nullable `case_versions.conversation` column and `0032` the
-  nullable `conversation` and `invalid_reason` columns of `experiment_runs`.
-- **SDK:** `messages` is now a task parameter. A task whose only parameter
-  is named `messages` gets the conversation messages instead of the case
-  input; rename the parameter to keep getting the input.
+  `0031` adds `case_versions.conversation` and `0032` adds `conversation` and
+  `invalid_reason` to `experiment_runs`. All three columns are nullable.
+- **SDK:** `messages` is now a task parameter. A task whose only parameter is
+  named `messages` gets the conversation messages instead of the case input;
+  rename the parameter to keep getting the input.
 
 ### Features
 
-- **Evaluators:** Cases can describe a conversation: a `conversation` block
-  makes evalkit play the user over several turns in one session.
-  `conversation.user.mode` is `scripted` (`input.question`, then each of
-  `conversation.user.turns`, capped by `max_turns` or the suite's
-  `defaults.max_turns`) or `golden` (a fixed `conversation.history`, then
-  the agent answers `input.question` once). `evalkit lint` checks conversation cases
-  (`E-CONVERSATION-*`, `W-CONVERSATION-*`, `W-SIM-NO-STOP`). SDK runs hold the
-  conversation: the task gets the conversation so far in a new `messages`
-  parameter and `metadata["turn"]`, every call shares one session id, and a
-  `RunResult(ended=True)` ends the conversation. The run's `conversation`
-  field holds the user's messages and how the conversation ended; the agent's
-  replies are in the run's trajectory. A trajectory read from the session's spans waits for
-  the last turn's spans, and is split into turns by the user messages and
-  the agent's replies it holds, then by time. When the timestamps show that the
-  agent's clock is off, it is corrected by when each reply was written and
-  received. An agent step read from spans holds when its model call ended, in
-  `extra.ended_at`. An SDK agent that pushes the whole
-  session's trajectory on every call declares `provides.session_trajectory`,
-  and the run keeps the last one instead of joining them. When only some
-  calls push a trajectory, the session's spans are read instead, and the
-  pushed ones are kept as `partial` if no spans arrive. `run_experiment` raises `TypeError` when a
-  dataset has conversation cases and the task has no `messages` parameter.
-  Harness runs hold the conversation when the harness declares
-  `accepts.conversation` and `provides.trajectory` (see the Harness API entry
-  below). Other harness
-  agents, and harness agents whose trajectories come from traces, skip
-  conversation cases: `evalkit run` prints a "skipped N conversation
-  case(s)" line, and `POST /api/experiments` lists them in
-  `dropped_conversation_cases`. Golden conversation cases run only in SDK
-  runs; harness runs skip them and list them in
-  `dropped_golden_conversation_cases`. When nothing is left to run, the 400
-  names each reason with the same lines.
-
-- **Evaluators:** Conversation cases take two more user modes: `simulated`
-  (an LLM plays the user after `input.question`) and `hybrid` (it takes over
-  after the scripted `conversation.user.turns`). The user's hidden scenario
-  is `conversation.user.goal` (required), `persona`, `known`, `unknown`,
-  `constraints` and `difficulty`; `conversation.success_condition` says when
-  the user is done. Both modes need `max_turns`, on the case or from
-  `defaults.max_turns`; `scripted` and `golden` cases refuse the new fields.
-  The simulated user calls the experiment's judge; `evalkit run
-  --simulator-model/--simulator-temperature/--simulator-seed`,
-  `run_experiment(simulator=Simulator(...))` and `simulator` on
-  `POST /api/experiments` play it with other settings, for a new experiment
-  only. A dataset with simulated or hybrid cases needs a judge, and a
-  local or SDK run of one needs a judge you bring: with a provider judge the
-  server answers 400. Each run stores what the simulated user cost under
-  `conversation.simulator` (model, prompt hash, calls, retries,
-  tokens, `cost_usd`), and the new gauge `gauge_conversation_judge_cost_usd` reads it.
-  The simulated user reads the conversation in full up to 300,000 characters;
-  past that, long messages lose their middle, then the oldest are left out,
-  and `conversation.notes` says so.
-  A conversation ends with `ended_by` `user_done`, `transfer` or
-  `out_of_scope` when the simulated user stops it. When the simulated user
-  breaks its rules twice in a row or the judge call fails, the run is
-  invalid with "simulated user failed: …" and `ended_by` `simulator_error`. A dry run
-  (`run_experiment(dry_run=True)`) skips simulated and hybrid cases.
-
-- **Evaluators:** A judge can end a conversation case early. With
-  `conversation.success_condition`, it ends a simulated or hybrid
-  conversation with `ended_by` `goal_met` once the goal is reached. With
-  `conversation.stop_on_stuck: true`, it ends one with `ended_by`
-  `agent_stuck` when the agent's last reply failed the user message it
-  answered. `conversation.expect` (`{N: "what reply N must do"}`) checks the
-  reply to scripted user message N only (a simulated case scripts only
-  message 1, `input.question`); a key past the script or
-  `max_turns` is refused, and `evalkit lint` warns
-  `W-CONVERSATION-EXPECT-LAST-TURN` when every key is on the last message.
-  `golden` cases refuse both fields. An early end leaves the run `completed`
-  and scored, with the judge's reason in the run's `conversation.reason` and
-  its usage in `conversation.stop_judge`. A failed judge call makes
-  the run invalid with "stop judge failed: …" and `ended_by`
-  `stop_judge_error`. The stop judge reads the earlier conversation like the
-  simulated user does, and the message and reply it checks in full up to
-  50,000 characters each; `conversation.notes` says when it was cut.
-  These cases need a judge, a local or SDK run of one needs a judge you
-  bring, and a dry run skips them. `gauge_conversation_judge_cost_usd` adds
-  the stop judge's cost to the simulated user's.
-
-- **Server:** An agent can declare the tools through which it talks to the
-  user: `provides.user_input_tools` (tools that ask the user and return the
-  answer) and `provides.shown_content_tools` (tools that show the user
-  content outside the reply, such as a card). A harness declares them in
-  `GET /capabilities`; a code-driven or `otel` agent in its settings
-  (`evalkit agents create|edit --provides user_input_tools=a,b`, or
-  `provides` in `PATCH /api/agents/{ref}`). Conversation scoring then counts
-  each call's arguments as text shown to the user in that turn, and the
-  answer to a user-input tool as the user's next message, which opens a new
-  turn. A tool name that is empty, padded with spaces, listed twice, or in
-  both lists is refused.
-
-- **Evaluators:** a run's `conversation` also holds `turn_started_at` and
-  `turn_wall_ms` for each turn, and a joined trajectory's `extra` records
-  where each turn starts, so scores can say in which turn something happened.
-
-- **Evaluators:** A judge call that cannot connect is tried once more, and a
-  judge that answers it is busy (429 or 529) is asked again after 20 seconds.
-  A call that times out after 300 seconds, or gets any other error, is not
-  tried again.
-
-- **Evaluators:** In a conversation case, `answer_rubrics` and
-  `presentation_judge` read everything the agent showed the user (without
-  `conversation.history`) instead of the last reply. A fact is `incorrect`
-  when the agent also gives a different value for it, or corrects a wrong one
-  only after the user questioned it; a value only the user stated does not
-  count. A rubric about something the user never asked is `not_exercised` and
-  left out of the score. One rubric that is not met fails the run:
-  `answer_rubric_score` is then capped at 0.79.
-
-- **Evaluators:** `trajectory_rubrics` grades a conversation turn by turn.
-  One unmet rubric fails the run: `trajectory_rubric_score` is 1 when every
-  rubric is met, else the share met, capped at 0.79. A rubric about how to
-  react to something is checked on every occasion it came up. One about
-  something that never came up is `not_exercised` and left out of the score.
-  `conversation.success_condition` and `conversation.expect` are graded as
-  rubrics too. Every verdict names the turn or step. A conversation run
-  without a trajectory gets an error instead of a score. A conversation over 400,000
-  characters is read with tools, which needs a judge that supports tool
-  calling. Other cases are scored as before.
-
-- **Evaluators:** A conversation in which none of its trajectory rubrics came
-  up is `not_tested`: it gets no score, counts as neither passed nor failed,
-  and is counted in the scorecard's `not_tested_runs`. Runs flagged by
-  `simulator_fidelity` are also left out of pass^k. `evalkit lint` adds
-  `W-CONVERSATION-GOAL-UNSCORED`.
-
-- **Evaluators:** `claim_grounding` (`evaluators.conversation.claim_grounding:
-  {}`) checks every figure and link the agent gave in a conversation against
-  the tool results and user messages it had by that turn, so a false figure
-  that no rubric mentions is seen. One that they contradict, or that comes from
-  nowhere, is confirmed by a second judge call and labels the run `flag`. Each
-  turn's call reads the conversation up to it, with the tool results of earlier
-  turns cut to 2,000 characters; claims that this leaves unsettled are read
-  again with the results in full. One run sends the judge at most 3 million
-  characters, and turns past that are listed in `turns_not_checked`. A
-  claim that could not be decided is counted in `not_checked` and left out of
-  the score. The score is in no bucket and never makes a case failing. The
-  scorecard's
-  `ungrounded_runs`, the run summary and the experiment page count those
-  conversations. An error of `claim_grounding` or `simulator_fidelity` no
-  longer leaves a run out of pass^k.
-
-- **Evaluators:** In a conversation, `tool_trajectory_match` and
-  `required_tools_called` no longer count a call that returned an error
-  (`extra.is_error`). Other cases are scored as before.
-
-- **Evaluators:** A run can be invalid: evalkit's own judge failed while
-  playing the user or checking a turn, so the failure says nothing about the
-  agent. The run is stored as `cancelled`, and its new `invalid_reason` field
-  says what failed. An invalid run is not scored and not counted as errored,
-  and `evalkit run --resume` runs it again. `GET /api/experiments/{id}/runs`,
-  the index `evalkit runs pull` writes, the MCP tool `get_experiment_runs`
-  and the SDK's `RunSummary` have the field.
-
-- **Evaluators:** Invalid runs are counted where errored cases are. The
-  scorecard has `invalid_runs` and `total_runs` (and `invalid_runs` per case),
-  experiment progress has `invalid_runs`, `evalkit status`, `evalkit
-  experiments list` and the run summary say "N runs invalid", and the
-  experiment page notes them and the run page shows an invalid run's reason.
-  A case is errored when every run that is not invalid errored.
-
-- **Evaluators:** An experiment run with two or more repetitions reports
-  reliability: `pass^1`, the share of runs that passed (every bucketed score at
-  least 0.80), with a 95% Wilson interval; `pass^k`, the chance that k fresh
-  runs of a case all pass, for k the most counted runs any case has; and
-  P90–P10, how far one case's score moves between the runs that did not
-  error. Errored runs count as failures; invalid runs, unfinished runs and
-  runs a judge failed to score are left out. The report's `reliability`
-  field holds it, `evalkit run`'s summary prints a `reliability:` line, and the
-  experiment page shows it under the bucket cards.
-
-- **Evaluators:** `simulator_fidelity` (`evaluators.conversation.simulator_fidelity:
-  {}`) checks that the simulated user of a `simulated` or `hybrid` case kept to
-  its scenario: persona, no leaked goal, never playing the assistant,
-  constraints held, only facts from `known`, and, when it ended the
-  conversation itself, no part of its goal left unasked. A lapse the assistant
-  asked for counts as held. The score is in no bucket and never makes a case failing;
-  a run scored below 1.0 is flagged, and the scorecard's `flagged_runs`, the
-  run summary and the experiment page count the flagged conversations, whose
-  scores are kept. `evalkit lint` warns (`W-SIM-NO-FIDELITY`) on a simulated
-  case without it.
-
+- **Evaluators:** A case with a `conversation` block is played over several
+  turns in one session. `conversation.user.mode` says who writes the user's
+  messages: `scripted` (all from the case), `golden` (a fixed history, then
+  one reply from the agent), `simulated` (an LLM after the first message) or
+  `hybrid` (scripted messages, then an LLM). `evalkit lint` checks these
+  cases. The fields are in the Case schema docs.
+- **Evaluators:** In `simulated` and `hybrid` cases an LLM plays the user from
+  a hidden scenario: `goal`, `persona`, `known`, `unknown`, `constraints` and
+  `difficulty`. Both modes need `max_turns`, on the case or in the suite's
+  `defaults`. The simulated user calls the experiment's judge; choose another
+  model with `evalkit run --simulator-model`, `--simulator-temperature` and
+  `--simulator-seed`, or `run_experiment(simulator=Simulator(...))`. A local or
+  SDK run of these cases needs a judge you bring (`base_url`), not a provider.
+- **Evaluators:** A judge can end a conversation early: when
+  `conversation.success_condition` is reached, when the agent is stuck
+  (`stop_on_stuck: true`), or when a reply does not do what
+  `conversation.expect` asks of it. The run is still scored. These cases need
+  a judge too, and a local or SDK run needs one you bring.
+- **Evaluators:** `answer_rubrics`, `trajectory_rubrics` and
+  `presentation_judge` score a whole conversation. One unmet rubric fails the
+  run (its score is capped at 0.79), and a rubric about something that never
+  came up is `not_exercised` and left out of the score. When none of a run's
+  trajectory rubrics came up, the run is `not_tested` and gets no
+  `trajectory_rubrics` score. `tool_trajectory_match` and
+  `required_tools_called` don't count a call that returned an error. Cases
+  with a single question are scored as before.
+- **Evaluators:** Two optional checks for conversations flag a run without
+  making its case fail. `simulator_fidelity` checks that the simulated user
+  kept to its scenario. `claim_grounding` checks every figure and link the
+  agent gave against its tool results and the user's messages; it makes at
+  least one extra judge call per turn. The scorecard, the `evalkit run` summary
+  and the experiment page count the flagged conversations.
+- **Evaluators:** An experiment with two or more repetitions reports
+  reliability: `pass^1`, the share of runs that passed, with a 95% interval;
+  `pass^k`, the chance that k fresh runs of a case all pass; and how far one
+  case's score moves between runs. `evalkit run` prints a `reliability:` line,
+  the experiment page shows it under the bucket cards, and the report has a
+  `reliability` field.
+- **Evaluators:** A run is invalid when evalkit's own simulated user or stop
+  judge failed, which says nothing about the agent. An invalid run is neither
+  scored nor counted as errored, its `invalid_reason` says what failed, and
+  `evalkit run --resume` runs it again. The scorecard, `evalkit status`,
+  `evalkit experiments list` and the web UI show how many there are.
+- **SDK:** `run_experiment` plays conversation cases. The task takes the
+  conversation so far in a new `messages` parameter and the turn in
+  `metadata["turn"]`, every call shares one session id, and
+  `RunResult(ended=True)` ends the conversation. `run_experiment` raises
+  `TypeError` when the dataset has conversation cases and the task has no
+  `messages` parameter. `golden` cases run only in SDK runs, and a dry run
+  skips cases that need a simulated user or a stop judge.
 - **Server:** The Harness API takes conversations. A harness that declares
-  `accepts.conversation` and `provides.trajectory` gets each user turn as its own `POST /runs` with
-  `conversation: {session_id, messages}` (the dialogue so far, ending with the
-  user turn) and `metadata.turn`, and answers with `{run_id, session_id}`.
-  `GET /runs/{id}` may set `conversation_ended`, and
-  `provides.session_trajectory` says a turn's trajectory holds the whole
-  session. Harnesses that declare neither are sent nothing new. Server runs
-  and `evalkit run` drive such a harness through each conversation case and
-  store it as one eval run: under the last turn's run id and the session id,
-  with the last turn's workspace and artifacts, the turns' trajectories
-  joined into one (or the last turn's, with `session_trajectory`), and the
-  conversation in the run's `conversation`. A session id that another eval run
-  already used fails the run, and a turn on another model than the first is
-  noted in `conversation.notes` without failing it. Each turn stops at
-  `run_timeout_seconds` and the whole conversation at the agent's new
-  `conversation_timeout_seconds` setting (default 3600, at least 1), set
-  with `evalkit agents create|edit --conversation-timeout` or in the web UI's
-  agent form.
+  `accepts.conversation` and `provides.trajectory` gets each user turn as its
+  own `POST /runs` with `conversation: {session_id, messages}`, in server runs
+  and `evalkit run` alike. Harnesses that don't are sent nothing new:
+  their conversation cases are skipped, `evalkit run` prints how many, and
+  `POST /api/experiments` lists them in `dropped_conversation_cases`. An
+  agent's `conversation_timeout_seconds` setting (default 3600,
+  `evalkit agents create|edit --conversation-timeout`) limits a whole
+  conversation.
+- **Server:** An agent can declare the tools it talks to the user through:
+  `provides.user_input_tools` (tools that ask the user and return the answer)
+  and `provides.shown_content_tools` (tools that show content outside the
+  reply, such as a card). Conversation scoring then counts what they show and
+  what the user answers. A harness declares them in `GET /capabilities`; for
+  a code-driven or OTel agent, set them with
+  `evalkit agents create|edit --provides user_input_tools=a,b`.
 - **CLI:** `evalkit harness check` sends two user turns in one session to a
-  harness that declares `accepts.conversation`, and reports a `conversation`
-  row: it fails when the session id is missing or changes, a run id is reused
-  or a turn does not complete, and warns when the model changes between turns
-  or a declared session trajectory misses a turn. It also fails when
-  `provides.trajectory` is false.
+  harness that declares `accepts.conversation` and reports the result in a
+  `conversation` row.
+- **Web UI:** The Case tab of a conversation run shows the whole conversation
+  turn by turn, who wrote each user message, why the conversation ended and
+  what the simulated user was told. The case's page in its dataset shows how
+  the conversation is written.
 
 ### Improvements
 
-- **Web UI:** The Case tab of a conversation run shows the whole
-  conversation, turn by turn, instead of the first question beside the last
-  answer. Each user message says whether it came from the case or from the
-  simulated user, and the tab shows why the conversation ended and what the
-  simulated user was told. The `gauge_turns` reading is labelled "agent steps",
-  since it counts the agent's steps and not the turns of the conversation.
-- **Web UI:** The page of a conversation case in a dataset shows how the case
-  is written: who plays the user, the turn limit, the scenario given to the
-  simulated user, the messages in the case, what `conversation.expect` asks of
-  each reply, and whether `stop_on_stuck` is set. The conversation of a run is
-  on the run's Case tab.
+- **Evaluators:** A judge call that cannot connect is tried once more, and one
+  whose judge answers that it is busy (429 or 529) is tried again after 20
+  seconds. A call that times out after 300 seconds is not tried again.
+- **Web UI:** The `gauge_turns` reading is labelled "agent steps", since it
+  counts the agent's steps and not the turns of a conversation.
 
 ### Fixes
 
-- **Server:** Fixed stored app runs and the runs browser's app list showing
-  other runs of an eval run's session as app runs, for a harness that keeps
-  several runs in one session. Every run of an eval run's session is now left
-  out, and recording an eval run removes the app runs already stored for its
-  session. `evalkit runs list` and `evalkit runs pull` follow the same rule for
-  a personal agent, also when the scored run itself is outside
-  `--since`/`--until` or no longer on the harness. `GET /api/agents/{agent}/runs`
-  takes repeated `session_id` parameters and answers `eval_sessions`, the ones
-  that belong to eval runs.
+- **Server:** Fixed other runs of an eval run's session showing as app runs,
+  for a harness that keeps several runs in one session. The runs browser,
+  `evalkit runs list` and `evalkit runs pull` now leave out every run of such
+  a session, and recording an eval run removes the app runs already stored for
+  its session.
 - **Server:** Fixed `POST /api/agents/{agent}/check` answering 500 when the
-  check of a slow harness took longer than 120 seconds; it now answers 504 and
+  check of a slow harness took longer than 120 seconds. It now answers 504 and
   names `evalkit harness check`, which has no limit.
 
 ## 0.12.0
