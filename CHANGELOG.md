@@ -185,7 +185,7 @@
 - **Evaluators:** A run has a new status, `invalid`: evalkit's own judge
   failed while playing the user or checking a turn, so the failure says
   nothing about the agent. An invalid run is not scored and not counted as
-  errored, and `evalkit run --resume` runs it again. Migration `0031` adds
+  errored, and `evalkit run --resume` runs it again. Migration `0032` adds
   the status; downgrading it turns invalid runs into failed ones.
 
 - **Evaluators:** Invalid runs are counted where errored cases are. The
