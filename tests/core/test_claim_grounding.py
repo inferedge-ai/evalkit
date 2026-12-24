@@ -353,14 +353,36 @@ async def test_a_claim_the_full_read_still_faults_is_confirmed_and_flagged(judge
 
 
 @pytest.mark.parametrize(
-    "full", [JudgeFailed("down"), [], [again(1, "contradicted", (1, "not there"))]]
+    ("fulls", "why"),
+    [
+        ([JudgeFailed("down")], "failed"),
+        ([[], []], "no answer was given"),
+        ([[again(1, "contradicted", (1, "not there"))]] * 2, "'not there' is not in any"),
+        ([[], JudgeFailed("down")], "no answer was given"),
+    ],
 )
-async def test_a_full_read_that_fails_flags_nothing(judge, full):
+async def test_a_full_read_that_gives_no_usable_answer_flags_nothing(judge, fulls, why):
     judge.firsts[2] = [[DATE, claim("€612.40", "contradicted", (2, "2027-03-09"))]]
-    judge.fulls.append(full)
+    judge.fulls += fulls
     row, detail = await grade(chat(LATE))
     assert (row.label, detail["contradicted"], detail["grounded"]) == ("incomplete", 0, 2)
-    assert detail["claims_not_checked"][0]["unconfirmed"] == "contradicted"
+    [left] = detail["claims_not_checked"]
+    assert left["unconfirmed"] == "contradicted" and why in left["note"]
+    assert not judge.fulls
+
+
+async def test_the_full_read_asks_again_only_for_the_answers_it_could_not_use(judge):
+    judge.firsts[2] = [[claim("€612.40", "unsupported"), claim("9 March", "unsupported")]]
+    judge.fulls += [
+        [again(1, "contradicted", (1, "not there")), again(2, "grounded", (2, "2027-03-09"))],
+        [again(1, "contradicted", (1, '"total_eur": 612.4')), again(2, "unsupported")],
+    ]
+    judge.looks.append([stands(1)])
+    row, detail = await grade(chat(LATE))
+    assert (row.label, detail["contradicted"], detail["grounded"]) == ("flag", 1, 2)
+    [_, retry] = [prompt for prompt in judge.prompts if "CLAIMS TO CHECK AGAIN" in prompt]
+    asked = retry.split("Your previous answer had these problems:")[1]
+    assert "claim 1: the evidence 'not there' is not in any" in asked and "claim 2" not in asked
 
 
 async def test_nothing_is_read_twice_when_nothing_was_cut(judge):

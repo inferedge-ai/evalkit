@@ -83,7 +83,7 @@ _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _LINK = re.compile(r"https?://[^\s)\]>\"'|\\]+")
 INCOMPLETE = "incomplete"
 UNCHECKED: Verdict = "unchecked"
-FULL_READ_FAILED = "reading the earlier results in full failed"
+FULL_READ_FAILED = "the judge call failed"
 REPORTED = tuple(verdict for verdict in VERDICTS if verdict != UNCHECKED)
 
 SYSTEM_PROMPT = """\
@@ -365,6 +365,14 @@ def _again(prompt: str, problems: Sequence[str]) -> str:
     )
 
 
+def _again_for(prompt: str, problems: dict[int, str]) -> str:
+    listed = "\n".join(f"- claim {number}: {problem}" for number, problem in problems.items())
+    return (
+        f"{prompt}\n\nYour previous answer had these problems:\n{listed}\nAnswer again for only"
+        " these claims, with the same numbers, fixing them."
+    )
+
+
 def _given_nowhere(claim: Claim, given: Given) -> bool:
     if claim.kind == "figure":
         return bool(_numbers(claim.value) - given.numbers)
@@ -433,12 +441,8 @@ def _open(entry: dict[str, Any], turn: Turn) -> bool:
     return not settled and quote_found(entry["quote"], "\n".join(turn.shown))
 
 
-def _reread(
-    turn: Turn, entry: dict[str, Any], answer: Recheck | None, given: Given
-) -> dict[str, Any]:
-    if answer is None:
-        return _undecided(entry, FULL_READ_FAILED)
-    claim = Claim(
+def _rechecked(entry: dict[str, Any], answer: Recheck) -> Claim:
+    return Claim(
         kind=entry["kind"],
         quote=entry["quote"],
         value=entry["value"],
@@ -446,9 +450,44 @@ def _reread(
         note=answer.note,
         verdict=answer.verdict,
     )
-    if claim_problem(claim, turn, given) is not None:
-        return _undecided(entry, FULL_READ_FAILED)
-    return _entry(turn, claim, given)
+
+
+async def _full_answers(
+    ctx: EvalContext,
+    prompt: str,
+    turn: Turn,
+    asked: dict[int, dict[str, Any]],
+    given: Given,
+    budget: Budget,
+) -> tuple[dict[int, Claim], dict[int, str]]:
+    sound: dict[int, Claim] = {}
+    problems = dict.fromkeys(asked, FULL_READ_FAILED)
+    for retry in (False, True):
+        text = _again_for(prompt, problems) if retry else prompt
+        try:
+            budget.spend(text)
+            answers = {c.number: c for c in (await _ask(ctx, text, FullRead)).claims}
+        except (JudgeFailed, ValidationError) as exc:
+            LOGGER.warning(
+                "evals.claim_grounding.full_read_failed turn=%s error=%s",
+                turn.index,
+                type(exc).__name__,
+            )
+            break
+        for number in list(problems):
+            if number not in answers:
+                problems[number] = "no answer was given"
+                continue
+            claim = _rechecked(asked[number], answers[number])
+            problem = claim_problem(claim, turn, given)
+            if problem is None:
+                sound[number] = claim
+                del problems[number]
+            else:
+                problems[number] = problem
+        if not problems:
+            break
+    return sound, problems
 
 
 async def _full_read(
@@ -469,25 +508,23 @@ async def _full_read(
         )
         for i, n in numbers.items()
     )
-    asked = _FULL_READ_LEGEND.format(turn=turn.index, claims=listed)
+    legend = _FULL_READ_LEGEND.format(turn=turn.index, claims=listed)
     rules = _VERDICTS_LEGEND.format(turn=turn.index)
-    prompt = _full_prompt(view, turn.index, f"{asked}\n\n{rules}")
+    prompt = _full_prompt(view, turn.index, f"{legend}\n\n{rules}")
     if prompt is None:
         return entries
-    answers: dict[int, Recheck] = {}
-    try:
-        budget.spend(prompt)
-        answers = {c.number: c for c in (await _ask(ctx, prompt, FullRead)).claims}
-    except (JudgeFailed, ValidationError) as exc:
-        LOGGER.warning(
-            "evals.claim_grounding.full_read_failed turn=%s error=%s",
-            turn.index,
-            type(exc).__name__,
-        )
-    return tuple(
-        _reread(turn, entry, answers.get(numbers[i]), given) if i in numbers else entry
-        for i, entry in enumerate(entries)
-    )
+    asked = {n: entries[i] for i, n in numbers.items()}
+    sound, problems = await _full_answers(ctx, prompt, turn, asked, given, budget)
+
+    def reread(i: int, entry: dict[str, Any]) -> dict[str, Any]:
+        number = numbers.get(i)
+        if number is None:
+            return entry
+        if number in sound:
+            return _entry(turn, sound[number], given)
+        return _undecided(entry, f"after reading the earlier results in full: {problems[number]}")
+
+    return tuple(reread(i, entry) for i, entry in enumerate(entries))
 
 
 def _reported(entry: dict[str, Any]) -> dict[str, Any]:
