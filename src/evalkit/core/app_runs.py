@@ -48,6 +48,7 @@ IGNORES_UNTIL = (
     f"the harness ignores until: GET /runs returned more than {MAX_HARNESS_SCAN} runs, some "
     "created at or after it; none of them was stored"
 )
+HARNESS_FIELDS = {"session_id", "session_started_at", "user_id", "org_id"}
 HARNESS_FINAL = frozenset({"completed", "failed", "cancelled"})
 HARNESS_RETRY = Retry(
     total=2,
@@ -352,7 +353,7 @@ async def store_session_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
 
 
 def harness_fields(item: RunListItem) -> dict[str, Any]:
-    return item.model_dump(include={"session_id", "session_started_at", "user_id", "org_id"})
+    return item.model_dump(include=HARNESS_FIELDS)
 
 
 def is_missing(exc: httpx2.HTTPStatusError) -> bool:

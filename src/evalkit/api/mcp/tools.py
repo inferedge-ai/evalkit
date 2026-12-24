@@ -225,12 +225,12 @@ def _bound(value: str, zone: tzinfo, *, end: bool) -> datetime:
 
 
 def window(
-    start_date: str | None, end_date: str | None, zone: tzinfo
+    start_date: str | None, end_date: str | None, zone: tzinfo, prefix: str = ""
 ) -> tuple[datetime | None, datetime | None]:
     since = _bound(start_date, zone, end=False) if start_date else None
     until = _bound(end_date, zone, end=True) if end_date else None
     if since and until and since >= until:
-        raise fail("invalid_range", "start_date must be before end_date")
+        raise fail("invalid_range", f"{prefix}start_date must be before {prefix}end_date")
     return since, until
 
 
@@ -523,7 +523,9 @@ def register(mcp: FastMCP, state: State) -> None:
         check_page(limit, offset, FIND_RUNS_MAX if wanted else FIND_RUNS_LIST_MAX)
         zone = zone_of(timezone)
         since, until = window(start_date, end_date, zone)
-        session_since, session_until = window(session_start_date, session_end_date, zone)
+        session_since, session_until = window(
+            session_start_date, session_end_date, zone, "session_"
+        )
         budget = deadline()
         record = await runs.agent(agent)
         filters = {
@@ -636,7 +638,9 @@ def register(mcp: FastMCP, state: State) -> None:
             )
         zone = zone_of(timezone)
         since, until = window(start_date, end_date, zone)
-        session_since, session_until = window(session_start_date, session_end_date, zone)
+        session_since, session_until = window(
+            session_start_date, session_end_date, zone, "session_"
+        )
         budget = deadline()
         record = await runs.agent(agent)
         filters = {

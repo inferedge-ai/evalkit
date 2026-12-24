@@ -21,7 +21,9 @@ _RUN_FILTER_ARGS = """\
   agent: Agent id, `name@workspace`, from `find_agents` (e.g. "support-bot@prod").
   start_date / end_date: YYYY-MM-DD (inclusive) or an ISO 8601 timestamp, on the run's
     creation time. A session with several runs (one per chat message) is one row, dated by
-    its newest.
+    its newest run that evalkit has stored or the harness lists in the window. evalkit
+    stores a new message's run within minutes on most agents; until then the session can
+    still show in an earlier window.
   session_start_date / session_end_date: The same, on the time the run's session started.
     Combine the two pairs freely.
   source: "app" (sessions outside any experiment), "eval" (experiment runs) or "all" (default).

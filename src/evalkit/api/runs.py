@@ -23,12 +23,12 @@ from evalkit.contracts.atif import Trajectory, validate_trajectory
 from evalkit.contracts.enums import RunStatus
 from evalkit.contracts.harness import FileEntry, FileList, RunListItem
 from evalkit.core.agents import AgentDefinition, explicit, server_may_drive
-from evalkit.core.app_runs import is_older_than_stored
+from evalkit.core.app_runs import HARNESS_FIELDS, is_older_than_stored
 from evalkit.core.blob import artifact_key, workspace_key
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.harness import HarnessClient, HarnessFile
 from evalkit.core.paths import is_safe_path, is_safe_run_id
-from evalkit.core.pull import SCAN_NOTE, list_harness_runs
+from evalkit.core.pull import SCAN_NOTE, latest_bound, list_harness_runs
 from evalkit.core.runner import RunnerDeps, case_title
 from evalkit.core.traces.settle import is_settled_since
 from evalkit.core.trajectory import backfill_step_costs
@@ -50,7 +50,6 @@ router = APIRouter(prefix="/api/agents", tags=["agents"])
 
 HARNESS_UNREACHABLE = "harness unreachable"
 MAX_PAGE = 200
-OWNER_FIELDS = {"user_id", "org_id", "session_id", "session_started_at"}
 
 
 class BrowserRun(RunListItem):
@@ -129,8 +128,8 @@ def _stored(item: AgentRunItem) -> BrowserRun:
 def _with_owner(run: BrowserRun, listed: RunListItem | None) -> BrowserRun:
     if listed is None or run.source == "eval":
         return run
-    known = run.model_dump(include=OWNER_FIELDS, exclude_none=True)
-    return run.model_copy(update={**listed.model_dump(include=OWNER_FIELDS), **known})
+    known = run.model_dump(include=HARNESS_FIELDS, exclude_none=True)
+    return run.model_copy(update={**listed.model_dump(include=HARNESS_FIELDS), **known})
 
 
 def _merge(stored: list[BrowserRun], harness: list[RunListItem], limit: int) -> list[BrowserRun]:
@@ -141,10 +140,6 @@ def _merge(stored: list[BrowserRun], harness: list[RunListItem], limit: int) -> 
     oldest = datetime.min.replace(tzinfo=UTC)
     merged = sorted([*stored, *extra], key=lambda run: run.created_at or oldest, reverse=True)
     return merged[:limit]
-
-
-def _latest(*bounds: datetime | None) -> datetime | None:
-    return max((bound for bound in bounds if bound is not None), default=None)
 
 
 def _earliest(*bounds: datetime | None) -> datetime | None:
@@ -184,7 +179,7 @@ async def resolve_runs(
                 query=query,
                 limit=limit,
                 offset=offset,
-                since=_latest(since, session_since),
+                since=latest_bound(since, session_since),
                 until=_earliest(until, session_until),
                 linked=source,
             )

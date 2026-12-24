@@ -750,3 +750,10 @@ async def test_runs_are_found_by_when_their_session_started(tmp_path, stub_judge
             client, "find_runs", agent="fake@canonical", session_start_date="2026-10-15"
         )
         assert {r["id"] for r in later["data"]} == {"s-1", "s-2"}
+
+
+async def test_an_inverted_session_window_names_its_own_arguments(api):
+    client, _ = api
+    args = {"session_start_date": "2026-10-22", "session_end_date": "2026-10-20"}
+    with pytest.raises(ToolError, match="session_start_date must be before session_end_date"):
+        await call(client, "find_runs", agent="fake@canonical", **args)

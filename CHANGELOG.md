@@ -38,7 +38,9 @@
   `runs pull` (`session_since`/`session_until` in the API,
   `session_start_date`/`session_end_date` in the MCP tools `find_runs` and
   `get_run_stats`) filter by when a run's session started. `--since` and
-  `--until` go by the session's newest run.
+  `--until` go by the session's newest run that evalkit has stored or the
+  harness lists in the window. evalkit stores no app runs of a personal agent,
+  so there a session can show in every window it had a run in.
 - **Tracing:** Tracing tokens: one collector token per workspace, so one
   deployment exports spans for all its agents with one token. Each span
   names its agent with `evalkit.agent` (a bare name is an agent of the

@@ -51,6 +51,10 @@ def in_window(moment: datetime | None, since: datetime | None, until: datetime |
     return (since is None or moment >= since) and (until is None or moment < until)
 
 
+def latest_bound(*bounds: datetime | None) -> datetime | None:
+    return max((bound for bound in bounds if bound is not None), default=None)
+
+
 async def list_harness_runs(
     harness: HarnessClient,
     *,
@@ -71,7 +75,7 @@ async def list_harness_runs(
     ignored_until = False
     # A session starts no later than its runs, so no run before either bound
     # can match.
-    earliest = max((bound for bound in (since, session_since) if bound is not None), default=None)
+    earliest = latest_bound(since, session_since)
 
     def new_session(run: RunListItem) -> bool:
         if run.session_id is None:
@@ -100,7 +104,8 @@ async def list_harness_runs(
             and in_window(run.session_started_at or run.created_at, session_since, session_until)
         ]
         # A session is dated by its newest run, so one with a run after the
-        # window is not in it.
+        # window is not in it. A harness that applies `until` does not list
+        # that run, so the session stays in until its newest run is stored.
         later = [run for run in page.runs if not in_window(run.created_at, None, until)]
         ignored_until = ignored_until or bool(later)
         sessions |= {run.session_id for run in later if run.session_id is not None}

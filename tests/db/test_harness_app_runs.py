@@ -1,7 +1,7 @@
 import dataclasses
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import update
+from sqlalchemy import Engine, event, update
 
 from evalkit.contracts.enums import RunKind, RunStatus
 from evalkit.core import app_runs, pull
@@ -470,3 +470,23 @@ async def test_a_very_long_owner_id_does_not_stop_the_pass(app_run_world):
     world.add_run("r2", minutes_ago=20)
     assert (await world.harness_pass()).stored == 2
     assert [len(run.user_id) for run in await world.runs()] == [300, 5]
+
+
+async def test_a_pass_updates_no_run_that_misses_nothing(app_run_world):
+    world = app_run_world
+    world.add_run("stuck", minutes_ago=60, status="running")
+    world.add_run("r1", minutes_ago=30)
+    world.add_run("r2", minutes_ago=20, user_id="u-1", org_id=None)
+    await world.harness_pass()
+    updates: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("UPDATE agent_runs"):
+            updates.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        assert (await world.harness_pass()).waiting == 1
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+    assert updates == []
