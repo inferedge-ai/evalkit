@@ -57,10 +57,10 @@ function serveCase(
   return reviews;
 }
 
-function openCase() {
+function openCase(caseId = "acme-revenue") {
   renderPage(
     member({ dev: ["reviewer"] }),
-    "/datasets/acme@dev/cases/acme-revenue",
+    `/datasets/acme@dev/cases/${encodeURIComponent(caseId)}`,
     <Route path="/datasets/:ref/cases/:caseId" element={<CasePage />} />,
   );
 }
@@ -202,21 +202,23 @@ function serveChat({
   pinned?: CaseView;
   current?: CaseView;
 }) {
+  const caseId = encodeURIComponent(current.case_id);
   serveCase((url) => {
-    if (url.endsWith(CASE_URL)) return Response.json(current);
+    if (url.endsWith(`/api/datasets/acme%40dev/cases/${caseId}`))
+      return Response.json(current);
     if (url.includes("/scores")) return Response.json({ points });
-    if (url.endsWith("/api/experiments/12/runs")) return runs();
-    if (url.endsWith("/api/experiments/12/cases"))
+    if (url.endsWith(`/api/experiments/12/runs?case_id=${caseId}`))
+      return runs();
+    if (url.endsWith(`/api/experiments/12/cases?case_id=${caseId}`))
       return Response.json([pinned]);
   });
 }
 
-const chatRun = () =>
+const chatRun = (caseId = "acme-revenue") =>
   Response.json([
-    { case_id: "another-case", agent_run: { metrics: {} } },
     {
       experiment_run_id: 40,
-      case_id: "acme-revenue",
+      case_id: caseId,
       repetition: 1,
       agent_run: {
         metrics: {
@@ -247,6 +249,18 @@ test("a conversation case shows every turn of its latest run", async () => {
     "/experiments/12/acme-revenue",
   );
   expect(screen.queryByText("Question")).toBeNull();
+  expect(screen.queryByText(/has changed since/)).toBeNull();
+});
+
+test("the latest run is asked for by case id, whatever characters it has", async () => {
+  const oddChat = { ...refundChat, case_id: "refunds & returns+eu" };
+  serveChat({
+    runs: () => chatRun(oddChat.case_id),
+    pinned: oddChat,
+    current: oddChat,
+  });
+  openCase(oddChat.case_id);
+  expect(await screen.findByText("Five working days.")).toBeInTheDocument();
   expect(screen.queryByText(/has changed since/)).toBeNull();
 });
 

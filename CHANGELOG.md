@@ -296,7 +296,8 @@
   only the first question. A case that has not run, or that changed since its
   latest run, shows the messages written in the case. The page, and a run's
   Case tab, also show what `conversation.expect` asks of each reply and
-  whether `stop_on_stuck` is set.
+  whether `stop_on_stuck` is set. The page loads only its own case:
+  `GET /api/experiments/{id}/runs` and `/cases` take an optional `case_id`.
 - **Web UI:** Settings pages sit in a centred column, with each page's title
   and buttons at the top of the column instead of a bar across the page.
 - **Web UI:** Settings has an App settings section for admins, with

@@ -337,15 +337,18 @@ async def set_model(session: AsyncSession, exp_id: int, model: str) -> None:
     row.config = {**row.config, "model": model}
 
 
-async def pinned_cases(session: AsyncSession, exp_id: int) -> list[CaseView]:
+async def pinned_cases(
+    session: AsyncSession, exp_id: int, *, case_id: str | None = None
+) -> list[CaseView]:
     await get_experiment(session, exp_id)
     exp = await session.get(models.Experiment, exp_id)
     assert exp is not None
-    pinned = (
-        await session.scalars(
-            select(models.ExperimentCase).where(models.ExperimentCase.experiment_id == exp_id)
+    query = select(models.ExperimentCase).where(models.ExperimentCase.experiment_id == exp_id)
+    if case_id is not None:
+        query = query.join(models.Case, models.Case.id == models.ExperimentCase.case_ref).where(
+            models.Case.case_id == case_id
         )
-    ).all()
+    pinned = (await session.scalars(query)).all()
     dataset = await session.get(models.Dataset, exp.dataset_id)
     assert dataset is not None
     views = await case_views(

@@ -78,8 +78,13 @@ export function CaseConversation({
   const scores = useApi<CaseScoresResponse>(scoresPath);
   const latest = scores.data?.points[0] ?? null;
   const experiment = latest ? `/experiments/${latest.experiment_id}` : null;
-  const runs = useApi<RunDetail[]>(experiment && `${experiment}/runs`);
-  const pinnedCases = useApi<CaseView[]>(experiment && `${experiment}/cases`);
+  const onlyThisCase = `?case_id=${encodeURIComponent(example.case_id)}`;
+  const runs = useApi<RunDetail[]>(
+    experiment && `${experiment}/runs${onlyThisCase}`,
+  );
+  const pinnedCases = useApi<CaseView[]>(
+    experiment && `${experiment}/cases${onlyThisCase}`,
+  );
 
   const planned = <PlannedConversation example={example} spec={spec} />;
   const error = scores.error ?? runs.error ?? pinnedCases.error;
@@ -110,9 +115,7 @@ export function CaseConversation({
       </>
     );
 
-  const run = runs.data?.find(
-    (r) => r.case_id === example.case_id && r.agent_run.metrics.conversation,
-  );
+  const run = runs.data?.find((r) => r.agent_run.metrics.conversation);
   const record = run?.agent_run.metrics.conversation;
   const link = (
     <Link
@@ -132,7 +135,7 @@ export function CaseConversation({
       </>
     );
 
-  const pinned = pinnedCases.data?.find((c) => c.case_id === example.case_id);
+  const pinned = pinnedCases.data?.[0];
   const current = pinned?.content_hash === example.content_hash;
   const repetition =
     latest.repetitions > 1 ? `, repetition ${run.repetition}` : "";

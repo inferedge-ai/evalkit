@@ -11,6 +11,7 @@ from evalkit.contracts.settings import SimulatorSettings
 from evalkit.db.workspaces import WorkspaceStore
 from evalkit.store.base import IncomingOverlay
 from tests.fake_agents import JUDGE_URL, reference_mapping
+from tests.fake_blob import DictBlobStore
 from tests.fake_harness import FakeHarness
 from tests.identity import seed_agent
 from tests.native import login_as, seed_env, serve, simulated_case, sync_cases
@@ -357,6 +358,53 @@ async def test_run_listing_reports_the_refetched_trajectory_status(api):
     assert listed[0]["agent_run"]["trajectory_status"] == "valid"
     served = await client.get(f"/api/experiments/{exp_id}/runs/{run_id}/trajectory")
     assert served.status_code == 200 and served.json()["extra"]["trajectory_status"] == "valid"
+
+
+async def test_runs_and_pinned_cases_can_be_read_for_one_case(api, monkeypatch):
+    client, env = api
+    await overlay(env, ["fake"])
+    exp_id = (await create(client, repetitions=2)).json()["id"]
+    for case_id, repetition in (("case-1", 1), ("case-2", 1), ("case-2", 2)):
+        run = {
+            "harness_run_id": f"{case_id}-{repetition}",
+            "status": "completed",
+            "answer": "42",
+            "started_at": "2026-10-05T00:00:00Z",
+            "ended_at": "2026-10-05T00:00:01Z",
+            "trajectory_status": "unavailable",
+        }
+        body = {"case_id": case_id, "repetition": repetition, "run": run, "holder": HOLDER}
+        assert (await client.post(f"/api/experiments/{exp_id}/runs", json=body)).is_success
+    looked_up = []
+    object_exists = DictBlobStore.object_exists
+
+    async def spy(self, key):
+        looked_up.append(key)
+        return await object_exists(self, key)
+
+    monkeypatch.setattr(DictBlobStore, "object_exists", spy)
+
+    async def read(what, **params):
+        resp = await client.get(f"/api/experiments/{exp_id}/{what}", params=params)
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    runs = await read("runs", case_id="case-2")
+    assert [(r["case_id"], r["repetition"]) for r in runs] == [("case-2", 1), ("case-2", 2)]
+    assert len(looked_up) == 2 and all("case-2" in key for key in looked_up)
+    [pinned] = await read("cases", case_id="case-1")
+    assert pinned["effective_evaluators"]["custom"]["probe"] == {"x": 1}
+
+    every_run, every_case = await read("runs"), await read("cases")
+    assert runs == [r for r in every_run if r["case_id"] == "case-2"] and len(every_run) == 3
+    assert pinned in every_case and len(every_case) == 2
+
+    for what in ("runs", "cases"):
+        assert await read(what, case_id="case-9") == []
+        missing = await client.get(
+            f"/api/experiments/{exp_id + 100}/{what}", params={"case_id": "case-1"}
+        )
+        assert missing.status_code == 404
 
 
 async def test_exhausted_pool_answers_503_with_retry_after(api, monkeypatch):

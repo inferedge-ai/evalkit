@@ -63,9 +63,9 @@ class PgStore:
         async with self._session() as s:
             return await experiments.get_experiment(s, exp_id)
 
-    async def pinned_cases(self, exp_id: int) -> list[CaseView]:
+    async def pinned_cases(self, exp_id: int, *, case_id: str | None = None) -> list[CaseView]:
         async with self._session() as s:
-            return await experiments.pinned_cases(s, exp_id)
+            return await experiments.pinned_cases(s, exp_id, case_id=case_id)
 
     async def transition(
         self, exp_id: int, to: ExperimentStatus, holder: str | None, error: str | None = None
@@ -133,9 +133,9 @@ class PgStore:
         async with self._session() as s:
             return await scorecard.aggregate(s, exp_id)
 
-    async def run_details(self, exp_id: int) -> list[RunDetail]:
+    async def run_details(self, exp_id: int, *, case_id: str | None = None) -> list[RunDetail]:
         async with self._session() as s:
-            return await runs.run_details(s, exp_id)
+            return await runs.run_details(s, exp_id, case_id=case_id)
 
     async def _dataset_id(self, s: AsyncSession, workspace: WorkspaceRef, name: str) -> int | None:
         return await s.scalar(

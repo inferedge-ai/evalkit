@@ -407,17 +407,20 @@ def _evaluation(row: models.Evaluation) -> EvaluationRow:
     )
 
 
-async def run_details(session: AsyncSession, exp_id: int) -> list[RunDetail]:
+async def run_details(
+    session: AsyncSession, exp_id: int, *, case_id: str | None = None
+) -> list[RunDetail]:
     await _experiment(session, exp_id)
-    rows = (
-        await session.execute(
-            select(models.ExperimentRun, models.AgentRun, models.Case.case_id)
-            .join(models.AgentRun, models.AgentRun.id == models.ExperimentRun.agent_run_id)
-            .join(models.Case, models.Case.id == models.ExperimentRun.case_ref)
-            .where(models.ExperimentRun.experiment_id == exp_id)
-            .order_by(models.Case.case_id, models.ExperimentRun.repetition)
-        )
-    ).all()
+    query = (
+        select(models.ExperimentRun, models.AgentRun, models.Case.case_id)
+        .join(models.AgentRun, models.AgentRun.id == models.ExperimentRun.agent_run_id)
+        .join(models.Case, models.Case.id == models.ExperimentRun.case_ref)
+        .where(models.ExperimentRun.experiment_id == exp_id)
+        .order_by(models.Case.case_id, models.ExperimentRun.repetition)
+    )
+    if case_id is not None:
+        query = query.where(models.Case.case_id == case_id)
+    rows = (await session.execute(query)).all()
     evaluations: dict[int, list[EvaluationRow]] = {}
     if rows:
         found = await session.scalars(
@@ -430,13 +433,13 @@ async def run_details(session: AsyncSession, exp_id: int) -> list[RunDetail]:
     return [
         RunDetail(
             experiment_run_id=er.id,
-            case_id=case_id,
+            case_id=run_case_id,
             repetition=er.repetition,
             agent_run_id=ar.id,
             agent_run=_record(ar),
             evaluations=evaluations.get(ar.id, []),
         )
-        for er, ar, case_id in rows
+        for er, ar, run_case_id in rows
     ]
 
 

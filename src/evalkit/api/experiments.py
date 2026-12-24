@@ -455,15 +455,16 @@ async def get_experiment(
 
 
 @router.get("/{exp_id}/cases")
-async def pinned_cases(exp_id: int, stores: StoresDep) -> list[dict]:
-    return [case.model_dump(mode="json") for case in await stores.store.pinned_cases(exp_id)]
+async def pinned_cases(exp_id: int, stores: StoresDep, case_id: str | None = None) -> list[dict]:
+    cases = await stores.store.pinned_cases(exp_id, case_id=case_id)
+    return [case.model_dump(mode="json") for case in cases]
 
 
 @router.get("/{exp_id}/runs")
-async def list_runs(exp_id: int, stores: StoresDep) -> list[dict]:
+async def list_runs(exp_id: int, stores: StoresDep, case_id: str | None = None) -> list[dict]:
     exp = await stores.store.get_experiment(exp_id)
     rows = []
-    for run in await stores.store.run_details(exp_id):
+    for run in await stores.store.run_details(exp_id, case_id=case_id):
         if run.agent_run.trajectory_status in REFETCHABLE:
             doc, status = await stored_trajectory_doc(stores.blob, exp.agent_id, run.agent_run)
             run.agent_run.trajectory_status = status
