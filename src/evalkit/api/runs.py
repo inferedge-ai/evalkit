@@ -23,11 +23,12 @@ from evalkit.contracts.atif import Trajectory, validate_trajectory
 from evalkit.contracts.enums import RunStatus
 from evalkit.contracts.harness import FileEntry, FileList, RunListItem
 from evalkit.core.agents import AgentDefinition, explicit, server_may_drive
+from evalkit.core.app_runs import HARNESS_FIELDS, is_older_than_stored
 from evalkit.core.blob import artifact_key, workspace_key
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.harness import HarnessClient, HarnessFile
 from evalkit.core.paths import is_safe_path, is_safe_run_id
-from evalkit.core.pull import SCAN_NOTE, list_harness_runs
+from evalkit.core.pull import SCAN_NOTE, latest_bound, list_harness_runs
 from evalkit.core.runner import RunnerDeps, case_title
 from evalkit.core.traces.settle import is_settled_since
 from evalkit.core.trajectory import backfill_step_costs
@@ -37,6 +38,7 @@ from evalkit.db.runs import (
     RunSource,
     agent_run,
     agent_run_evaluations,
+    app_runs_by_session,
     list_agent_runs,
     runs_by_harness_ids,
 )
@@ -108,10 +110,13 @@ def _stored(item: AgentRunItem) -> BrowserRun:
     return BrowserRun(
         run_id=item.harness_run_id,
         title=item.title,
-        user_id=item.created_by,
+        user_id=item.user_id if item.user_id is not None else item.created_by,
+        org_id=item.org_id,
+        session_id=item.session_id,
+        session_started_at=item.session_started_at,
         created_at=item.started_at,
         status=item.status.value,
-        duration_ms=_duration_ms(item.started_at, item.ended_at),
+        duration_ms=_duration_ms(item.session_started_at or item.started_at, item.ended_at),
         experiment_id=item.experiment_id,
         experiment_number=item.experiment_number,
         case_id=item.case_id,
@@ -119,12 +124,26 @@ def _stored(item: AgentRunItem) -> BrowserRun:
     )
 
 
+# An app run stored before evalkit kept its owner takes it from the harness.
+def _with_owner(run: BrowserRun, listed: RunListItem | None) -> BrowserRun:
+    if listed is None or run.source == "eval":
+        return run
+    known = run.model_dump(include=HARNESS_FIELDS, exclude_none=True)
+    return run.model_copy(update={**listed.model_dump(include=HARNESS_FIELDS), **known})
+
+
 def _merge(stored: list[BrowserRun], harness: list[RunListItem], limit: int) -> list[BrowserRun]:
+    listed = {run.run_id: run for run in harness}
     seen = {run.run_id for run in stored}
+    stored = [_with_owner(run, listed.get(run.run_id)) for run in stored]
     extra = [BrowserRun(**run.model_dump()) for run in harness if run.run_id not in seen]
     oldest = datetime.min.replace(tzinfo=UTC)
     merged = sorted([*stored, *extra], key=lambda run: run.created_at or oldest, reverse=True)
     return merged[:limit]
+
+
+def _earliest(*bounds: datetime | None) -> datetime | None:
+    return min((bound for bound in bounds if bound is not None), default=None)
 
 
 async def resolve_runs(
@@ -137,6 +156,8 @@ async def resolve_runs(
     source: RunSource = "all",
     since: datetime | None = None,
     until: datetime | None = None,
+    session_since: datetime | None = None,
+    session_until: datetime | None = None,
     query: str | None = None,
     user_id: str | None = None,
     org_id: str | None = None,
@@ -158,8 +179,8 @@ async def resolve_runs(
                 query=query,
                 limit=limit,
                 offset=offset,
-                since=since,
-                until=until,
+                since=latest_bound(since, session_since),
+                until=_earliest(until, session_until),
                 linked=source,
             )
         linked = await runs_by_harness_ids(
@@ -185,51 +206,82 @@ async def resolve_runs(
                 )
             )
         return RunPage(runs=sessions, total=total)
+    note: str | None = None
+    harness: list[RunListItem] = []
+    harness_total = 0
+    chats: dict[str, AgentRunItem] = {}
+    found_by_older_run: set[str] = set()
+
+    # An older message of a chat than the stored one is listed when a filter
+    # leaves the newer ones out. The chat's stored run stands for it, and the
+    # date bounds of the stored runs decide whether the chat is in the window.
+    async def exclude(items: list[RunListItem]) -> set[str]:
+        excluded: set[str] = set()
+        if source == "app":
+            known = await runs_by_harness_ids(session, record.id, [item.run_id for item in items])
+            excluded = {id for id, run in known.items() if run.experiment_id is not None}
+        stored_chats = await app_runs_by_session(
+            session, record.id, {item.session_id for item in items if item.session_id}
+        )
+        chats.update(stored_chats)
+        times = {session_id: run.started_at for session_id, run in stored_chats.items()}
+        older = [item for item in items if is_older_than_stored(item, times)]
+        found_by_older_run.update(
+            stored_chats[item.session_id].harness_run_id for item in older if item.session_id
+        )
+        return excluded | {item.run_id for item in older}
+
+    asks_harness = source != "eval" and server_may_drive(record)
+    # Spec "Runs browser": an unreachable harness still lists the stored runs, with a note.
+    if asks_harness:
+        client = await harness_client(deps, record)
+        try:
+            listed = await list_harness_runs(
+                client,
+                wanted=limit + offset,
+                since=since,
+                until=until,
+                session_since=session_since,
+                session_until=session_until,
+                query=query,
+                user_id=user_id,
+                org_id=org_id,
+                exclude=exclude,
+            )
+            harness, harness_total = listed.runs, listed.total
+            if listed.capped:
+                note = SCAN_NOTE
+        except httpx2.HTTPError:
+            note = HARNESS_UNREACHABLE
+        finally:
+            await client.aclose()
+    harness_ids = {run.run_id for run in harness}
+    # A chat has one stored run, its newest when it was stored. When the harness
+    # lists a newer one, that is the chat's row until the next pass stores it.
+    replaced = {
+        chats[run.session_id].harness_run_id
+        for run in harness
+        if run.session_id in chats and chats[run.session_id].harness_run_id != run.run_id
+    }
     stored_items, stored_total = await list_agent_runs(
         session,
         record.id,
         query=query,
         limit=limit + offset,
-        created_by=user_id,
+        user_id=user_id,
+        org_id=org_id,
+        owned_run_ids=harness_ids | found_by_older_run,
+        found_run_ids=found_by_older_run,
         since=since,
         until=until,
+        session_since=session_since,
+        session_until=session_until,
         source=source,
+        without=replaced,
     )
     stored = [_stored(item) for item in stored_items]
-    if source == "eval" or not server_may_drive(record):
+    if not asks_harness:
         return RunPage(runs=stored[offset : offset + limit], total=stored_total)
-    client = await harness_client(deps, record)
-    note: str | None = None
-    harness: list[RunListItem] = []
-    harness_total = 0
-
-    async def evals(run_ids: list[str]) -> set[str]:
-        known = await runs_by_harness_ids(session, record.id, run_ids)
-        return {run_id for run_id, item in known.items() if item.experiment_id is not None}
-
-    # Spec "Runs browser": an unreachable harness still lists the stored runs, with a note.
-    try:
-        listed = await list_harness_runs(
-            client,
-            wanted=limit + offset,
-            since=since,
-            until=until,
-            query=query,
-            user_id=user_id,
-            org_id=org_id,
-            exclude=evals if source == "app" else None,
-        )
-        harness, harness_total = listed.runs, listed.total
-        if listed.capped:
-            note = SCAN_NOTE
-    except httpx2.HTTPError:
-        note = HARNESS_UNREACHABLE
-    finally:
-        await client.aclose()
-    harness_ids = {run.run_id for run in harness}
-    if org_id is not None:
-        stored = [run for run in stored if run.run_id in harness_ids]
-        stored_total = len(stored)
     overlap = sum(1 for run in stored if run.run_id in harness_ids)
     merged = _merge(stored, harness, limit + offset)[offset:]
     return RunPage(
@@ -253,6 +305,8 @@ async def list_runs(
     source: RunSource = "all",
     since: datetime | None = None,
     until: datetime | None = None,
+    session_since: datetime | None = None,
+    session_until: datetime | None = None,
     run_id: Annotated[list[str] | None, Query()] = None,
 ) -> dict:
     record = await agent_or_404(stores.agents, agent)
@@ -265,6 +319,8 @@ async def list_runs(
         source=source,
         since=since,
         until=until,
+        session_since=session_since,
+        session_until=session_until,
         query=query,
         user_id=user_id,
         org_id=org_id,

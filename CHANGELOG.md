@@ -5,7 +5,17 @@
 ### Before you upgrade
 
 - **Server:** Run `evalkit db upgrade` before the server starts: migration
-  `0029` adds the `tracing_tokens` table.
+  `0029` adds the `tracing_tokens` table and `0030` adds `user_id`, `org_id`
+  and `session_started_at` to `agent_runs`.
+- **Harness API:** For a harness with several runs per session, `created_at` in
+  `GET /runs` must be the run's own creation time. One that sends the
+  session's instead has later runs missed. Send the session's as the new
+  optional `session_started_at`.
+- **Server:** App runs stored before this release have no user, org or session
+  start, so the session date filters go by the run's own time for them. To
+  fill them in, set "Store app runs since" on the agent to an earlier time
+  (`evalkit agents edit <agent> --app-runs-since <time>`): the next passes go
+  back over those runs. It does not score them again.
 - **CLI:** `evalkit tokens create --agent` is gone and `POST /api/tokens`
   answers 410. Mint a tracing token instead:
   `evalkit tokens create --workspace <workspace> --name <name>`. Agent tokens
@@ -24,6 +34,13 @@
 
 ### Features
 
+- **Runs:** `--session-since` and `--session-until` on `evalkit runs list` and
+  `runs pull` (`session_since`/`session_until` in the API,
+  `session_start_date`/`session_end_date` in the MCP tools `find_runs` and
+  `get_run_stats`) filter by when a run's session started. `--since` and
+  `--until` go by the session's newest run that evalkit has stored or the
+  harness lists in the window. evalkit stores no app runs of a personal agent,
+  so there a session can show in every window it had a run in.
 - **Tracing:** Tracing tokens: one collector token per workspace, so one
   deployment exports spans for all its agents with one token. Each span
   names its agent with `evalkit.agent` (a bare name is an agent of the
@@ -82,6 +99,12 @@
 
 ### Fixes
 
+- **Server:** Fixed stored app runs losing the `user_id` and `org_id` their
+  harness lists. They are stored with the run, shown, and used by the user and
+  org filters, also while the harness is unreachable. Runs stored before this
+  show them when the harness still lists the run.
+- **Server:** Fixed a session being listed twice, once as stored and once from
+  the harness, when it had a newer run than the stored one.
 - **Server:** Fixed `evalkit serve` dropping evalkit's INFO logs, such as the
   app-run pass of its embedded worker: every CLI command set the root logger
   to WARNING and `serve` never raised it. The `evalkit` loggers now log at

@@ -1,11 +1,14 @@
 import dataclasses
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import Engine, event, update
+
 from evalkit.contracts.enums import RunKind, RunStatus
 from evalkit.core import app_runs, pull
 from evalkit.core.blob import trajectory_key
 from evalkit.db.agents import AgentStore
 from evalkit.db.app_runs import agents_with_app_runs
+from evalkit.db.models import AgentRun
 from evalkit.db.runs import insert_agent_run
 from evalkit.store.base import AgentRunRecord
 from tests.db.test_app_runs import FlakyBlobStore
@@ -397,3 +400,93 @@ async def test_one_failure_storing_a_run_the_harness_answered_404_for_does_not_g
     assert (await world.harness_pass()).stored == 1
     [repaired] = await world.runs()
     assert (repaired.id, repaired.trajectory_status) == (missing.id, "valid")
+
+
+async def test_a_stored_run_keeps_the_harness_owner_and_session_start(app_run_world):
+    world = app_run_world
+    world.add_run(
+        "m2",
+        minutes_ago=30,
+        session_id="chat-9",
+        user_id="u-1",
+        org_id="org-a",
+        session_started_at=datetime.now(UTC) - timedelta(hours=20),
+    )
+    await world.harness_pass()
+    [run] = await world.runs()
+    listed = world.harness.runs["m2"]
+    assert (run.user_id, run.org_id) == ("u-1", "org-a")
+    assert (run.started_at, run.session_started_at) == (
+        listed["created_at"],
+        listed["session_started_at"],
+    )
+
+
+async def test_going_back_over_stored_chats_updates_them_in_place(app_run_world):
+    world = app_run_world
+    world.add_run("a1", minutes_ago=20 * 60, session_id="a")
+    world.add_run("b1", minutes_ago=19 * 60, session_id="b")
+    await world.harness_pass()
+    before = await world.runs()
+    world.add_run("b2", minutes_ago=18 * 60, session_id="b")
+    start = world.harness.runs["a1"]["created_at"] - timedelta(hours=1)
+    await world.deps.store.move_cursor(world.harness_agent.id, start)
+    assert (await world.harness_pass()).stored == 1
+    assert [(r.id, r.harness_run_id) for r in await world.runs()] == [
+        (before[0].id, "a1"),
+        (before[1].id, "b2"),
+    ]
+
+
+async def test_going_back_over_a_run_stored_without_its_owner_fills_it_in(app_run_world):
+    world = app_run_world
+    started = datetime.now(UTC) - timedelta(hours=20)
+    owner = {"user_id": "u-1", "org_id": "org-a", "session_started_at": started}
+    world.add_run("m2", minutes_ago=30, session_id="chat-9", **owner)
+    await world.harness_pass()
+    async with world.factory() as s:
+        await s.execute(
+            update(AgentRun).values(
+                user_id=None,
+                org_id=None,
+                session_started_at=None,
+                started_at=started,
+                updated_at=AgentRun.updated_at,
+            )
+        )
+        await s.commit()
+    [before] = await world.runs()
+    await world.deps.store.move_cursor(world.harness_agent.id, started - timedelta(hours=1))
+    assert (await world.harness_pass()).stored == 0
+    [after] = await world.runs()
+    assert {name: getattr(after, name) for name in owner} == owner
+    assert after.started_at == world.harness.runs["m2"]["created_at"]
+    assert (after.id, after.updated_at) == (before.id, before.updated_at)
+
+
+async def test_a_very_long_owner_id_does_not_stop_the_pass(app_run_world):
+    world = app_run_world
+    world.add_run("r1", minutes_ago=30, user_id="u" * 300, org_id="o" * 300)
+    world.add_run("r2", minutes_ago=20)
+    assert (await world.harness_pass()).stored == 2
+    assert [len(run.user_id) for run in await world.runs()] == [300, 5]
+
+
+async def test_a_pass_updates_no_run_that_misses_nothing(app_run_world):
+    world = app_run_world
+    world.add_run("stuck", minutes_ago=60, status="running")
+    world.add_run("r1", minutes_ago=30)
+    world.add_run("r2", minutes_ago=20, user_id="u-1", org_id=None)
+    await world.harness_pass()
+    updates: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("UPDATE agent_runs"):
+            updates.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record)
+    try:
+        assert (await world.harness_pass()).waiting == 1
+    finally:
+        event.remove(Engine, "before_cursor_execute", record)
+    assert updates == []

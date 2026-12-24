@@ -110,6 +110,7 @@ class RunRow(Out):
     id: str
     title: str | None = None
     created_at: datetime | None = None
+    session_started_at: datetime | None = None
     user_id: str | None = None
     org_id: str | None = None
     source: Literal["app", "eval"] | None = None

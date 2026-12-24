@@ -7,8 +7,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.contracts.enums import RunKind, TrajectorySource, TrajectoryStatus
+from evalkit.contracts.harness import RunListItem
 from evalkit.contracts.settings import AgentSettings
-from evalkit.core.app_runs import UNSTORED_NOTE, AppSession, SavedRun
+from evalkit.core.app_runs import HARNESS_FIELDS, UNSTORED_NOTE, AppSession, SavedRun
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE
 from evalkit.db import models
 from evalkit.db.runs import eval_run_ids, insert_agent_run, publish_agent_run_evaluations
@@ -217,6 +218,40 @@ class PgAppRunStore:
                 )
                 times.update((session_id, started) for session_id, started in rows.all())
         return times
+
+    # Runs stored before evalkit kept their owner and session start get them
+    # when a pass lists them again. The run itself has not changed, so its
+    # updated_at stays.
+    async def fill_harness_fields(self, agent_id: int, items: list[RunListItem]) -> None:
+        run = models.AgentRun
+        columns = {name: getattr(run, name) for name in HARNESS_FIELDS}
+        listed = {item.run_id: item for item in items}
+        async with self._session() as session:
+            for batch in batched(listed, RUN_IDS_PER_QUERY):
+                rows = await session.execute(
+                    select(run.id, run.harness_run_id, *columns.values()).where(
+                        run.agent_id == agent_id,
+                        run.kind == RunKind.APP.value,
+                        run.harness_run_id.in_(batch),
+                        or_(*(column.is_(None) for column in columns.values())),
+                    )
+                )
+                for row in rows.mappings().all():
+                    item = listed[row["harness_run_id"]]
+                    missing = {
+                        name: value
+                        for name in columns
+                        if row[name] is None and (value := getattr(item, name)) is not None
+                    }
+                    if missing:
+                        await session.execute(
+                            update(run)
+                            .where(run.id == row["id"])
+                            .values(
+                                **missing, started_at=item.created_at, updated_at=run.updated_at
+                            )
+                        )
+            await session.commit()
 
     async def eval_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]:
         evals: set[str] = set()

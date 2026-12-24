@@ -734,3 +734,26 @@ async def test_mcp_refuses_a_token_the_wrapper_has_no_tenant_for(
 
     async with sso_app(env, idp, resolve_tenant=nobody_but_password_login) as http:
         assert await mcp_status(http, idp.access_token("sub-ann")) == 401
+
+
+async def test_runs_are_found_by_when_their_session_started(tmp_path, stub_judges, session_factory):
+    fake = fake_with_runs()
+    fake.runs["s-3"]["session_started_at"] = datetime(2026, 10, 10, 9, 0, tzinfo=UTC)
+    async with api_env(tmp_path, session_factory, fake) as (client, _):
+        window = {"agent": "fake@canonical", "session_end_date": "2026-10-15"}
+        found = await call(client, "find_runs", **window)
+        assert [r["id"] for r in found["data"]] == ["s-3"]
+        assert found["data"][0]["session_started_at"] == "2026-10-10T09:00:00Z"
+        stats = await call(client, "get_run_stats", **window)
+        assert stats["data"][0]["runs"] == 1
+        later = await call(
+            client, "find_runs", agent="fake@canonical", session_start_date="2026-10-15"
+        )
+        assert {r["id"] for r in later["data"]} == {"s-1", "s-2"}
+
+
+async def test_an_inverted_session_window_names_its_own_arguments(api):
+    client, _ = api
+    args = {"session_start_date": "2026-10-22", "session_end_date": "2026-10-20"}
+    with pytest.raises(ToolError, match="session_start_date must be before session_end_date"):
+        await call(client, "find_runs", agent="fake@canonical", **args)
