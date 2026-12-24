@@ -228,7 +228,7 @@ async def record_unstored_run(
     status: RunStatus,
     started_at: datetime,
     title: str | None,
-    session_id: str | None = None,
+    item: RunListItem | None = None,
 ) -> UnstoredRun:
     LOGGER.error("could not store app run %s of agent %s", run_id, agent.ref, exc_info=exc)
     run = await build_agent_run(
@@ -243,7 +243,7 @@ async def record_unstored_run(
         trajectory_status=TrajectoryStatus.UNAVAILABLE,
         trajectory_note=f"{UNSTORED_NOTE}{error_text(exc)}",
         title=shorten_title(title),
-        session_id=session_id,
+        **(harness_fields(item) if item is not None else {}),
     )
     saved = await deps.store.save(agent.id, run, [])
     return UnstoredRun(run=run, failed_before=saved.replaced_unstored_run)
@@ -349,6 +349,10 @@ async def store_session_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
     return PassResult(stored=stored, waiting=waiting, failed=failures.total, stopped=stopped)
 
 
+def harness_fields(item: RunListItem) -> dict[str, Any]:
+    return item.model_dump(include={"session_id", "session_started_at", "user_id", "org_id"})
+
+
 def is_missing(exc: httpx2.HTTPStatusError) -> bool:
     return exc.response.status_code == 404
 
@@ -377,7 +381,7 @@ async def build_harness_run(
             trajectory_note=str(exc),
             error=str(exc),
             title=shorten_title(item.title),
-            session_id=item.session_id,
+            **harness_fields(item),
         )
     if status.status not in HARNESS_FINAL:
         return None
@@ -394,6 +398,7 @@ async def build_harness_run(
         trajectory_status, note = TrajectoryStatus.INVALID, str(exc)
     run_turns = turns(trajectory) if trajectory is not None else []
     ended = max((t.ended_at for t in run_turns if t.ended_at is not None), default=None)
+    started = item.session_started_at or item.created_at
     return await build_agent_run(
         deps.blob_store,
         deps.cost_map,
@@ -408,10 +413,10 @@ async def build_harness_run(
         answer=status.answer,
         output=status.output,
         error=status.error,
-        wall_ms=int((ended - item.created_at).total_seconds() * 1000) if ended else None,
+        wall_ms=int((ended - started).total_seconds() * 1000) if ended else None,
         title=shorten_title(item.title) or shorten_title(first_question(run_turns)),
         model=status.model,
-        session_id=item.session_id,
+        **harness_fields(item),
     )
 
 
@@ -423,8 +428,8 @@ def is_older_than_stored(item: RunListItem, session_times: dict[str, datetime]) 
 async def list_harness_window(
     deps: AppRunDeps, agent: AgentDefinition, client: HarnessClient, since: datetime, now: datetime
 ) -> tuple[list[RunListItem], datetime] | str:
-    async def eval_runs(run_ids: list[str]) -> set[str]:
-        return await deps.store.eval_run_ids(agent.id, run_ids)
+    async def eval_runs(items: list[RunListItem]) -> set[str]:
+        return await deps.store.eval_run_ids(agent.id, [item.run_id for item in items])
 
     # The harness lists newest first and a listing stops at MAX_HARNESS_SCAN
     # runs, so a window that reaches it is halved: its oldest runs were not
@@ -524,7 +529,7 @@ async def store_harness_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
                                     status=RunStatus.FAILED,
                                     started_at=item.created_at,
                                     title=item.title,
-                                    session_id=item.session_id,
+                                    item=item,
                                 )
                             )
                         if too_many:

@@ -265,6 +265,7 @@ def run_row(run: runs_api.BrowserRun) -> RunRow:
         id=run.run_id,
         title=run.title,
         created_at=run.created_at,
+        session_started_at=run.session_started_at,
         user_id=run.user_id,
         org_id=run.org_id,
         source=run.source,
@@ -495,6 +496,8 @@ def register(mcp: FastMCP, state: State) -> None:
         agent: str,
         start_date: str | None = None,
         end_date: str | None = None,
+        session_start_date: str | None = None,
+        session_end_date: str | None = None,
         source: str = "all",
         query: str | None = None,
         user_id: str | None = None,
@@ -518,13 +521,17 @@ def register(mcp: FastMCP, state: State) -> None:
                 "List the window without them (up to 5000), then get_runs for the ids in batches",
             )
         check_page(limit, offset, FIND_RUNS_MAX if wanted else FIND_RUNS_LIST_MAX)
-        since, until = window(start_date, end_date, zone_of(timezone))
+        zone = zone_of(timezone)
+        since, until = window(start_date, end_date, zone)
+        session_since, session_until = window(session_start_date, session_end_date, zone)
         budget = deadline()
         record = await runs.agent(agent)
         filters = {
             "source": source,
             "since": since,
             "until": until,
+            "session_since": session_since,
+            "session_until": session_until,
             "query": query,
             "user_id": user_id,
             "org_id": org_id,
@@ -608,6 +615,8 @@ def register(mcp: FastMCP, state: State) -> None:
         agent: str,
         start_date: str | None = None,
         end_date: str | None = None,
+        session_start_date: str | None = None,
+        session_end_date: str | None = None,
         group_by: str | list[str] = "none",
         timezone: str = "UTC",
         source: str = "all",
@@ -627,12 +636,15 @@ def register(mcp: FastMCP, state: State) -> None:
             )
         zone = zone_of(timezone)
         since, until = window(start_date, end_date, zone)
+        session_since, session_until = window(session_start_date, session_end_date, zone)
         budget = deadline()
         record = await runs.agent(agent)
         filters = {
             "source": source,
             "since": since,
             "until": until,
+            "session_since": session_since,
+            "session_until": session_until,
             "query": query,
             "user_id": user_id,
             "org_id": org_id,

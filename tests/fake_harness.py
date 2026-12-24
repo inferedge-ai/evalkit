@@ -134,13 +134,17 @@ class FakeHarness:
                 {
                     "run_id": run_id,
                     "title": self.titles.get(run_id, f"run {run_id}"),
-                    "user_id": "dummy",
+                    "user_id": run.get("user_id", "dummy"),
                     "org_id": run.get("org_id", "dummy"),
                     "created_at": run.get("created_at", RUN_CREATED_AT).isoformat(),
                     "session_id": run.get("session_id"),
+                    "session_started_at": started.isoformat()
+                    if (started := run.get("session_started_at"))
+                    else None,
                 }
                 for run_id, run in self.runs.items()
                 if org_id is None or run.get("org_id", "dummy") == org_id
+                if user_id is None or run.get("user_id", "dummy") == user_id
                 if self.ignore_time_filter
                 or (
                     (since is None or run.get("created_at", RUN_CREATED_AT) >= since)

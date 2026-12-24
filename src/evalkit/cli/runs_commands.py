@@ -64,6 +64,8 @@ FILES_HELP = (
     "--path outputs/report.md"
 )
 
+SESSION_WINDOW = "Like --since/--until, on when the run's session started."
+
 LocalHarness = Callable[[AgentDefinition], HarnessClient]
 
 
@@ -195,14 +197,22 @@ async def _harness_rows(
     known: Callable[[list[str]], set[str]],
     since: datetime | None,
     until: datetime | None,
+    session_since: datetime | None,
+    session_until: datetime | None,
     wanted: int,
 ) -> tuple[list[RunListItem], int, str | None]:
-    async def exclude(run_ids: list[str]) -> set[str]:
-        return known(run_ids)
+    async def exclude(items: list[RunListItem]) -> set[str]:
+        return known([item.run_id for item in items])
 
     try:
         listed = await list_harness_runs(
-            harness, wanted=wanted, since=since, until=until, exclude=exclude
+            harness,
+            wanted=wanted,
+            since=since,
+            until=until,
+            session_since=session_since,
+            session_until=session_until,
+            exclude=exclude,
         )
     finally:
         await harness.aclose()
@@ -266,6 +276,8 @@ def _local_rows(
                     lambda run_ids: _known(client, agent, run_ids),
                     parse_when(filters["since"]),
                     parse_when(filters["until"]),
+                    parse_when(filters["session_since"]),
+                    parse_when(filters["session_until"]),
                     limit + offset,
                 )
             )
@@ -315,6 +327,8 @@ def register(
         source: str = typer.Option("all", "--source", help="app, eval or all."),
         since: str | None = typer.Option(None, "--since", help="ISO time, or 7d / 12h / 30m."),
         until: str | None = typer.Option(None, "--until", help="ISO time, or 7d / 12h / 30m."),
+        session_since: str | None = typer.Option(None, "--session-since", help=SESSION_WINDOW),
+        session_until: str | None = typer.Option(None, "--session-until", help=SESSION_WINDOW),
         limit: int = typer.Option(50, "--limit"),
         offset: int = typer.Option(0, "--offset"),
         as_json: bool = typer.Option(False, "--json", help="One JSON object per line."),
@@ -325,7 +339,7 @@ def register(
         """
         client = client_factory()
         definition = agent_definition(agent)
-        filters = _filters(source, parse_when(since), parse_when(until))
+        filters = _filters(source, since, until, session_since, session_until)
         note = None
         if driver(definition) is Driver.CLI:
             rows, total, note = _local_rows(
@@ -369,6 +383,8 @@ def register(
         source: str = typer.Option("all", "--source", help="app, eval or all."),
         since: str | None = typer.Option(None, "--since", help="ISO time, or 7d / 12h / 30m."),
         until: str | None = typer.Option(None, "--until", help="ISO time, or 7d / 12h / 30m."),
+        session_since: str | None = typer.Option(None, "--session-since", help=SESSION_WINDOW),
+        session_until: str | None = typer.Option(None, "--session-until", help=SESSION_WINDOW),
         limit: int | None = typer.Option(
             None,
             "--limit",
@@ -406,8 +422,7 @@ def register(
             raise ApiError("pass an agent, or --experiment ID")
         definition = agent_definition(agent)
         ref = definition.ref
-        start, end = parse_when(since), parse_when(until)
-        filters = _filters(source, start, end)
+        filters = _filters(source, since, until, session_since, session_until)
         wanted = limit if limit is not None else MAX_PULL
         target = out or DEFAULT_ROOT / ref / datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
         local = driver(definition) is Driver.CLI
@@ -502,8 +517,21 @@ def register(
         typer.echo(f"fetched {len(picked)} file(s) to {target}")
 
 
-def _filters(source: str, since: datetime | None, until: datetime | None) -> dict:
-    return {"source": source, "since": _iso(since), "until": _iso(until)}
+def _filters(
+    source: str,
+    since: str | None,
+    until: str | None,
+    session_since: str | None,
+    session_until: str | None,
+) -> dict:
+    now = datetime.now(UTC)
+    return {
+        "source": source,
+        "since": _iso(parse_when(since, now)),
+        "until": _iso(parse_when(until, now)),
+        "session_since": _iso(parse_when(session_since, now)),
+        "session_until": _iso(parse_when(session_until, now)),
+    }
 
 
 def _report(target: Path) -> None:

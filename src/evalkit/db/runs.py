@@ -1,8 +1,9 @@
+from collections.abc import Collection
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import ColumnElement, Select, delete, func, select, true
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -431,6 +432,10 @@ class AgentRunItem(BaseModel):
     started_at: datetime
     ended_at: datetime | None = None
     created_by: str | None
+    user_id: str | None
+    org_id: str | None
+    session_id: str | None
+    session_started_at: datetime | None
     experiment_id: int | None
     experiment_number: int | None
     case_id: str | None
@@ -463,6 +468,10 @@ def _item(row) -> AgentRunItem:
         started_at=run.started_at,
         ended_at=run.ended_at,
         created_by=username,
+        user_id=run.user_id,
+        org_id=run.org_id,
+        session_id=run.session_id,
+        session_started_at=run.session_started_at,
         experiment_id=exp_id,
         experiment_number=number,
         case_id=case_id,
@@ -477,24 +486,45 @@ async def list_agent_runs(
     query: str | None,
     limit: int,
     offset: int = 0,
-    created_by: str | None = None,
+    user_id: str | None = None,
+    org_id: str | None = None,
+    org_run_ids: Collection[str] = (),
     since: datetime | None = None,
     until: datetime | None = None,
+    session_since: datetime | None = None,
+    session_until: datetime | None = None,
     source: RunSource = "all",
+    without: Collection[str] = (),
 ) -> tuple[list[AgentRunItem], int]:
     stmt = _items_query().where(_match_agent(session, agent_id))
     if since is not None:
         stmt = stmt.where(models.AgentRun.started_at >= since)
     if until is not None:
         stmt = stmt.where(models.AgentRun.started_at < until)
+    session_start = func.coalesce(models.AgentRun.session_started_at, models.AgentRun.started_at)
+    if session_since is not None:
+        stmt = stmt.where(session_start >= session_since)
+    if session_until is not None:
+        stmt = stmt.where(session_start < session_until)
     if source == "eval":
         stmt = stmt.where(models.AgentRun.kind == RunKind.EVAL.value)
     elif source == "app":
         stmt = stmt.where(models.AgentRun.kind == RunKind.APP.value)
-    if created_by is not None:
-        stmt = stmt.where(
-            models.User.tenant_id == _tenant_of(session), models.User.username == created_by
+    if user_id is not None:
+        started_by_user = and_(
+            models.User.tenant_id == _tenant_of(session), models.User.username == user_id
         )
+        stmt = stmt.where(or_(models.AgentRun.user_id == user_id, started_by_user))
+    # An eval run is stored without an org; the harness knows it.
+    if org_id is not None:
+        stmt = stmt.where(
+            or_(
+                models.AgentRun.org_id == org_id,
+                models.AgentRun.harness_run_id.in_(org_run_ids),
+            )
+        )
+    if without:
+        stmt = stmt.where(models.AgentRun.harness_run_id.not_in(without))
     if query:
         stmt = stmt.where(
             models.AgentRun.title.ilike(f"%{query}%")
@@ -528,6 +558,23 @@ async def runs_by_harness_ids(
         )
     )
     return {item.harness_run_id: item for item in map(_item, rows.all())}
+
+
+async def app_runs_by_session(
+    session: AsyncSession, agent_id: int, session_ids: set[str]
+) -> dict[str, AgentRunItem]:
+    if not session_ids:
+        return {}
+    rows = await session.execute(
+        _items_query()
+        .where(
+            _match_agent(session, agent_id),
+            models.AgentRun.kind == RunKind.APP.value,
+            models.AgentRun.session_id.in_(session_ids),
+        )
+        .order_by(models.AgentRun.started_at)
+    )
+    return {item.session_id: item for item in map(_item, rows.all()) if item.session_id}
 
 
 async def trajectory_keys(

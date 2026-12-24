@@ -5,7 +5,12 @@
 ### Before you upgrade
 
 - **Server:** Run `evalkit db upgrade` before the server starts: migration
-  `0029` adds the `tracing_tokens` table.
+  `0029` adds the `tracing_tokens` table and `0030` adds `user_id`, `org_id`
+  and `session_started_at` to `agent_runs`.
+- **Harness API:** For a harness with several runs per session, `created_at` in
+  `GET /runs` must be the run's own creation time. One that sends the
+  session's instead has later runs missed. Send the session's as the new
+  optional `session_started_at`.
 - **CLI:** `evalkit tokens create --agent` is gone and `POST /api/tokens`
   answers 410. Mint a tracing token instead:
   `evalkit tokens create --workspace <workspace> --name <name>`. Agent tokens
@@ -24,6 +29,11 @@
 
 ### Features
 
+- **Runs:** `--session-since` and `--session-until` on `evalkit runs list` and
+  `runs pull` (`session_since`/`session_until` in the API,
+  `session_start_date`/`session_end_date` in the MCP tools `find_runs` and
+  `get_run_stats`) filter by when a run's session started. `--since` and
+  `--until` go by the session's newest run.
 - **Tracing:** Tracing tokens: one collector token per workspace, so one
   deployment exports spans for all its agents with one token. Each span
   names its agent with `evalkit.agent` (a bare name is an agent of the
@@ -82,6 +92,12 @@
 
 ### Fixes
 
+- **Server:** Fixed stored app runs losing the `user_id` and `org_id` their
+  harness lists. They are stored with the run, shown, and used by the user and
+  org filters, also while the harness is unreachable. Runs stored before this
+  show them when the harness still lists the run.
+- **Server:** Fixed a session being listed twice, once as stored and once from
+  the harness, when it had a newer run than the stored one.
 - **Server:** Fixed `evalkit serve` dropping evalkit's INFO logs, such as the
   app-run pass of its embedded worker: every CLI command set the root logger
   to WARNING and `serve` never raised it. The `evalkit` loggers now log at

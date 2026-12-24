@@ -56,6 +56,9 @@ async def build_agent_run(
     title: str | None = None,
     model: str | None = None,
     session_id: str | None = None,
+    session_started_at: datetime | None = None,
+    user_id: str | None = None,
+    org_id: str | None = None,
 ) -> AgentRunRecord:
     run_metrics = dict(metrics or {})
     key: str | None = None
@@ -81,4 +84,7 @@ async def build_agent_run(
         metrics=run_metrics,
         title=title,
         session_id=session_id,
+        session_started_at=session_started_at,
+        user_id=user_id,
+        org_id=org_id,
     )

@@ -20,15 +20,18 @@ Errors read "<code>: <detail>"."""
 _RUN_FILTER_ARGS = """\
   agent: Agent id, `name@workspace`, from `find_agents` (e.g. "support-bot@prod").
   start_date / end_date: YYYY-MM-DD (inclusive) or an ISO 8601 timestamp, on the run's
-    creation time.
+    creation time. A session with several runs (one per chat message) is one row, dated by
+    its newest.
+  session_start_date / session_end_date: The same, on the time the run's session started.
+    Combine the two pairs freely.
   source: "app" (sessions outside any experiment), "eval" (experiment runs) or "all" (default).
   query: Free text matched against the run title (opening question) or case id.
   user_id / org_id: The ids the agent's harness recorded; join them to an identity service
     for people and firms."""
 
 _RUN_ROW = """\
-    "id", "title", "created_at", "user_id", "org_id", "source": "app"|"eval", "status",
-    "experiment_id", "experiment_number", "case_id",
+    "id", "title", "created_at", "session_started_at"?, "user_id", "org_id",
+    "source": "app"|"eval", "status", "experiment_id", "experiment_number", "case_id",
     "metrics"?: {"started_at", "ended_at", "duration_seconds" (sum of turns), "wall_seconds",
       "turns", "failed_turns", "failures" (steps marked `extra.is_error`: one per failed
       message; a message that failed before reaching the trajectory has no turn of its own, so

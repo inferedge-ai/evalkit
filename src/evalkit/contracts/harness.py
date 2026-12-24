@@ -256,7 +256,17 @@ class RunListItem(HarnessModel):
     org_id: str | None = Field(
         default=None, description="Optional filter value; fixed dummy if no multi-tenancy."
     )
-    created_at: datetime | None = Field(default=None, description="Run creation time.")
+    created_at: datetime | None = Field(
+        default=None,
+        description="When this run was created, which the listing is ordered by. For a harness "
+        "with several runs per session, the run's own time, never the session's: evalkit finds "
+        "a session's newer runs by it.",
+    )
+    session_started_at: datetime | None = Field(
+        default=None,
+        description="When the run's session started, for a harness that keeps several of its own "
+        "runs per session. Without it evalkit takes `created_at`.",
+    )
     session_id: str | None = Field(
         default=None,
         description="The session this run belongs to, for a harness that keeps several of its "

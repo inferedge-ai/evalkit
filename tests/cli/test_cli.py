@@ -482,6 +482,22 @@ def test_runs_list_json_rows(env, tmp_path):
     assert "2 of " in result.stderr
 
 
+def test_runs_list_and_pull_by_session_start(env, tmp_path):
+    _run_experiment()
+    listing = ["runs", "list", "fake@canonical", "--source", "eval", "--json"]
+    recent = runner.invoke(cli_app, [*listing, "--session-since", "1h"])
+    before = runner.invoke(cli_app, [*listing, "--session-until", "1h"])
+    assert recent.exit_code == 0 and before.exit_code == 0, recent.output + before.output
+    assert recent.stdout.splitlines() and not before.stdout.splitlines()
+    out = tmp_path / "pulled"
+    pull = ["runs", "pull", "fake@canonical", "--source", "eval", "--out", str(out)]
+    pulled = runner.invoke(cli_app, [*pull, "--session-until", "2026-01-01"])
+    assert pulled.exit_code == 0, pulled.output
+    index = json.loads((out / "index.json").read_text())
+    assert index["runs"] == []
+    assert index["filters"]["session_until"] == "2026-01-01T00:00:00+00:00"
+
+
 def test_runs_files_lists_a_run_of_an_experiment_pull(env, tmp_path):
     exp_id = _run_experiment()
     out = tmp_path / "pulled"
