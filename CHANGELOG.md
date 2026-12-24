@@ -83,7 +83,8 @@
   noted in `metrics.conversation.notes` without failing it. Each turn stops at
   `run_timeout_seconds` and the whole conversation at the agent's new
   `conversation_timeout_seconds` setting (default 3600, at least 1), set
-  with `evalkit agents create|edit --conversation-timeout`.
+  with `evalkit agents create|edit --conversation-timeout` or in the web UI's
+  agent form.
 - **CLI:** `evalkit harness check` sends two user turns in one session to a
   harness that declares `accepts.conversation`, and reports a `conversation`
   row: it fails when the session id is missing or changes, a run id is reused

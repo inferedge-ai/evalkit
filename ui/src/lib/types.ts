@@ -68,6 +68,7 @@ export interface AgentSettings {
   max_concurrent_runs: number;
   trajectory_wait_seconds: number;
   run_timeout_seconds: number;
+  conversation_timeout_seconds: number;
   poll_interval_seconds: number;
   stop_grace_seconds: number;
   provides: Record<string, boolean> | null;

@@ -10,6 +10,7 @@ const settings: AgentSettings = {
   max_concurrent_runs: 4,
   trajectory_wait_seconds: 60,
   run_timeout_seconds: 840,
+  conversation_timeout_seconds: 3600,
   poll_interval_seconds: 5,
   stop_grace_seconds: 120,
   provides: null,
