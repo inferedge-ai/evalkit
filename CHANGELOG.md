@@ -106,7 +106,9 @@
   and scored, with the judge's reason in `metrics.conversation.reason` and
   its usage in `metrics.conversation.stop_judge`. A failed judge call makes
   the run `invalid` with "stop judge failed: …" and `ended_by`
-  `stop_judge_error`.
+  `stop_judge_error`. The stop judge reads the earlier conversation like the
+  simulated user does, and the message and reply it checks in full up to
+  50,000 characters each; `metrics.conversation.notes` says when it was cut.
   These cases need a judge, a local or SDK run of one needs a judge you
   bring, and a dry run skips them. `gauge_conversation_judge_cost_usd` adds
   the stop judge's cost to the simulated user's.

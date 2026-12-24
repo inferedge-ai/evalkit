@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Sequence
-from html import escape
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.conversation.simulated import SimulatorSetup, clip, render_conversation
+from evalkit.core.conversation.simulated import (
+    SimulatorSetup,
+    clip,
+    cut_note,
+    render_conversation,
+    shorten,
+)
 from evalkit.core.conversation.transport import Message
 from evalkit.core.costmap import cost_usd, resolve_rates
 from evalkit.core.judge import JudgeFailed, JudgeUsage, call_judge
@@ -38,7 +43,7 @@ says.
 Answer with JSON only, reason first: {"reason": ..., "goal_met": ..., "stuck": ...}. `reason` \
 says in one sentence what in <last_reply> decided it."""
 
-LAST_CHARS = 4000
+LAST_CHARS = 50_000
 
 PROMPT_SHA = hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()[:12]
 
@@ -103,17 +108,18 @@ def turn_prompt(spec: ConversationSpec, turn: int, messages: Sequence[Message]) 
         [
             *blocks,
             f"<conversation>\n{render_conversation(earlier).text}\n</conversation>",
-            f"<last_message>{_last(message.content)}</last_message>",
-            f"<last_reply>{_last(reply.content)}</last_reply>",
+            f"<last_message>{shorten(message.content, LAST_CHARS)}</last_message>",
+            f"<last_reply>{shorten(reply.content, LAST_CHARS)}</last_reply>",
         ]
     )
 
 
-def _last(text: str) -> str:
-    escaped = escape(text, quote=False)
-    if len(escaped) <= LAST_CHARS:
-        return escaped
-    return f"{escaped[: LAST_CHARS // 2]} [cut] {escaped[-LAST_CHARS // 2 :]}"
+def shown_in_full(messages: Sequence[Message]) -> bool:
+    *earlier, message, reply = messages
+    last_cut = any(
+        shorten(m.content, LAST_CHARS) != shorten(m.content, None) for m in (message, reply)
+    )
+    return not last_cut and not render_conversation(earlier).cut
 
 
 class StopJudge:
@@ -131,11 +137,14 @@ class StopJudge:
         self._session_id = session_id
         self._usage = JudgeUsage()
         self._calls = 0
+        self.notes: list[str] = []
 
     async def check(self, turn: int, messages: Sequence[Message]) -> StopVerdict | None:
         ask_goal, ask_stuck = asked(self._spec, turn)
         if not ask_goal and not ask_stuck:
             return None
+        if not self.notes and not shown_in_full(messages):
+            self.notes.append(cut_note("stop judge", f"turn {turn}"))
         found = await self._call(turn_prompt(self._spec, turn, messages))
         if found.goal_met and ask_goal:
             return StopVerdict(kind="goal_met", reason=found.reason)

@@ -3,7 +3,7 @@ import pytest
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import RunStatus
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.conversation import stop_judge
+from evalkit.core.conversation import simulated, stop_judge
 from evalkit.core.conversation.loop import drive_conversation
 from evalkit.core.conversation.players import ScriptedPlayer
 from evalkit.core.conversation.record import ConversationState
@@ -240,13 +240,48 @@ def test_prompt_keeps_the_last_message_when_the_reply_is_long():
         Message(role="user", content="first"),
         Message(role="assistant", content="old"),
         Message(role="user", content="find order 123"),
-        Message(role="assistant", content="x" * 20_000 + " the end"),
+        Message(role="assistant", content="x" * 120_000 + " the end"),
     )
     prompt = turn_prompt(scripted(stop_on_stuck=True), 2, messages)
     assert "<last_message>find order 123</last_message>" in prompt
     assert "<user>first</user>" in prompt
     assert "[cut]" in prompt and prompt.endswith(" the end</last_reply>")
-    assert len(prompt) < 10_000
+    assert len(prompt) < 60_000
+
+
+def test_prompt_shows_a_normal_conversation_and_reply_in_full():
+    old = "a" * 4_000 + " the order number is 123 " + "b" * 4_000
+    reply = "c" * 4_000 + " the refund is confirmed " + "d" * 4_000
+    messages = (
+        Message(role="user", content="first"),
+        Message(role="assistant", content=old),
+        Message(role="user", content="refund it"),
+        Message(role="assistant", content=reply),
+    )
+    prompt = turn_prompt(scripted(stop_on_stuck=True), 2, messages)
+    assert f"<assistant>{old}</assistant>" in prompt
+    assert f"<last_reply>{reply}</last_reply>" in prompt
+    assert "[cut]" not in prompt
+
+
+@pytest.mark.parametrize("limit", ["earlier", "last"])
+async def test_a_conversation_the_judge_did_not_see_in_full_is_noted_once(
+    judge, monkeypatch, limit
+):
+    module, name = (
+        (simulated, "CONVERSATION_CHARS") if limit == "earlier" else (stop_judge, "LAST_CHARS")
+    )
+    monkeypatch.setattr(module, name, 40)
+    judge(check(), check(), check())
+    checker = stop(scripted(stop_on_stuck=True))
+    long = Message(role="assistant", content="x" * 100)
+    await checker.check(1, PAIR)
+    assert checker.notes == []
+    await checker.check(2, (PAIR[0], long, PAIR[0], long))
+    await checker.check(3, (PAIR[0], long, PAIR[0], long, PAIR[0], long))
+    assert checker.notes == [
+        "the conversation was too long to show the stop judge in full from turn 2 on"
+    ]
 
 
 def test_prompt_escapes_a_reply_that_fakes_a_turn():

@@ -351,6 +351,7 @@ async def test_a_stuck_agent_ends_the_sdk_conversation_and_records_the_stop_judg
         ]
 
     monkeypatch.setattr(stop_judge, "call_judge", fake)
+    monkeypatch.setattr(stop_judge, "LAST_CHARS", 1)
     setup = SimulatorSetup(
         judge=JudgeSettings(base_url="http://judge.test/v1", model="m"),
         api_key="k",
@@ -374,6 +375,9 @@ async def test_a_stuck_agent_ends_the_sdk_conversation_and_records_the_stop_judg
     assert conversation is not None
     assert (conversation["ended_by"], conversation["turns"]) == ("agent_stuck", 1)
     assert conversation["reason"] == "it ignored the order number"
+    assert conversation["notes"] == [
+        "the conversation was too long to show the stop judge in full from turn 1 on"
+    ]
     assert conversation["simulator"] is None
     assert conversation["stop_judge"]["calls"] == 1
     assert conversation["stop_judge"]["cost_usd"] == pytest.approx(0.01)

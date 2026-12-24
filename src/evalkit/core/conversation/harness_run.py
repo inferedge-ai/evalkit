@@ -72,7 +72,7 @@ async def converse_on_harness(
         ended_by="timeout" if transport.timed_out else result.ended_by,
         session_id=transport.session_id,
         reason=result.reason,
-        notes=[*transport.notes, *player.notes],
+        notes=[*transport.notes, *player.notes, *(checker.notes if checker else [])],
         simulator=player.record(costs) or None,
         stop_judge=checker.record(costs) if checker else None,
     )

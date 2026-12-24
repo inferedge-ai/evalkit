@@ -89,7 +89,7 @@ async def converse(
         ended_by=result.ended_by,
         session_id=outcome.session_id,
         reason=result.reason,
-        notes=player.notes,
+        notes=[*player.notes, *(checker.notes if checker else [])],
         simulator=player.record(costs) or None,
         stop_judge=checker.record(costs) if checker else None,
     )
