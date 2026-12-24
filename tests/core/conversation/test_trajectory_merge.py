@@ -395,3 +395,64 @@ def test_align_ignores_an_agent_s_own_user_message_with_the_same_text():
         ]
     )
     assert turns_of(align_turns(read, NAMED[:2])) == [["hi", "r1", "more", "r1b"], ["more", "r2"]]
+
+
+def timed(steps):
+    read = session([("agent", message, at(start)) for message, start, _ in steps])
+    ended = [
+        step.model_copy(update={"extra": {"ended_at": at(end)}})
+        for step, (_, _, end) in zip(read.steps, steps, strict=True)
+    ]
+    return read.model_copy(update={"steps": ended})
+
+
+RECEIVED = [
+    mark.model_copy(update={"finished": T0 + timedelta(seconds=seconds)})
+    for mark, seconds in zip(ANSWERED, [8, 18, 28], strict=True)
+]
+
+
+@pytest.mark.parametrize("skew", [-3600, -8, -1, 0, 3, 3600])
+def test_align_corrects_the_agent_s_clock_by_when_its_replies_arrived(skew):
+    steps = [
+        ("r1", 0.5, 7.9),
+        ("saved notes", 8.2, 9),
+        ("look up", 10.2, 14),
+        ("r2", 14, 17.8),
+        ("r3", 20.3, 27.7),
+    ]
+    read = timed([(message, start + skew, end + skew) for message, start, end in steps])
+    aligned = align_turns(read, RECEIVED)
+    assert turns_of(aligned) == [
+        ["hi", "r1", "saved notes"],
+        ["more", "look up", "r2"],
+        ["bye", "r3"],
+    ]
+    assert [s.timestamp for s in aligned.steps if s.source == "agent"] == [
+        s.timestamp for s in read.steps
+    ]
+
+
+def test_align_keeps_a_right_clock_when_replies_are_sent_long_after_they_are_written():
+    read = timed([("r1", 1, 3), ("saved notes", 6, 7), ("r2", 11, 13), ("r3", 21, 23)])
+    assert turns_of(align_turns(read, RECEIVED)) == [
+        ["hi", "r1", "saved notes"],
+        ["more", "r2"],
+        ["bye", "r3"],
+    ]
+
+
+def test_align_keeps_a_right_clock_when_replies_arrive_before_their_span_ends():
+    read = timed([("r1", 0.1, 8.5), ("look up", 10.1, 12), ("r2", 12, 18.5), ("r3", 20.1, 28.5)])
+    assert turns_of(align_turns(read, RECEIVED)) == [
+        ["hi", "r1"],
+        ["more", "look up", "r2"],
+        ["bye", "r3"],
+    ]
+
+
+def test_align_ignores_a_bad_end_time():
+    read = timed([("r1", 1, 3), ("r2", 11, 13), ("r3", 21, 23)])
+    first = read.steps[0].model_copy(update={"extra": {"ended_at": "not a time"}})
+    read = read.model_copy(update={"steps": [first, *read.steps[1:]]})
+    assert turns_of(align_turns(read, RECEIVED)) == [["hi", "r1"], ["more", "r2"], ["bye", "r3"]]

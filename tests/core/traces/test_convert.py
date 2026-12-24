@@ -164,6 +164,22 @@ def test_span_without_end_time_is_noted():
     assert doc.extra["incomplete_spans"] == 1 and doc.extra["mapping_version"] == 3
 
 
+def test_an_agent_step_holds_when_its_model_call_ended_unless_it_never_did():
+    never = llm("l2", parent="root", at=3).model_copy(update={"ended_at": None})
+    spans = [span("root", "agent"), llm("l1", parent="root", at=1), never]
+    doc = to_atif(
+        spans,
+        CFG,
+        agent_name="a",
+        session_id=None,
+        mapping_version=None,
+        incomplete_ended_at=T0 + timedelta(seconds=30),
+    )
+    first, second = (step.model_dump() for step in doc.steps)
+    assert first["extra"] == {"ended_at": (T0 + timedelta(seconds=2)).isoformat()}
+    assert "extra" not in second
+
+
 def test_multiple_traces_get_a_synthetic_root():
     a = EsfSpan(
         span_id="a",

@@ -50,8 +50,10 @@
   `RunResult(ended=True)` ends the conversation, and the run stores it under
   `metrics.conversation`. A trajectory read from the session's spans waits for
   the last turn's spans, and is split into turns by the user messages and
-  the agent's replies it holds, then by time, so an agent whose clock is off
-  keeps its steps in the right turn. `run_experiment` raises `TypeError` when a
+  the agent's replies it holds, then by time. When the timestamps show that the
+  agent's clock is off, it is corrected by when each reply was written and
+  received. An agent step read from spans holds when its model call ended, in
+  `extra.ended_at`. `run_experiment` raises `TypeError` when a
   dataset has conversation cases and the task has no `messages` parameter.
   Agents driven through the Harness API skip conversation cases for now:
   `evalkit run` prints a "skipped N conversation case(s)" line, and

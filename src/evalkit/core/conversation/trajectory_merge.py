@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from pydantic import BaseModel, ConfigDict
 
@@ -23,6 +23,7 @@ class TurnMark(BaseModel):
     started: datetime
     user: str
     answer: str | None = None
+    finished: datetime | None = None
 
 
 class TurnTrajectory(BaseModel):
@@ -80,11 +81,18 @@ def align_turns(trajectory: Trajectory, marks: Sequence[TurnMark]) -> Trajectory
 
 def _windows(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[list[Step]]:
     starts = [_to_millisecond(mark.started) for mark in marks]
-    bounds = _turn_bounds(steps, marks)
+    bounds = _user_bounds(steps, marks)
+    replies = {
+        turn: at
+        for turn, at in _reply_positions(steps, marks).items()
+        if bounds[at][0] <= turn <= bounds[at][1]
+    }
+    lag = _clock_lag(steps, marks, replies)
+    stamps = [stamp + lag if (stamp := _stamp(step.timestamp)) else None for step in steps]
+    bounds = _bounds_from_replies(stamps, starts, replies, bounds)
     owner = len(starts) - 1
     owners: list[int] = []
-    for step, (low, high) in zip(reversed(steps), reversed(bounds), strict=True):
-        stamp = _stamp(step.timestamp)
+    for stamp, (low, high) in zip(reversed(stamps), reversed(bounds), strict=True):
         if stamp is not None:
             owner = _turn_at(stamp, starts)
         owners.append(min(max(owner, low), high))
@@ -98,8 +106,8 @@ def _turn_at(stamp: datetime, starts: Sequence[datetime]) -> int:
     return max((i for i, start in enumerate(starts) if start <= stamp), default=0)
 
 
-def _turn_bounds(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[tuple[int, int]]:
-    """The first and last turn each step can belong to, from the messages found in order.
+def _user_bounds(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[tuple[int, int]]:
+    """The first and last turn each step can belong to, from the user messages found in order.
     The agent's clock may differ from the SDK's, so timestamps only decide between these."""
     found = _user_positions(steps, marks)
     bounds: list[tuple[int, int]] = []
@@ -107,23 +115,52 @@ def _turn_bounds(steps: Sequence[Step], marks: Sequence[TurnMark]) -> list[tuple
         low = max((turn for turn, at in found.items() if at <= k), default=0)
         high = min((turn - 1 for turn, at in found.items() if at > k), default=len(marks) - 1)
         bounds.append((low, high))
-    return _bounds_from_replies(steps, marks, bounds)
+    return bounds
+
+
+def _clock_lag(
+    steps: Sequence[Step], marks: Sequence[TurnMark], replies: dict[int, int]
+) -> timedelta:
+    """How far the agent's clock is behind the SDK's. A reply is written before the SDK gets
+    it, so the smallest gap between the two is the lag plus the quickest delivery. An agent
+    may also be slow to send its replies, so the gap counts only when the timestamps cannot
+    be right: a step before the conversation, or a reply outside its own turn."""
+    zero = timedelta(0)
+    late: list[timedelta] = []
+    early: list[timedelta] = []
+    for turn, at in replies.items():
+        begun, ended = _stamp(steps[at].timestamp), _ended(steps[at])
+        finished = marks[turn].finished
+        if begun is None or ended is None or finished is None:
+            continue
+        late.append(finished - ended)
+        early.append(_to_millisecond(marks[turn].started) - begun)
+    if not late:
+        return zero
+    first = next((stamp for step in steps if (stamp := _stamp(step.timestamp))), None)
+    before = first is not None and first < _to_millisecond(marks[0].started)
+    if min(late) >= zero and max(early) <= zero and not before:
+        return zero
+    return max(min(late), max(early))
+
+
+def _ended(step: Step) -> datetime | None:
+    extra = (step.model_extra or {}).get("extra")
+    ended = extra.get("ended_at") if isinstance(extra, dict) else None
+    return _stamp(ended) if isinstance(ended, str) else None
 
 
 def _bounds_from_replies(
-    steps: Sequence[Step], marks: Sequence[TurnMark], bounds: Sequence[tuple[int, int]]
+    stamps: Sequence[datetime | None],
+    starts: Sequence[datetime],
+    found: dict[int, int],
+    bounds: Sequence[tuple[int, int]],
 ) -> list[tuple[int, int]]:
     """An agent may go on working after its reply, so a reply ends its turn only when the
     timestamps are known to be wrong: some reply is stamped outside its own turn."""
-    found = {
-        turn: at
-        for turn, at in _reply_positions(steps, marks).items()
-        if bounds[at][0] <= turn <= bounds[at][1]
-    }
-    starts = [_to_millisecond(mark.started) for mark in marks]
-    stamps = {turn: _stamp(steps[at].timestamp) for turn, at in found.items()}
     clock_off = any(
-        stamp is not None and _turn_at(stamp, starts) != turn for turn, stamp in stamps.items()
+        (stamp := stamps[at]) is not None and _turn_at(stamp, starts) != turn
+        for turn, at in found.items()
     )
     narrowed: list[tuple[int, int]] = []
     for k, (low, high) in enumerate(bounds):

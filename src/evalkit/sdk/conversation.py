@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from evalkit.contracts.atif import Trajectory, TrajectoryValidationError, validate_trajectory
 from evalkit.contracts.conversation import ConversationSpec
@@ -59,7 +59,13 @@ async def converse(
     users = [m.content for m in result.messages if m.role == "user"][len(spec.history) // 2 :]
     outcome = _combined(result, turns, session=session, started=started)
     outcome.turn_marks = [
-        TurnMark(started=turn.started, user=user, answer=turn.answer)
+        TurnMark(
+            started=turn.started,
+            user=user,
+            answer=turn.answer,
+            # wall_ms is rounded down, and a reply cannot arrive before it was written
+            finished=turn.started + timedelta(milliseconds=turn.wall_ms + 1),
+        )
         for turn, user in zip(turns, users, strict=False)
     ]
     record = conversation_record(
