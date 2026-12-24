@@ -220,6 +220,8 @@ async def check_harness(
 async def _check_conversation(client: HarnessClient, caps: Capabilities, probe: dict) -> dict:
     if not caps.accepts.conversation:
         return _entry("skipped", "accepts.conversation=false")
+    if not caps.provides.trajectory:
+        return _entry("fail", "accepts.conversation=true but provides.trajectory=false")
     try:
         return await _two_turns(client, caps, probe)
     except ConversationCheckFailed as exc:
@@ -265,9 +267,7 @@ async def _two_turns(client: HarnessClient, caps: Capabilities, probe: dict) -> 
     warnings: list[str] = []
     if second_status.model != first_status.model:
         warnings.append(f"model changed from {first_status.model} to {second_status.model}")
-    if caps.provides.session_trajectory and not caps.provides.trajectory:
-        warnings.append("provides.session_trajectory=true but provides.trajectory=false")
-    elif caps.provides.session_trajectory:
+    if caps.provides.session_trajectory:
         trajectory = await client.trajectory(second.run_id)
         user_steps = sum(1 for step in trajectory.steps if step.source == "user")
         if user_steps < 2:

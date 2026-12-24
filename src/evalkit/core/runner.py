@@ -61,6 +61,8 @@ from evalkit.core.capabilities import (
 )
 from evalkit.core.conversation.harness_run import converse_on_harness
 from evalkit.core.conversation.simulated import SimulatorSetup
+from evalkit.core.conversation.stored_turns import stored_marks
+from evalkit.core.conversation.trajectory_merge import align_turns
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.custom_eval import EvalError, score_with_custom_evaluator
 from evalkit.core.errors import error_text
@@ -83,6 +85,7 @@ from evalkit.core.scoring import (
     build_context,
     evaluation_rows,
     run_gauges,
+    stored_trajectory_doc,
 )
 from evalkit.core.server_evaluators import (
     NEEDS_SERVER_JUDGE,
@@ -600,8 +603,9 @@ class DroppedCases:
         if self.conversations:
             lines.append(
                 f"skipped {len(self.conversations)} conversation case(s); this agent cannot "
-                "hold a conversation: its harness must declare accepts.conversation and serve "
-                f"its own trajectories: {', '.join(self.conversations)}"
+                "hold a conversation: it must declare provides.trajectory, and a harness must "
+                "also declare accepts.conversation and serve its own trajectories: "
+                f"{', '.join(self.conversations)}"
             )
         if self.golden:
             lines.append(
@@ -1261,6 +1265,12 @@ async def _refetch(
         if doc is None:
             return
         trajectory = validate_trajectory(doc)
+        if run.conversation is not None:
+            stored, _ = await stored_trajectory_doc(deps.blob_store, agent.id, run.agent_run)
+            marks = stored_marks(run.conversation, stored, run.agent_run)
+            if marks is None:
+                return
+            trajectory = align_turns(trajectory, marks)
         trajectory.extra = {
             **(trajectory.extra or {}),
             "trajectory_status": status,

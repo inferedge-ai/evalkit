@@ -17,7 +17,7 @@ from evalkit.core.conversation.trajectory_merge import (
     check_session_trajectory,
     merge_turns,
 )
-from evalkit.core.conversation.transport import TurnReply, TurnRequest
+from evalkit.core.conversation.transport import TurnReply, TurnRequest, reply_text
 from evalkit.core.conversation.users import player_for
 from evalkit.sdk.outcome import Outcome
 
@@ -75,7 +75,7 @@ async def converse(
         TurnMark(
             started=turn.started,
             user=user,
-            answer=turn.answer,
+            answer=reply_text(turn.answer, turn.output),
             # wall_ms is rounded down, and a reply cannot arrive before it was written
             finished=turn.started + timedelta(milliseconds=turn.wall_ms + 1),
         )
@@ -136,44 +136,52 @@ def _combined(
         return outcome
     outcome.session_id = sessions[0] if sessions else session
     if session_trajectory:
-        pushed = next((t.trajectory for t in reversed(turns) if t.trajectory), None)
-        outcome.trajectory, outcome.trajectory_note = _aligned(pushed, turns, marks)
-    elif turns and all(t.trajectory is not None for t in turns):
-        outcome.trajectory = _merged(result, turns, outcome.session_id)
+        outcome.trajectory, outcome.trajectory_note = _aligned(turns, marks)
+    elif any(t.trajectory is not None for t in turns):
+        outcome.trajectory, outcome.trajectory_note = _merged(result, turns, outcome.session_id)
+        outcome.trajectory_lacks_turns = any(t.trajectory is None for t in turns)
     return outcome
 
 
-def _aligned(
-    pushed: dict | None, turns: Sequence[Outcome], marks: Sequence[TurnMark]
-) -> tuple[dict | None, str | None]:
-    if pushed is None:
+def _aligned(turns: Sequence[Outcome], marks: Sequence[TurnMark]) -> tuple[dict | None, str | None]:
+    pushes = [(n, turn.trajectory) for n, turn in enumerate(turns, 1) if turn.trajectory]
+    if not pushes:
         return None, None
+    covered, pushed = pushes[-1]
     try:
         trajectory = validate_trajectory(pushed)
     except TrajectoryValidationError:
         return pushed, None
     completed = sum(1 for turn in turns if turn.status == RunStatus.COMPLETED)
-    aligned = align_turns(trajectory, marks)
-    note = check_session_trajectory(trajectory, completed)
+    aligned = align_turns(trajectory, marks, covered=covered)
+    note = check_session_trajectory(trajectory, aligned, completed)
     return aligned.model_dump(mode="json", exclude_none=True), note
 
 
-def _merged(result: ConversationOutcome, turns: Sequence[Outcome], session_id: str) -> dict:
+def _merged(
+    result: ConversationOutcome, turns: Sequence[Outcome], session_id: str
+) -> tuple[dict, str | None]:
     users = [m.content for m in result.messages if m.role == "user"][-len(turns) :]
-    parsed: list[Trajectory] = []
+    parsed: list[Trajectory | None] = []
     for turn in turns:
-        assert turn.trajectory is not None
+        if turn.trajectory is None:
+            parsed.append(None)
+            continue
         try:
             parsed.append(validate_trajectory(turn.trajectory))
         except TrajectoryValidationError:
-            return turn.trajectory
-    merged, _, _ = merge_turns(
+            return turn.trajectory, None
+    merged, _, note = merge_turns(
         [
             TurnTrajectory(
-                turn=n, run_id=t.span_id, user=user, answer=t.answer, trajectory=trajectory
+                turn=n,
+                run_id=t.span_id,
+                user=user,
+                answer=reply_text(t.answer, t.output),
+                trajectory=trajectory,
             )
             for n, (t, user, trajectory) in enumerate(zip(turns, users, parsed, strict=True), 1)
         ],
         session_id,
     )
-    return merged.model_dump(mode="json", exclude_none=True)
+    return merged.model_dump(mode="json", exclude_none=True), note

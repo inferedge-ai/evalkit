@@ -182,8 +182,7 @@ export interface ConversationRecord {
   ended_by: string;
   reason?: string | null;
   mode: UserMode;
-  history_len?: number;
-  messages: { role: "user" | "assistant"; content: string }[];
+  user_messages: string[];
   truncated?: boolean;
 }
 

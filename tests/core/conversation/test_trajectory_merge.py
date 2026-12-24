@@ -1,3 +1,4 @@
+import tracemalloc
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -9,7 +10,9 @@ from evalkit.core.conversation.trajectory_merge import (
     TurnTrajectory,
     align_turns,
     check_session_trajectory,
+    from_messages,
     merge_turns,
+    messages_only,
 )
 
 
@@ -231,9 +234,19 @@ def test_align_keeps_the_read_extra():
     assert [(s.source, s.message) for s in aligned.steps] == [("user", "hi"), ("agent", "a1")]
 
 
-def test_align_leaves_a_trajectory_without_timestamps_alone():
-    read = session([("agent", "a1", None), ("agent", "a2", None)])
-    assert align_turns(read, MARKS) == read
+def test_align_places_nothing_when_no_message_can_be_found():
+    aligned = align_turns(session([("agent", "x", None), ("agent", "y", None)]), SAID)
+    assert [(s.source, s.message) for s in aligned.steps] == [
+        ("user", "hi"),
+        ("agent", "a1"),
+        ("user", "more"),
+        ("agent", "a2"),
+        ("agent", "x"),
+        ("agent", "y"),
+    ]
+    assert placed(aligned) == ([1, 3], [5, 6])
+    assert aligned.extra["conversation_missing_turns"] == [1, 2]
+    assert not messages_only(aligned)
 
 
 SAID = [
@@ -284,7 +297,9 @@ def test_align_without_timestamps_counts_user_steps_the_agent_reworded():
 def test_align_without_timestamps_does_not_guess_from_a_wrong_count():
     marks = [mark.model_copy(update={"answer": None}) for mark in SAID]
     read = untimed(("user", "Q: hi"), ("user", "note"), ("agent", "x"), ("user", "Q: more"))
-    assert align_turns(read, marks) == read
+    aligned = align_turns(read, marks)
+    assert [s.message for s in aligned.steps] == ["hi", "more", "Q: hi", "note", "x", "Q: more"]
+    assert placed(aligned) == ([1, 2], [3, 4, 5, 6])
 
 
 def test_align_leaves_earlier_messages_of_the_session_before_the_first_turn():
@@ -308,6 +323,14 @@ def test_align_marks_a_turn_with_no_steps_as_missing_and_keeps_its_reply():
         ("agent", "a2"),
     ]
     assert aligned.extra["conversation_missing_turns"] == [2]
+
+
+def test_align_marks_turns_without_steps_as_missing_when_a_step_has_no_turn():
+    marks = [*MARKS[:2], TurnMark(started=T0 + timedelta(seconds=20), user="end", answer="a3")]
+    read = session([("agent", "unsure", None), ("agent", "a3", at(21))])
+    aligned = align_turns(read, marks)
+    assert aligned.extra["conversation_unassigned_step_ids"] == [5]
+    assert aligned.extra["conversation_missing_turns"] == [1, 2]
 
 
 def test_align_treats_a_bad_timestamp_as_none():
@@ -467,7 +490,11 @@ def test_align_matches_the_same_reply_in_several_turns_only_when_each_is_there()
 
 def test_align_uses_timestamps_when_the_reply_was_reworded():
     read = session([("agent", "draft", at(1)), ("agent", "r2", at(11)), ("agent", "r3", at(21))])
-    assert turns_of(align_turns(read, ANSWERED)) == [["hi", "draft"], ["more", "r2"], ["bye", "r3"]]
+    assert turns_of(align_turns(read, ANSWERED)) == [
+        ["hi", "draft", "r1"],
+        ["more", "r2"],
+        ["bye", "r3"],
+    ]
 
 
 def test_align_matches_repeated_user_messages_in_order():
@@ -675,9 +702,18 @@ def test_a_missing_turn_is_filled_and_marked_partial():
 
 def test_session_trajectory_with_fewer_user_steps_than_turns_gets_a_note():
     whole = traj([("user", "a"), ("agent", "x"), ("user", "b"), ("agent", "y")])
-    assert check_session_trajectory(whole, 2) is None
-    assert check_session_trajectory(whole, 3) == (
+    assert check_session_trajectory(whole, align_turns(whole, SAID), 2) is None
+    assert check_session_trajectory(whole, align_turns(whole, SAID), 3) == (
         "the session trajectory holds 2 user messages for 3 turns"
+    )
+
+
+def test_session_trajectory_without_a_turn_s_reply_gets_a_note():
+    compacted = traj([("user", "summary"), ("user", "hi"), ("agent", "a1")])
+    aligned = align_turns(compacted, SAID)
+    assert check_session_trajectory(compacted, aligned, 1) is None
+    assert check_session_trajectory(compacted, aligned, 2) == (
+        "the session trajectory has no agent step for turn 2"
     )
 
 
@@ -699,3 +735,48 @@ def test_a_renamed_subagent_id_never_takes_a_real_one():
         "sub-1",
         "sub-1-turn2",
     ]
+
+
+def test_a_conversation_without_a_trajectory_keeps_its_messages():
+    document = from_messages(SAID, "s1")
+    assert [(s.source, s.message) for s in document.steps] == [
+        ("user", "hi"),
+        ("agent", "a1"),
+        ("user", "more"),
+        ("agent", "a2"),
+    ]
+    assert document.session_id == "s1"
+    assert document.extra["conversation_missing_turns"] == [1, 2]
+    assert messages_only(document)
+    assert not messages_only(align_turns(untimed(("user", "hi"), ("agent", "a1")), SAID))
+
+
+@pytest.mark.parametrize(
+    ("texts", "answer", "kept"),
+    [
+        (("Checking...", "Done."), "Checking...\n\nDone.", ("Checking...", "Done.")),
+        (("thinking aloud",), "hello", ("thinking aloud", "hello")),
+        (("OK, running",), "OK", ("OK, running", "OK")),
+        (("done",), " ", ("done",)),
+    ],
+)
+def test_a_reply_the_steps_do_not_hold_is_added(texts, answer, kept):
+    steps = traj([("user", "go"), *(("agent", text) for text in texts)])
+    given = TurnTrajectory(turn=1, run_id="r1", user="go", answer=answer, trajectory=steps)
+    merged, _, _ = merge_turns([given], "s1")
+    assert tuple(s.message for s in merged.steps) == ("go", *kept)
+
+
+def test_a_reply_is_looked_for_in_a_long_turn_without_joining_every_run():
+    texts = [f"{i:03d} " + "x" * 996 for i in range(300)]
+    steps = traj([("user", "go"), *(("agent", text) for text in texts)])
+    answer = f"{texts[-2]}\n\n{texts[-1]}"
+    given = TurnTrajectory(turn=1, run_id="r1", user="go", answer=answer, trajectory=steps)
+    tracemalloc.start()
+    try:
+        merged, _, _ = merge_turns([given], "s1")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(merged.steps) == 301
+    assert peak < 20_000_000

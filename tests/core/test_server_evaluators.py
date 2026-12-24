@@ -172,7 +172,9 @@ async def test_no_judge_is_refused_only_when_a_case_needs_one(
     assert exp.config.judge is None
 
 
-CHAT_CAPS = Capabilities(agent="fake", accepts={"conversation": True})
+CHAT_CAPS = Capabilities(
+    agent="fake", accepts={"conversation": True}, provides={"trajectory": True}
+)
 
 
 async def prepare_simulated(

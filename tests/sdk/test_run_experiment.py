@@ -1055,14 +1055,7 @@ async def test_scripted_conversation_is_one_agent_run(env, tmp_path):
     conversation = run.conversation
     assert conversation["turns"] == 3
     assert conversation["ended_by"] == "script_end"
-    assert [m["content"] for m in conversation["messages"]] == [
-        "hi",
-        "a1",
-        "more",
-        "a2",
-        "thanks",
-        "a3",
-    ]
+    assert conversation["user_messages"] == ["hi", "more", "thanks"]
     doc = json.loads(blob.objects[f"{tenant_prefix('default')}{record.trajectory_key}"])
     assert [t["turn"] for t in doc["extra"]["conversation_turns"]] == [1, 2, 3]
 
@@ -1092,8 +1085,56 @@ async def test_an_agent_that_pushes_the_whole_session_is_not_counted_twice(
     assert summary.status == "completed" and summary.trajectory_status == status
     _, [run] = await srv.experiment(result.experiment_id)
     doc = json.loads(blob.objects[f"{tenant_prefix('default')}{run.agent_run.trajectory_key}"])
-    assert len(doc["steps"]) == 2 * pushes
+    assert [(s["source"], s["message"]) for s in doc["steps"]] == [
+        ("user", "hi"),
+        ("agent", "ok"),
+        ("user", "more"),
+        ("agent", "ok"),
+        ("user", "thanks"),
+        ("agent", "ok"),
+    ]
+    assert doc["extra"].get("conversation_missing_turns", []) == list(range(pushes + 1, 4))
     assert (run.agent_run.trajectory_note is None) == (status == "valid")
+
+
+@pytest.mark.parametrize("traced", [False, True])
+async def test_a_turn_without_a_pushed_trajectory_keeps_the_others_unless_spans_exist(
+    env, tmp_path, traced
+):
+    srv, blob, provider = env
+    name = f"chat-some-pushed-{traced}".lower()
+    chat_suite(tmp_path, name, ["more"])
+    tracer = provider.get_tracer("client")
+
+    def task(messages, metadata):
+        if traced:
+            with tracer.start_as_current_span("llm", attributes=llm_attrs(messages, "traced")):
+                pass
+        step = {"step_id": 1, "source": "agent", "message": "pushed"}
+        document = {"schema_version": "ATIF-v1.8", "agent": {"name": "bot"}, "steps": [step]}
+        answer = "traced" if traced else "pushed"
+        return RunResult(answer=answer, trajectory=document if metadata["turn"] == 1 else None)
+
+    result = await arun_experiment(
+        dataset=name,
+        agent="sdk",
+        task=task,
+        tracer_provider=provider,
+        poll_interval=0.2,
+        trajectory_wait_seconds=5 if traced else 0,
+    )
+    [summary] = result.runs
+    _, [run] = await srv.experiment(result.experiment_id)
+    doc = json.loads(blob.objects[f"{tenant_prefix('default')}{run.agent_run.trajectory_key}"])
+    replies = [s["message"] for s in doc["steps"] if s["source"] == "agent"]
+    if traced:
+        assert summary.trajectory_status == "valid"
+        assert replies == ["traced", "traced"]
+    else:
+        assert summary.trajectory_status == "partial"
+        assert summary.trajectory_note == "turn 2 has no trajectory"
+        assert replies == ["pushed", "pushed"]
+        assert doc["extra"]["conversation_missing_turns"] == [2]
 
 
 async def test_otel_conversation_reads_one_trajectory_from_the_shared_session(env, tmp_path):

@@ -294,8 +294,7 @@ export function CasePage() {
           <div className="min-w-0">
             {example.conversation ? (
               <CaseConversation
-                scoresPath={caseScoresPath(datasetId, example.case_id)}
-                example={example}
+                opening={questionText(example.input)}
                 spec={example.conversation}
               />
             ) : (

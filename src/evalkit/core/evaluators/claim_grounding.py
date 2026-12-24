@@ -661,11 +661,11 @@ def _row(results: Sequence[TurnResult], truncated: bool) -> ScoreRow:
 @builtin_evaluator(CLAIM_GROUNDING, uses_judge=True)
 async def claim_grounding(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     ClaimGrounding.model_validate(config)
-    if ctx.conversation is None or ctx.turn_view is None:
+    if ctx.conversation is None:
         return [neutral_skip(CLAIM_GROUNDING, "no conversation recorded for this run")]
-    view = conversation_view(ctx)
-    if view.alignment == "no_trajectory":
+    if ctx.trajectory_view is None:
         return [neutral_skip(CLAIM_GROUNDING, "no trajectory to check the figures against")]
+    view = conversation_view(ctx)
     turns = [turn for turn in view.turns if turn.shown]
     budget = Budget(RUN_BUDGET_CHARS)
     prompts = _first_prompts(view, turns, budget)

@@ -26,9 +26,10 @@ from evalkit.core.conversation.trajectory_merge import (
     TurnTrajectory,
     align_turns,
     check_session_trajectory,
+    from_messages,
     merge_turns,
 )
-from evalkit.core.conversation.transport import TurnReply, TurnRequest
+from evalkit.core.conversation.transport import TurnReply, TurnRequest, reply_text
 from evalkit.core.harness import HarnessClient, RunTimeout
 
 LOGGER = logging.getLogger(__name__)
@@ -91,18 +92,18 @@ class HarnessTransport:
         self.session_id = created.session_id
         self.run_ids.append(created.run_id)
         reply = await self._poll(created.run_id, request.turn, clock)
-        user = request.messages[-1].content
+        user, answer = request.messages[-1].content, reply_text(reply.answer, reply.output)
         self._turns.append(
             TurnTrajectory(
                 turn=request.turn,
                 run_id=created.run_id,
                 user=user,
-                answer=reply.answer,
+                answer=answer,
                 trajectory=None,
             )
         )
         self._marks.append(
-            TurnMark(started=started, user=user, answer=reply.answer, finished=datetime.now(UTC))
+            TurnMark(started=started, user=user, answer=answer, finished=datetime.now(UTC))
         )
         if reply.status == RunStatus.COMPLETED:
             self._completed_turns += 1
@@ -235,13 +236,18 @@ class HarnessTransport:
             trajectory = await self._client.trajectory(run_id)
         except TrajectoryValidationError as exc:
             LOGGER.warning("trajectory for run %s failed ATIF validation: %s", run_id, exc)
-            return None, TrajectoryStatus.INVALID, None
+            return self._messages_alone("the session trajectory is not valid ATIF")
         except httpx2.HTTPError as exc:
             LOGGER.warning("trajectory fetch for run %s failed: %s", run_id, exc)
-            return None, TrajectoryStatus.UNAVAILABLE, None
-        note = check_session_trajectory(trajectory, self._completed_turns)
+            return self._messages_alone("the session trajectory could not be fetched")
+        aligned = align_turns(trajectory, self._marks)
+        note = check_session_trajectory(trajectory, aligned, self._completed_turns)
         status = TrajectoryStatus.VALID if note is None else TrajectoryStatus.PARTIAL
-        return align_turns(trajectory, self._marks), status, note
+        return aligned, status, note
+
+    def _messages_alone(self, reason: str) -> TrajectoryFetch:
+        document = from_messages(self._marks, self.session_id)
+        return document, TrajectoryStatus.UNAVAILABLE, f"{reason}; only the messages are stored"
 
     async def _turn_trajectory(self, turn: TurnTrajectory, run_id: str) -> TurnTrajectory:
         try:

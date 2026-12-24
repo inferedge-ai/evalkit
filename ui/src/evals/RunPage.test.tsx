@@ -275,9 +275,25 @@ const hybrid: CaseView = {
   },
 };
 
+interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+const chatTrajectory = (messages: ChatMessage[]) =>
+  Response.json({
+    schema_version: "ATIF-v1.7",
+    steps: messages.map((m, i) => ({
+      step_id: i + 1,
+      source: m.role === "user" ? "user" : "agent",
+      message: m.content,
+    })),
+  });
+
 function serveConversation(
   cases: () => Response,
-  messages: { role: "user" | "assistant"; content: string }[],
+  messages: ChatMessage[],
+  trajectory: (messages: ChatMessage[]) => Response = chatTrajectory,
 ) {
   serveRun((url) => {
     if (url.endsWith("/api/experiments/12/cases")) return cases();
@@ -295,11 +311,13 @@ function serveConversation(
             ended_by: "goal_met",
             reason: "The agent named the delay.",
             mode: "hybrid",
-            history_len: 0,
-            messages,
+            user_messages: messages
+              .filter((m) => m.role === "user")
+              .map((m) => m.content),
           },
         },
       ]);
+    if (url.endsWith(`${RUNS_URL}/40/trajectory`)) return trajectory(messages);
   });
 }
 
@@ -317,7 +335,9 @@ test("a conversation run shows every turn and who wrote each user message", asyn
   openRun();
   const second = await screen.findByRole("listitem", { name: "Turn 2" });
   expect(within(second).getByText("In days?")).toBeInTheDocument();
-  expect(within(second).getByText("Five working days.")).toBeInTheDocument();
+  expect(
+    await within(second).findByText("Five working days."),
+  ).toBeInTheDocument();
   expect(within(second).getByText("Message from the case")).toBeInTheDocument();
   expect(
     within(screen.getByRole("listitem", { name: "Turn 3" })).getByText(
@@ -347,12 +367,26 @@ test("an invalid run says why it is not counted", async () => {
   ).toBeInTheDocument();
 });
 
+test("when the replies cannot load, the user's messages still show", async () => {
+  serveConversation(
+    () => Response.json([hybrid]),
+    refundChat,
+    () => failure("blob unavailable"),
+  );
+  openRun();
+  expect(
+    await screen.findByText(/replies could not be loaded.*blob unavailable/),
+  ).toBeVisible();
+  expect(screen.getByText("In days?")).toBeVisible();
+  expect(screen.queryByText("The agent did not reply.")).toBeNull();
+});
+
 test("a turn the agent never answered says so", async () => {
   serveConversation(() => Response.json([hybrid]), refundChat.slice(0, 3));
   openRun();
   const second = await screen.findByRole("listitem", { name: "Turn 2" });
   expect(
-    within(second).getByText("The agent did not reply."),
+    await within(second).findByText("The agent did not reply."),
   ).toBeInTheDocument();
 });
 

@@ -1,13 +1,13 @@
-import tracemalloc
 from datetime import UTC, datetime
 
 from evalkit.contracts.atif import validate_trajectory
 from evalkit.contracts.harness import Provides
-from evalkit.core.conversation.record import MAX_MESSAGE_CHARS, ConversationRecord
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.conversation.transport import Message
 from evalkit.core.evaluators.base import EvalContext
 from evalkit.core.trajectory import TrajectoryView
 from evalkit.core.turn_view import ToolCallView, UserFacingTools, build_turn_view, render_turns
+from tests.chats import chat_view
 
 T0 = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
 
@@ -16,14 +16,13 @@ def stamp(seconds: int) -> str:
     return datetime(2026, 1, 1, 12, 0, seconds, tzinfo=UTC).isoformat()
 
 
-def record(*messages: tuple[str, str], history_len: int = 0, **extra) -> ConversationRecord:
+def record(*user_messages: str, **extra) -> ConversationRecord:
     return ConversationRecord(
-        turns=sum(1 for role, _ in messages[history_len:] if role == "user"),
+        turns=len(user_messages),
         max_turns=5,
         ended_by="script_end",
         mode="scripted",
-        history_len=history_len,
-        messages=[Message(role=role, content=content) for role, content in messages],
+        user_messages=list(user_messages),
         **extra,
     )
 
@@ -55,32 +54,55 @@ def result(call_id: str, content: str, *, error: bool = False) -> dict:
 
 
 TWO_TURNS = (("user", "hi"), ("assistant", "hello"), ("user", "price?"), ("assistant", "42"))
+ASKED_TWICE = ("hi", "price?")
 
 
 def test_nothing_to_view():
     assert build_turn_view(None, None) is None
 
 
-def test_record_only_numbers_turns_after_history():
-    turn_view = build_turn_view(
-        record(("user", "earlier"), ("assistant", "golden"), *TWO_TURNS, history_len=2), None
-    )
+def test_history_is_kept_apart_from_the_numbered_turns():
+    history = [Message(role="user", content="earlier"), Message(role="assistant", content="golden")]
+    turn_view = build_turn_view(record(*ASKED_TWICE), chat_view(*TWO_TURNS), history=history)
     assert turn_view is not None
-    assert turn_view.alignment == "no_trajectory"
+    assert turn_view.alignment == "user_steps"
     assert [m.content for m in turn_view.history] == ["earlier", "golden"]
     assert [(t.index, t.user, t.shown) for t in turn_view.turns] == [
         (1, "hi", ("hello",)),
         (2, "price?", ("42",)),
     ]
-    assert turn_view.turns[0].tool_calls == ()
+
+
+def test_without_a_trajectory_only_the_user_messages_are_known():
+    turn_view = build_turn_view(record(*ASKED_TWICE), None)
+    assert turn_view is not None
+    assert turn_view.alignment == "no_trajectory"
+    assert [(t.user, t.shown, t.tool_calls) for t in turn_view.turns] == [
+        ("hi", (), ()),
+        ("price?", (), ()),
+    ]
 
 
 def test_unanswered_turn_and_split_replies():
-    turn_view = build_turn_view(
-        record(("user", "a"), ("assistant", "one"), ("assistant", "two"), ("user", "b")), None
-    )
+    steps = chat_view(("user", "a"), ("assistant", "one"), ("assistant", "two"), ("user", "b"))
+    turn_view = build_turn_view(record("a", "b"), steps)
     assert turn_view is not None
     assert [t.shown for t in turn_view.turns] == [("one", "two"), ()]
+
+
+def test_a_message_the_agent_never_took_is_a_turn_without_steps():
+    steps = chat_view(
+        ("user", "hi"),
+        ("assistant", "hello"),
+        extra={"conversation_turns": [{"turn": 1, "run_id": "r1", "first_step_id": 1}]},
+    )
+    turn_view = build_turn_view(record("hi", "price?"), steps)
+    assert turn_view is not None
+    assert turn_view.alignment == "stored"
+    assert [(t.user, t.shown, t.steps == ()) for t in turn_view.turns] == [
+        ("hi", ("hello",), False),
+        ("price?", (), True),
+    ]
 
 
 def test_stored_boundaries_give_mid_turn_messages_and_tool_calls():
@@ -107,7 +129,7 @@ def test_stored_boundaries_give_mid_turn_messages_and_tool_calls():
             ]
         },
     )
-    turn_view = build_turn_view(record(*TWO_TURNS), steps)
+    turn_view = build_turn_view(record(*ASKED_TWICE), steps)
     assert turn_view is not None
     assert turn_view.alignment == "stored"
     second = turn_view.turns[1]
@@ -129,79 +151,15 @@ def test_stored_boundaries_give_mid_turn_messages_and_tool_calls():
     assert turn_view.unassigned_steps == ()
 
 
-def test_recorded_reply_missing_from_steps_is_still_shown():
-    steps = view(
-        {"source": "user", "message": "hi"},
-        {"source": "agent", "message": "thinking aloud"},
-        {"source": "user", "message": "price?"},
-        {"source": "agent", "message": "42"},
-    )
-    turn_view = build_turn_view(record(*TWO_TURNS), steps)
-    assert turn_view is not None
-    assert turn_view.alignment == "user_steps"
-    assert turn_view.turns[0].shown == ("thinking aloud", "hello")
-    assert turn_view.turns[1].shown == ("42",)
-
-
-def test_cut_reply_is_not_shown_twice():
-    long = "word " * 5000
-    rec = record(("user", "go"), ("assistant", long[:MAX_MESSAGE_CHARS]), truncated=True)
-    turn_view = build_turn_view(
-        rec, view({"source": "user", "message": "go"}, {"source": "agent", "message": long})
-    )
-    assert turn_view is not None
-    assert turn_view.truncated is True
-    assert turn_view.turns[0].shown == (long,)
-
-
-def test_reply_joining_several_step_texts_is_not_shown_twice():
-    steps = view(
-        {"source": "user", "message": "go"},
-        {"source": "agent", "message": "Checking..."},
-        {"source": "agent", "message": "Done."},
-    )
-    turn_view = build_turn_view(
-        record(("user", "go"), ("assistant", "Checking...\n\nDone.")), steps
-    )
-    assert turn_view is not None
-    assert turn_view.turns[0].shown == ("Checking...", "Done.")
-
-
-def test_a_long_turn_is_matched_without_joining_every_run():
-    texts = [f"{i:03d} " + "x" * 996 for i in range(300)]
-    steps = view(
-        {"source": "user", "message": "go"},
-        *({"source": "agent", "message": text} for text in texts),
-    )
-    rec = record(("user", "go"), ("assistant", f"{texts[-2]}\n\n{texts[-1]}"))
-    tracemalloc.start()
-    try:
-        turn_view = build_turn_view(rec, steps)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert turn_view is not None
-    assert turn_view.turns[0].shown == tuple(texts)
-    assert peak < 20_000_000
-
-
-def test_a_cut_reply_longer_than_the_step_texts_is_still_shown():
-    cut = "a" * MAX_MESSAGE_CHARS
-    steps = view({"source": "user", "message": "go"}, {"source": "agent", "message": "a" * 10})
-    turn_view = build_turn_view(record(("user", "go"), ("assistant", cut), truncated=True), steps)
-    assert turn_view is not None
-    assert turn_view.turns[0].shown == ("a" * 10, cut)
-
-
-def test_counts_that_disagree_fall_back_to_the_record():
+def test_counts_that_disagree_leave_every_step_unplaced():
     steps = view(
         {"source": "user", "message": "hi"},
         {"source": "agent", "message": "hello", "tool_calls": [call("c1", "lookup")]},
     )
-    turn_view = build_turn_view(record(*TWO_TURNS), steps)
+    turn_view = build_turn_view(record(*ASKED_TWICE), steps)
     assert turn_view is not None
     assert turn_view.alignment == "unknown"
-    assert [t.shown for t in turn_view.turns] == [("hello",), ("42",)]
+    assert [t.shown for t in turn_view.turns] == [(), ()]
     assert all(t.tool_calls == () and t.steps == () for t in turn_view.turns)
     assert [s.step.step_id for s in turn_view.unassigned_steps] == [1, 2]
 
@@ -213,7 +171,7 @@ def test_steps_before_the_first_turn_are_unassigned_but_system_steps_dropped():
         {"source": "user", "message": "hi"},
         {"source": "agent", "message": "hello"},
     )
-    turn_view = build_turn_view(record(("user", "hi"), ("assistant", "hello")), steps)
+    turn_view = build_turn_view(record("hi"), steps)
     assert turn_view is not None
     assert [s.step.message for s in turn_view.unassigned_steps] == ["warming up"]
 
@@ -228,7 +186,7 @@ def test_steps_marked_unassigned_are_not_placed():
             "conversation_unassigned_step_ids": [3],
         },
     )
-    turn_view = build_turn_view(record(("user", "hi"), ("assistant", "hello")), steps)
+    turn_view = build_turn_view(record("hi"), steps)
     assert turn_view is not None
     assert turn_view.turns[0].tool_calls == ()
     assert [s.step.step_id for s in turn_view.unassigned_steps] == [3]
@@ -254,7 +212,7 @@ def test_subagent_steps_placed_by_stored_turn_then_by_timestamp():
             ),
         ],
     )
-    turn_view = build_turn_view(record(*TWO_TURNS), steps)
+    turn_view = build_turn_view(record(*ASKED_TWICE), steps)
     assert turn_view is not None
     first, second = turn_view.turns
     assert [(c.name, c.agent) for c in first.tool_calls] == [("early", "pinned")]
@@ -274,7 +232,7 @@ def test_record_start_times_win_over_step_stamps():
         ],
     )
     rec = record(
-        *TWO_TURNS,
+        *ASKED_TWICE,
         turn_started_at=[T0, datetime(2026, 1, 1, 12, 0, 4, tzinfo=UTC)],
         turn_wall_ms=[900, 1200],
     )
@@ -331,18 +289,9 @@ def test_trajectory_without_user_steps_has_no_turns():
 
 
 def test_render():
-    turn_view = build_turn_view(
-        record(
-            ("user", "earlier"),
-            ("assistant", "golden"),
-            ("user", "hi"),
-            ("assistant", "one"),
-            ("assistant", "two"),
-            ("user", "bye"),
-            history_len=2,
-        ),
-        None,
-    )
+    history = [Message(role="user", content="earlier"), Message(role="assistant", content="golden")]
+    steps = chat_view(("user", "hi"), ("assistant", "one"), ("assistant", "two"), ("user", "bye"))
+    turn_view = build_turn_view(record("hi", "bye"), steps, history=history)
     assert turn_view is not None
     assert turn_view.render() == "\n".join(
         [
@@ -355,24 +304,6 @@ def test_render():
         ]
     )
     assert turn_view.render(include_history=False).startswith('{"turn": 1,')
-
-
-def test_short_reply_that_starts_a_longer_step_text_is_still_shown():
-    turn_view = build_turn_view(
-        record(("user", "go"), ("assistant", "OK")),
-        view({"source": "user", "message": "go"}, {"source": "agent", "message": "OK, running"}),
-    )
-    assert turn_view is not None
-    assert turn_view.turns[0].shown == ("OK, running", "OK")
-
-
-def test_empty_recorded_reply_is_not_shown():
-    turn_view = build_turn_view(
-        record(("user", "go"), ("assistant", "")),
-        view({"source": "user", "message": "go"}),
-    )
-    assert turn_view is not None
-    assert turn_view.turns[0].shown == ()
 
 
 def test_record_without_messages_has_no_turns():
@@ -390,7 +321,7 @@ def test_stored_boundaries_need_not_start_at_step_one():
         {"source": "agent", "message": "hello"},
         extra={"conversation_turns": [{"turn": 1, "run_id": None, "first_step_id": 3}]},
     )
-    turn_view = build_turn_view(record(("user", "hi"), ("assistant", "hello")), steps)
+    turn_view = build_turn_view(record("hi"), steps)
     assert turn_view is not None
     assert turn_view.alignment == "stored"
     assert [s.step.step_id for s in turn_view.turns[0].steps] == [3, 4]
@@ -410,7 +341,7 @@ def test_boundaries_that_do_not_increase_are_ignored():
             ]
         },
     )
-    turn_view = build_turn_view(record(*TWO_TURNS), steps)
+    turn_view = build_turn_view(record(*ASKED_TWICE), steps)
     assert turn_view is not None
     assert turn_view.alignment == "user_steps"
 
@@ -421,7 +352,7 @@ def test_unknown_alignment_places_no_subagent_steps():
         extra={"conversation_subagent_turns": {"s": 1}},
         subagents=[sub("s", {"source": "agent", "tool_calls": [call("c", "x")]})],
     )
-    rec = record(*TWO_TURNS, turn_started_at=[T0, T0.replace(second=4)])
+    rec = record(*ASKED_TWICE, turn_started_at=[T0, T0.replace(second=4)])
     turn_view = build_turn_view(rec, steps)
     assert turn_view is not None
     assert turn_view.alignment == "unknown"
@@ -442,7 +373,7 @@ def test_bad_pins_and_ids_are_not_trusted():
             sub("far", {"source": "agent", "tool_calls": [call("b", "y")]}),
         ],
     )
-    turn_view = build_turn_view(record(("user", "hi"), ("assistant", "hello")), steps)
+    turn_view = build_turn_view(record("hi"), steps)
     assert turn_view is not None
     assert turn_view.turns[0].tool_calls == ()
     assert turn_view.turns[0].shown == ("hello",)
@@ -457,7 +388,7 @@ def test_naive_start_times_are_read_as_utc():
             sub("s", {"source": "agent", "tool_calls": [call("c", "x")], "timestamp": stamp(5)})
         ],
     )
-    rec = record(("user", "hi"), ("assistant", "hello"), turn_started_at=[datetime(2026, 1, 1, 12)])
+    rec = record("hi", turn_started_at=[datetime(2026, 1, 1, 12)])
     turn_view = build_turn_view(rec, steps)
     assert turn_view is not None
     assert [c.name for c in turn_view.turns[0].tool_calls] == ["x"]
@@ -470,7 +401,7 @@ def test_start_times_out_of_order_fall_back_to_step_stamps():
         {"source": "user", "message": "price?", "timestamp": stamp(10)},
         {"source": "agent", "message": "42"},
     )
-    rec = record(*TWO_TURNS, turn_started_at=[T0.replace(second=9), T0])
+    rec = record(*ASKED_TWICE, turn_started_at=[T0.replace(second=9), T0])
     turn_view = build_turn_view(rec, steps)
     assert turn_view is not None
     assert [t.started_at for t in turn_view.turns] == [T0, T0.replace(second=10)]
@@ -480,10 +411,10 @@ def test_eval_context_builds_the_turn_view_once_from_its_conversation():
     ctx = EvalContext(
         case=None,
         answer="42",
-        trajectory_view=None,
+        trajectory_view=chat_view(*TWO_TURNS),
         wall_ms=0,
         judge_cfg=None,
-        conversation=record(*TWO_TURNS),
+        conversation=record(*ASKED_TWICE),
     )
     assert ctx.turn_view is not None
     assert [t.user for t in ctx.turn_view.turns] == ["hi", "price?"]
@@ -520,7 +451,7 @@ def asked_steps(answer: dict) -> TrajectoryView:
     )
 
 
-ASKED = (("user", "book a table"), ("assistant", "Booked for Tuesday."))
+ASKED = ("book a table",)
 
 
 def test_without_declared_tools_the_question_stays_inside_the_turn():
@@ -580,13 +511,7 @@ def test_turns_after_an_answer_are_renumbered():
             ]
         },
     )
-    messages = (
-        *ASKED[:1],
-        ("assistant", "Booked."),
-        ("user", "thanks"),
-        ("assistant", "You are welcome."),
-    )
-    turn_view = build_turn_view(record(*messages), steps, ASKING)
+    turn_view = build_turn_view(record("book a table", "thanks"), steps, ASKING)
     assert turn_view is not None
     assert [(t.index, t.user, t.asked_by) for t in turn_view.turns] == [
         (1, "book a table", None),
@@ -611,8 +536,7 @@ def test_shown_content_joins_the_turn_in_order():
         {"source": "agent", "message": "A is cheaper."},
         extra={"conversation_turns": [{"turn": 1, "run_id": "r1", "first_step_id": 1}]},
     )
-    messages = (("user", "compare plans"), ("assistant", "Here they are. A is cheaper."))
-    turn_view = build_turn_view(record(*messages), steps, SHOWING)
+    turn_view = build_turn_view(record("compare plans"), steps, SHOWING)
     assert turn_view is not None
     (turn,) = turn_view.turns
     assert turn.shown == (
@@ -622,18 +546,6 @@ def test_shown_content_joins_the_turn_in_order():
         "A is cheaper.",
     )
     assert turn.asked_by is None and turn.wall_ms is None
-
-
-def test_recorded_replies_missing_from_steps_stay_on_the_last_part():
-    turn_view = build_turn_view(
-        record(
-            ("user", "book a table"), ("assistant", "Booked for Tuesday."), ("assistant", "Bye.")
-        ),
-        asked_steps(result("c1", "Tuesday")),
-        ASKING,
-    )
-    assert turn_view is not None
-    assert turn_view.turns[-1].shown == ("Booked for Tuesday.", "Bye.")
 
 
 def test_subagent_steps_follow_the_part_they_ran_in():
@@ -652,8 +564,7 @@ def test_subagent_steps_follow_the_part_they_ran_in():
             sub("late", {"source": "agent", "message": "reserving", "timestamp": stamp(25)}),
         ],
     )
-    messages = (("user", "book a table"), ("assistant", "Booked."))
-    turn_view = build_turn_view(record(*messages), steps, ASKING)
+    turn_view = build_turn_view(record("book a table"), steps, ASKING)
     assert turn_view is not None
     agents = [[p.agent for p in t.steps] for t in turn_view.turns]
     assert agents == [["main", "main", "early"], ["main", "late"]]
@@ -693,7 +604,7 @@ def test_an_answer_as_the_last_step_opens_a_turn_with_no_reply():
         },
         extra={"conversation_turns": [{"turn": 1, "run_id": "r1", "first_step_id": 1}]},
     )
-    turn_view = build_turn_view(record(("user", "book a table")), steps, ASKING)
+    turn_view = build_turn_view(record("book a table"), steps, ASKING)
     assert turn_view is not None
     first, second = turn_view.turns
     assert first.shown == ("Which day?",)
@@ -718,8 +629,7 @@ def test_content_shown_beside_a_question_stays_with_the_question():
         extra={"conversation_turns": [{"turn": 1, "run_id": "r1", "first_step_id": 1}]},
     )
     both = UserFacingTools(frozenset({"ask_person"}), frozenset({"show_card"}))
-    messages = (("user", "book a table"), ("assistant", "Which day?"), ("assistant", "Booked."))
-    turn_view = build_turn_view(record(*messages), steps, both)
+    turn_view = build_turn_view(record("book a table"), steps, both)
     assert turn_view is not None
     first, second = turn_view.turns
     assert first.shown == ("Which day?", "Open Tuesday to Sunday")

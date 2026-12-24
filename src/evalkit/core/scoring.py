@@ -11,6 +11,7 @@ from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.agents import AgentDefinition
 from evalkit.core.blob import BlobStore, trajectory_key
 from evalkit.core.conversation.record import ConversationRecord
+from evalkit.core.conversation.trajectory_merge import messages_only
 from evalkit.core.evaluators.base import BUILTIN_GAUGES, EvalContext, execute
 from evalkit.core.trajectory import RunMetrics, TrajectoryView, derive_metrics
 from evalkit.core.turn_view import NO_USER_FACING_TOOLS, UserFacingTools
@@ -34,13 +35,17 @@ async def stored_trajectory_doc(
     return None, status
 
 
-async def load_view(
+async def _load_views(
     blob_store: BlobStore, agent_id: int, run: AgentRunRecord
-) -> TrajectoryView | None:
+) -> tuple[TrajectoryView | None, TrajectoryView | None]:
+    """The run's trajectory, and the messages of a conversation whose steps were not recorded."""
     doc, status = await stored_trajectory_doc(blob_store, agent_id, run)
-    if doc is None or status not in SCORABLE:
-        return None
-    return TrajectoryView(validate_trajectory(doc))
+    if doc is None:
+        return None, None
+    view = TrajectoryView(validate_trajectory(doc))
+    if messages_only(view.trajectory):
+        return None, view
+    return (view if status in SCORABLE else None), None
 
 
 def evaluation_rows(
@@ -82,7 +87,7 @@ async def build_context(
         answer_text(record.answer, structured) if structured is not None else record.answer or ""
     )
     metrics_dict = dict(record.metrics)
-    view = await load_view(blob_store, agent.id, record)
+    view, messages_view = await _load_views(blob_store, agent.id, record)
     if view is not None:
         wall = metrics_dict.get("duration_ms")
         metrics_dict = {**metrics_dict, **derive_metrics(view, wall).model_dump(exclude_none=True)}
@@ -91,6 +96,7 @@ async def build_context(
         answer=answer,
         output=structured,
         trajectory_view=view,
+        messages_view=messages_view,
         wall_ms=metrics_dict.get("duration_ms") or 0,
         judge_cfg=judge,
         judge_api_key=judge_api_key,

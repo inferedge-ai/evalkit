@@ -7,6 +7,7 @@ from typing import Any
 from evalkit.contracts.atif import Trajectory
 from evalkit.contracts.enums import RunStatus, TrajectoryStatus
 from evalkit.core.blob import BlobStore, trajectory_key
+from evalkit.core.conversation.trajectory_merge import messages_only
 from evalkit.core.trajectory import TrajectoryView, backfill_step_costs, derive_metrics
 from evalkit.store.base import AgentRunRecord
 
@@ -29,8 +30,8 @@ async def store_trajectory(
     model: str | None,
 ) -> str:
     backfill_step_costs(trajectory, cost_map, model)
-    if status == TrajectoryStatus.PARTIAL:
-        trajectory.extra = {**(trajectory.extra or {}), "trajectory_status": "partial"}
+    if status not in (None, TrajectoryStatus.VALID):
+        trajectory.extra = {**(trajectory.extra or {}), "trajectory_status": status.value}
     key = trajectory_key(agent_id, harness_run_id)
     await blob_store.put_object(key, json.dumps(trajectory.model_dump(exclude_none=True)).encode())
     return key
@@ -66,8 +67,9 @@ async def build_agent_run(
         key = await store_trajectory(
             blob_store, cost_map, agent_id, harness_run_id, trajectory, trajectory_status, model
         )
-        derived = derive_metrics(TrajectoryView(trajectory), wall_ms)
-        run_metrics.update(derived.model_dump(exclude_none=True))
+        if not messages_only(trajectory):
+            derived = derive_metrics(TrajectoryView(trajectory), wall_ms)
+            run_metrics.update(derived.model_dump(exclude_none=True))
     if wall_ms is not None:
         run_metrics.setdefault("duration_ms", wall_ms)
     return AgentRunRecord(

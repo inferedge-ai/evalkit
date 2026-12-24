@@ -45,8 +45,8 @@ SERVER_PAGE = 200
 DEFAULT_ROOT = Path("evalkit-runs")
 PULL_HELP = (
     "Download runs with their ATIF trajectories into a local directory: index.json plus "
-    "runs/<run_id>/ (run.json, trajectory.json, and for eval runs case.json and "
-    "evaluations.json).\n\n"
+    "runs/<run_id>/ (run.json, trajectory.json, for eval runs case.json and "
+    "evaluations.json, and for conversations conversation.json).\n\n"
     "Workspace files and full tool outputs are not fetched: the trajectory keeps the "
     "shortened tool output the agent saw. List and fetch a run's files with "
     "evalkit runs files.\n\n"

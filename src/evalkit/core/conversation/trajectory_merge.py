@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from evalkit.contracts.atif import FinalMetrics, ObservationResult, Step, Trajectory
 from evalkit.contracts.enums import TrajectoryStatus
+from evalkit.core.trajectory import message_text
 
 SCHEMA_VERSION = "ATIF-v1.8"
 _SUMMED = (
@@ -17,10 +18,11 @@ _SUMMED = (
     "total_cost_usd",
 )
 MISSING_TURNS = "conversation_missing_turns"
+UNASSIGNED_STEPS = "conversation_unassigned_step_ids"
 _TURN_KEYS = (
     "conversation_turns",
     "conversation_subagent_turns",
-    "conversation_unassigned_step_ids",
+    UNASSIGNED_STEPS,
     MISSING_TURNS,
 )
 
@@ -43,6 +45,23 @@ class TurnTrajectory(BaseModel):
     answer: str | None
     trajectory: Trajectory | None
     note: str | None = None
+
+
+def messages_only(trajectory: Trajectory) -> bool:
+    """Whether evalkit wrote this trajectory from the messages alone, with no step of the agent."""
+    extra = trajectory.extra or {}
+    turns = extra.get("conversation_turns") or []
+    if extra.get(UNASSIGNED_STEPS):
+        return False
+    return bool(turns) and len(extra.get(MISSING_TURNS) or []) == len(turns)
+
+
+def from_messages(marks: Sequence[TurnMark], session_id: str | None) -> Trajectory:
+    turns = [
+        TurnTrajectory(turn=n, run_id=None, user=mark.user, answer=mark.answer, trajectory=None)
+        for n, mark in enumerate(marks, 1)
+    ]
+    return merge_turns(turns, session_id)[0]
 
 
 def merge_turns(
@@ -88,11 +107,17 @@ def subagent_name(sub: Trajectory, index: int) -> str:
     return sub.trajectory_id or f"subagent_trajectories[{index}]"
 
 
-def check_session_trajectory(trajectory: Trajectory, turns: int) -> str | None:
+def check_session_trajectory(trajectory: Trajectory, aligned: Trajectory, turns: int) -> str | None:
+    """What a session trajectory lacks of its first `turns` turns, once aligned to them."""
     users = sum(1 for step in trajectory.steps if step.source == "user")
-    if users >= turns:
+    if users < turns:
+        return f"the session trajectory holds {users} user messages for {turns} turns"
+    missing = [n for n in (aligned.extra or {}).get(MISSING_TURNS) or [] if n <= turns]
+    if not missing:
         return None
-    return f"the session trajectory holds {users} user messages for {turns} turns"
+    names = ", ".join(str(n) for n in missing)
+    plural = "turns" if len(missing) > 1 else "turn"
+    return f"the session trajectory has no agent step for {plural} {names}"
 
 
 def _subagents(turn: TurnTrajectory) -> list[Trajectory]:
@@ -161,28 +186,35 @@ def _renamed_result(result: ObservationResult, renames: dict[str, str]) -> Obser
     return result.model_copy(update={"subagent_trajectory_ref": refs})
 
 
-def align_turns(trajectory: Trajectory, marks: Sequence[TurnMark]) -> Trajectory:
+def align_turns(
+    trajectory: Trajectory, marks: Sequence[TurnMark], *, covered: int | None = None
+) -> Trajectory:
     """For a trajectory that covers a whole session. An agent may add user steps of its own, and
     the span converter drops a user message whose text it has already seen, so turns are found
-    from what was said, and a turn missing its message gets it back here."""
+    from what was said, and a turn missing its message or its reply gets it back here.
+    A trajectory recorded after turn `covered` has no step of a later turn."""
+    later = marks[covered:] if covered is not None else []
+    marks = marks[: len(marks) - len(later)]
     earlier = _earlier_exchange(trajectory.steps, marks)
     own = trajectory.steps[earlier:]
     untimed = all(parse_stamp(step.timestamp) is None for step in own)
     users = _user_positions(own, marks)
     if untimed:
         users = _with_counted(own, marks, users)
-        if len(marks) > 1 and not users and not _reply_positions(own, marks):
-            return trajectory
+    if untimed and len(marks) > 1 and not users and not _reply_positions(own, marks):
+        windows: list[list[Step]] = [[] for _ in marks]
+        left = [step for step in own if step.source != "system"]
+    else:
+        windows, left = _windows(own, marks, users, untimed=untimed)
     steps: list[Step] = list(trajectory.steps[:earlier])
     boundaries: list[dict] = []
     missing: list[int] = []
-    windows, left = _windows(own, marks, users, untimed=untimed)
-    for n, (mark, window) in enumerate(zip(marks, windows, strict=True), 1):
+    windows = [*windows, *([] for _ in later)]
+    for n, (mark, window) in enumerate(zip([*marks, *later], windows, strict=True), 1):
         boundaries.append({"turn": n, "run_id": None, "first_step_id": len(steps) + 1})
-        steps.extend(_with_user(window, mark.user))
-        if not left and all(step.source != "agent" for step in window):
+        steps.extend(_with_messages(window, mark.user, mark.answer))
+        if all(step.source != "agent" for step in window):
             missing.append(n)
-            steps.extend(_reply_step(mark.answer))
     placed = len(steps)
     renumbered = [
         step.model_copy(update={"step_id": i}) for i, step in enumerate([*steps, *left], 1)
@@ -191,7 +223,7 @@ def align_turns(trajectory: Trajectory, marks: Sequence[TurnMark]) -> Trajectory
     if missing:
         extra[MISSING_TURNS] = missing
     if left:
-        extra["conversation_unassigned_step_ids"] = list(range(placed + 1, len(renumbered) + 1))
+        extra[UNASSIGNED_STEPS] = list(range(placed + 1, len(renumbered) + 1))
     return trajectory.model_copy(update={"steps": renumbered, "extra": extra})
 
 
@@ -394,13 +426,36 @@ def parse_stamp(timestamp: str | None) -> datetime | None:
 
 
 def _turn_steps(turn: TurnTrajectory) -> list[Step]:
-    if turn.trajectory is None:
-        return [Step(step_id=0, source="user", message=turn.user), *_reply_step(turn.answer)]
-    return _with_user(turn.trajectory.steps, turn.user)
+    own = turn.trajectory.steps if turn.trajectory is not None else []
+    return _with_messages(own, turn.user, turn.answer)
 
 
-def _reply_step(answer: str | None) -> list[Step]:
-    return [] if answer is None else [Step(step_id=0, source="agent", message=answer)]
+def _with_messages(own: Sequence[Step], user: str, answer: str | None) -> list[Step]:
+    steps = _with_user(own, user)
+    if answer is None or not answer.strip() or _was_said(answer, own):
+        return steps
+    return [*steps, Step(step_id=0, source="agent", message=answer)]
+
+
+def _was_said(reply: str, steps: Sequence[Step]) -> bool:
+    """An agent may send one reply in several messages, so a run of whole messages counts."""
+    texts = [
+        " ".join(message_text(step.message).split()) for step in steps if step.source == "agent"
+    ]
+    said = [text for text in texts if text]
+    wanted = f"{' '.join(reply.split())} "
+    return any(_joins_to(said[first:], wanted) for first in range(len(said)))
+
+
+def _joins_to(texts: Sequence[str], wanted: str) -> bool:
+    rest = wanted
+    for text in texts:
+        if not rest.startswith(f"{text} "):
+            return False
+        rest = rest[len(text) + 1 :]
+        if not rest:
+            return True
+    return False
 
 
 def _with_user(own: Sequence[Step], text: str) -> list[Step]:

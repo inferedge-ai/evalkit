@@ -5,13 +5,13 @@ import pytest
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.conversation.record import ConversationRecord, EndedBy
-from evalkit.core.conversation.transport import Message
 from evalkit.core.evaluators import conversation_fidelity as fidelity
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.scorecard import bucket_for
 from evalkit.core.server_evaluators import configured_builtins, needs_judge
 from evalkit.store.base import CaseView
+from tests.chats import chat_view
 
 SIMULATED = {
     "user": {
@@ -28,14 +28,12 @@ SCRIPTED = {"user": {"mode": "scripted", "turns": ["It is 123."]}, "max_turns": 
 
 
 def record(*users: str, ended_by: EndedBy = "max_turns") -> ConversationRecord:
-    messages = []
-    for index, text in enumerate(users, 1):
-        messages += [
-            Message(role="user", content=text),
-            Message(role="assistant", content=f"reply {index}"),
-        ]
     return ConversationRecord(
-        turns=len(users), max_turns=4, ended_by=ended_by, mode="simulated", messages=messages
+        turns=len(users),
+        max_turns=4,
+        ended_by=ended_by,
+        mode="simulated",
+        user_messages=list(users),
     )
 
 
@@ -51,10 +49,15 @@ def case(conversation: dict | None) -> CaseView:
 
 
 def context(conversation: dict | None, rec: ConversationRecord | None) -> EvalContext:
+    said = [
+        message
+        for index, text in enumerate(rec.user_messages if rec else [], 1)
+        for message in (("user", text), ("assistant", f"reply {index}"))
+    ]
     return EvalContext(
         case=case(conversation),
         answer="",
-        trajectory_view=None,
+        trajectory_view=chat_view(*said) if said else None,
         wall_ms=0,
         judge_cfg=JudgeSettings(provider="judge", model="judge-model"),
         conversation=rec,
@@ -262,3 +265,31 @@ def test_registered_as_a_conversation_judge_builtin():
     evaluators = {"conversation": {"simulator_fidelity": {}}}
     assert configured_builtins(evaluators) == {"simulator_fidelity": {}}
     assert needs_judge([case(SIMULATED)])
+
+
+async def test_the_judge_reads_the_reply_the_simulated_user_was_shown(monkeypatch):
+    prompts = []
+
+    async def judge(cfg, **kwargs):
+        prompts.append(kwargs["user_prompt"])
+        return held(), JudgeUsage()
+
+    monkeypatch.setattr(fidelity, "call_judge", judge)
+    chat = context(SIMULATED, record("broken", "refund please"))
+    chat.trajectory_view = chat_view(
+        ("user", "broken"),
+        ("assistant", "Looking it up."),
+        ("assistant", "What is the order number?"),
+        ("user", "refund please"),
+        ("assistant", "Done."),
+    )
+    await score(chat)
+    assert "What is the order number?" in prompts[0]
+    assert "Looking it up." not in prompts[0]
+
+
+async def test_a_conversation_whose_replies_were_not_recorded_is_an_error():
+    chat = context(SIMULATED, record("broken", "refund please"))
+    chat.trajectory_view = None
+    with pytest.raises(ValueError, match="not recorded"):
+        await score(chat)

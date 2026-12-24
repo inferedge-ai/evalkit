@@ -57,7 +57,7 @@ def _blackbox_texts(case: Case) -> list[tuple[str, str]]:
             texts.append(("answer_rubrics.rubric", r.rubric))
     tr = case.evaluators.trajectory.trajectory_rubrics
     if tr is not None:
-        for rubric in tr.texts():
+        for rubric in tr.rubrics:
             texts.append(("trajectory_rubrics.rubric", rubric))
     pj = case.evaluators.output.presentation_judge
     if pj is not None:
@@ -119,25 +119,9 @@ def _w_jargon(case: Case) -> list[Finding]:
     return findings
 
 
-def _marks_importance(case: Case) -> bool:
-    rubrics = case.evaluators.trajectory.trajectory_rubrics
-    return rubrics is not None and any(
-        not isinstance(r, str) and r.importance != "normal" for r in rubrics.rubrics
-    )
-
-
 def _conversation_findings(case: Case) -> list[Finding]:
     conversation = case.conversation
     if conversation is None:
-        if _marks_importance(case):
-            return [
-                _finding(
-                    "warning",
-                    "W-IMPORTANCE-ONE-TURN",
-                    case,
-                    "importance on a trajectory rubric has no effect without a conversation block",
-                )
-            ]
         if not case.evaluators.conversation.model_dump(exclude_none=True):
             return []
         return [

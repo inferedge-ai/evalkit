@@ -32,7 +32,7 @@ def test_record_round_trips_through_json():
     dumped = record.model_dump(mode="json")
     assert ConversationRecord.model_validate(dumped) == record
     assert dumped["turns"] == 2
-    assert dumped["history_len"] == 0
+    assert dumped["user_messages"] == ["a", "b"]
     assert dumped["reason"] == "r"
     assert dumped["session_id"] == "s"
     assert dumped["simulator"] is None
@@ -43,19 +43,18 @@ def test_record_round_trips_through_json():
 def test_long_messages_are_capped_and_flagged():
     long = "x" * (MAX_MESSAGE_CHARS + 5)
     record = conversation_record(
-        scripted(), state_of("hi", long), ended_by="script_end", session_id=None
+        scripted(), state_of("hi", "ok", long), ended_by="script_end", session_id=None
     )
-    assert len(record.messages[1].content) == MAX_MESSAGE_CHARS
-    assert record.messages[0].content == "hi"
+    assert [len(text) for text in record.user_messages] == [2, MAX_MESSAGE_CHARS]
     assert record.truncated is True
 
 
 def test_a_message_at_the_cap_is_not_flagged():
     exact = "x" * MAX_MESSAGE_CHARS
     record = conversation_record(
-        scripted(), state_of("hi", exact), ended_by="script_end", session_id=None
+        scripted(), state_of(exact, exact + "x"), ended_by="script_end", session_id=None
     )
-    assert record.messages[1].content == exact
+    assert record.user_messages == [exact]
     assert record.truncated is False
 
 

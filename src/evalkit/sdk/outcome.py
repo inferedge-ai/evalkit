@@ -20,8 +20,16 @@ class Outcome(BaseModel):
     session_id: str | None = None
     trajectory: dict[str, Any] | None = None
     trajectory_note: str | None = None
+    trajectory_lacks_turns: bool = False
     wall_ms: int = 0
     ended: bool = False
     span_id: str | None = None
     conversation: dict[str, Any] | None = None
     turn_marks: list[TurnMark] = []
+
+    @property
+    def reads_session(self) -> bool:
+        """Whether the session's spans are read: always, unless every turn pushed a trajectory."""
+        return self.session_id is not None and (
+            self.trajectory is None or self.trajectory_lacks_turns
+        )

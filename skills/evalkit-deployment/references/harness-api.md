@@ -32,8 +32,10 @@ Notes:
 
 ## Conversations: `accepts.conversation`
 
-Declare `accepts.conversation: true` when your agent can hold a conversation
-over several user turns. evalkit then sends each user turn as its own
+Declare `accepts.conversation: true` and `provides.trajectory: true` when your
+agent can hold a conversation over several user turns. evalkit reads the
+agent's replies and steps from the trajectory, so an agent without one skips
+conversation cases. evalkit then sends each user turn as its own
 `POST /runs`:
 
 - The body carries the same case `input` every turn, `metadata.turn`
@@ -178,6 +180,7 @@ probe input against `input_schema` (or the default schema) → a trivial run (wi
 `answer` or `output`, carrying one
 small input file by url when `accepts.file_urls` or as multipart when only
 `accepts.files` → trajectory ATIF validation → workspace files, run listing,
-a two-turn conversation in one session when `accepts.conversation`, and stop
+a two-turn conversation in one session when `accepts.conversation` (it fails
+when `provides.trajectory` is false), and stop
 where declared. All declared capabilities must pass before running
 real experiments.

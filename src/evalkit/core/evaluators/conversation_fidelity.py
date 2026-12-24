@@ -12,6 +12,7 @@ from evalkit.core.conversation.record import ConversationRecord, EndedBy
 from evalkit.core.evaluators.base import EvalContext, builtin_evaluator, neutral_skip
 from evalkit.core.judge import call_judge
 from evalkit.core.scorecard import FIDELITY_FLAG_BELOW, FLAG_LABEL, SIMULATOR_FIDELITY
+from evalkit.core.turn_view import TurnView
 from evalkit.store.base import ScoreRow
 
 LOGGER = logging.getLogger(__name__)
@@ -100,23 +101,25 @@ def simulated_from(spec: ConversationSpec) -> int:
     return scripted + 1
 
 
-def render_messages(record: ConversationRecord, first_simulated: int) -> str:
-    lines: list[str] = []
-    turn = 0
-    for message in record.messages:
-        if message.role == "user":
-            turn += 1
-        line = {
-            "turn": turn,
-            "role": message.role,
-            "scripted": message.role == "user" and turn < first_simulated,
-            "content": message.content,
-        }
-        lines.append(json.dumps(line, ensure_ascii=False))
-    return "\n".join(lines)
+def render_messages(view: TurnView, first_simulated: int) -> str:
+    """The simulated user saw only the reply that ended each turn, not what the agent wrote
+    between its tool calls."""
+    lines: list[dict[str, Any]] = []
+    for turn in view.turns:
+        scripted = turn.index < first_simulated
+        lines.append(
+            {"turn": turn.index, "role": "user", "scripted": scripted, "content": turn.user}
+        )
+        lines += [
+            {"turn": turn.index, "role": "assistant", "scripted": False, "content": text}
+            for text in turn.shown[-1:]
+        ]
+    return "\n".join(json.dumps(line, ensure_ascii=False) for line in lines)
 
 
-def user_prompt(spec: ConversationSpec, record: ConversationRecord, first_simulated: int) -> str:
+def user_prompt(
+    spec: ConversationSpec, record: ConversationRecord, view: TurnView, first_simulated: int
+) -> str:
     user = spec.user
     scenario = {
         "persona": user.persona,
@@ -134,7 +137,7 @@ def user_prompt(spec: ConversationSpec, record: ConversationRecord, first_simula
         json.dumps(scenario, indent=1, ensure_ascii=False),
         "",
         "CONVERSATION",
-        render_messages(record, first_simulated),
+        render_messages(view, first_simulated),
     ]
     if record.ended_by in USER_LEFT:
         sections += ["", _FINISH.format(turn=record.turns, ended_by=record.ended_by)]
@@ -210,7 +213,10 @@ async def simulator_fidelity(ctx: EvalContext, config: dict[str, Any]) -> list[S
     checks = checks_for(record)
     if record.turns < first and FINISH not in checks:
         return [neutral_skip(SCORE_NAME, "the simulated user sent no message")]
-    parsed = await _judge(ctx, user_prompt(spec, record, first), checks)
+    view = ctx.turns_as_sent()
+    if view is None or view.alignment in ("no_trajectory", "unknown"):
+        raise ValueError("the agent's replies were not recorded for this run")
+    parsed = await _judge(ctx, user_prompt(spec, record, view, first), checks)
     by_check = {c.check: c for c in parsed.checks}
     rows = [_row(by_check[check], first) for check in checks]
     held = sum(1 for row in rows if counts_as_held(row))

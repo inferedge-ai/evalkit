@@ -46,7 +46,7 @@ from evalkit.core.runner import (
 from evalkit.core.scorecard import assemble_report
 from evalkit.core.traces.sessions import SessionTrajectory
 from evalkit.credentials import CredentialRegistry
-from evalkit.db.models import AgentRun, Evaluation
+from evalkit.db.models import AgentRun, Evaluation, ExperimentRun
 from evalkit.db.models import Experiment as ExperimentRow
 from evalkit.db.workspaces import WorkspaceStore
 from evalkit.store.base import AgentRunRecord, CaseFile, CaseView, IncomingOverlay, Selection
@@ -472,8 +472,9 @@ def test_dropped_cases_name_each_reason():
     dropped = DroppedCases(files=("fx-1",), conversations=("chat-1", "chat-2"), golden=("gold-1",))
     assert dropped.lines() == [
         "skipped 1 case(s) with fixture files; the agent accepts neither files nor file urls: fx-1",
-        "skipped 2 conversation case(s); this agent cannot hold a conversation: its harness "
-        "must declare accepts.conversation and serve its own trajectories: chat-1, chat-2",
+        "skipped 2 conversation case(s); this agent cannot hold a conversation: it must "
+        "declare provides.trajectory, and a harness must also declare accepts.conversation and "
+        "serve its own trajectories: chat-1, chat-2",
         "skipped 1 golden conversation case(s); golden cases run only in SDK runs: gold-1",
     ]
     assert DroppedCases().lines() == []
@@ -497,21 +498,21 @@ GOLDEN = {
 
 
 def test_conversation_cases_run_when_the_harness_accepts_them():
-    caps = Capabilities(agent="a", accepts={"conversation": True})
+    caps = Capabilities(agent="a", accepts={"conversation": True}, provides={"trajectory": True})
     kept, dropped = runnable([conversation_view("chat", SCRIPTED)], caps, traced=False)
     assert [c.case_id for c in kept] == ["chat"]
     assert dropped == DroppedCases()
 
 
 def test_conversation_cases_are_dropped_for_a_traced_harness_agent():
-    caps = Capabilities(agent="a", accepts={"conversation": True})
+    caps = Capabilities(agent="a", accepts={"conversation": True}, provides={"trajectory": True})
     kept, dropped = runnable([conversation_view("chat", SCRIPTED)], caps, traced=True)
     assert kept == []
     assert dropped == DroppedCases(conversations=("chat",))
 
 
 def test_golden_cases_are_dropped_for_harness_agents():
-    caps = Capabilities(agent="a", accepts={"conversation": True})
+    caps = Capabilities(agent="a", accepts={"conversation": True}, provides={"trajectory": True})
     cases = [conversation_view("gold", GOLDEN), conversation_view("chat", SCRIPTED)]
     kept, dropped = runnable(cases, caps, traced=False)
     assert [c.case_id for c in kept] == ["chat"]
@@ -519,7 +520,9 @@ def test_golden_cases_are_dropped_for_harness_agents():
 
 
 def test_golden_cases_run_in_sdk_runs():
-    caps = Capabilities(contract_version=SDK_CONTRACT_VERSION, agent="a")
+    caps = Capabilities(
+        contract_version=SDK_CONTRACT_VERSION, agent="a", provides={"trajectory": True}
+    )
     kept, dropped = runnable([conversation_view("gold", GOLDEN)], caps, traced=False)
     assert [c.case_id for c in kept] == ["gold"]
     assert dropped == DroppedCases()
@@ -853,6 +856,61 @@ async def test_refetch_trajectories_rescored_from_blob(tmp_path, stub_judges, se
         env.blob.objects[f"{tenant_prefix('default')}trajectories/{exp.agent_id}/{session_id}.json"]
     )
     assert stored["extra"]["trajectory_status"] == "valid"
+
+
+@pytest.mark.parametrize("timed", [True, False])
+async def test_refetch_splits_a_conversation_into_its_turns(
+    tmp_path, stub_judges, session_factory, timed
+):
+    fake = FakeHarness(capabilities_overrides={"provides": {"trajectory": False}})
+    env = await seed_env(session_factory, tmp_path, fake)
+    exp = await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
+    first = (await env.details(exp.id))[0]
+    conversation = {
+        "turns": 2,
+        "max_turns": 2,
+        "ended_by": "script_end",
+        "mode": "scripted",
+        "user_messages": ["hi", "and now?"],
+        "turn_started_at": ["2026-01-01T00:00:00Z", "2026-01-01T00:00:10Z"] if timed else None,
+        "turn_wall_ms": [1000, 1000] if timed else None,
+    }
+    async with session_factory() as s:
+        await s.execute(
+            update(AgentRun)
+            .where(AgentRun.id == first.agent_run_id)
+            .values(trajectory_status="unavailable", answer="done")
+        )
+        await s.execute(
+            update(ExperimentRun)
+            .where(ExperimentRun.agent_run_id == first.agent_run_id)
+            .values(conversation=conversation)
+        )
+        await s.commit()
+    session_id = first.agent_run.harness_run_id
+    messages = [("user", "hi"), ("agent", "hello"), ("user", "and now?"), ("agent", "done")]
+    fetched = {
+        "schema_version": "ATIF-v1.8",
+        "agent": {"name": "chat"},
+        "steps": [
+            {"step_id": i, "source": source, "message": text}
+            for i, (source, text) in enumerate(messages, 1)
+        ],
+    }
+    env.deps.sessions = StubSessions(
+        {
+            session_id: SessionTrajectory(
+                settled=True, root_present=True, span_count=4, trajectory=fetched
+            )
+        }
+    )
+    await evaluate_experiment(env.deps, exp.id, refetch_trajectories=True)
+    key = f"{tenant_prefix('default')}trajectories/{exp.agent_id}/{session_id}.json"
+    if not timed:
+        assert key not in env.blob.objects
+        return
+    extra = json.loads(env.blob.objects[key])["extra"]
+    assert [turn["first_step_id"] for turn in extra["conversation_turns"]] == [1, 3]
 
 
 async def test_harness_agent_with_traces_polls_the_session(tmp_path, stub_judges, session_factory):

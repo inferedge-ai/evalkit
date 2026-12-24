@@ -61,7 +61,8 @@
   and the run keeps the last one instead of joining them. `run_experiment` raises `TypeError` when a
   dataset has conversation cases and the task has no `messages` parameter.
   Harness runs hold the conversation when the harness declares
-  `accepts.conversation` (see the Harness API entry below). Other harness
+  `accepts.conversation` and `provides.trajectory` (see the Harness API entry
+  below). Other harness
   agents, and harness agents whose trajectories come from traces, skip
   conversation cases: `evalkit run` prints a "skipped N conversation
   case(s)" line, and `POST /api/experiments` lists them in
@@ -152,18 +153,16 @@
   react to something is checked on every occasion it came up. One about
   something that never came up is `not_exercised` and left out of the score.
   `conversation.success_condition` and `conversation.expect` are graded as
-  rubrics too. Every verdict names the turn or step. An agent that shares no
-  trajectory is graded on its messages. A conversation over 400,000
+  rubrics too. Every verdict names the turn or step. A conversation run
+  without a trajectory gets an error instead of a score. A conversation over 400,000
   characters is read with tools, which needs a judge that supports tool
   calling. Other cases are scored as before.
 
-- **Evaluators:** A trajectory rubric can be a mapping with `importance`:
-  `minor` is reported and never fails a conversation; `critical` makes a
-  conversation in which it never came up `not_tested`. Such a run gets no
-  score, counts as neither passed nor failed, and is counted in the
-  scorecard's `not_tested_runs`. Runs flagged by `simulator_fidelity` are
-  also left out of pass^k. `evalkit lint` adds `W-CONVERSATION-GOAL-UNSCORED`
-  and `W-IMPORTANCE-ONE-TURN`.
+- **Evaluators:** A conversation in which none of its trajectory rubrics came
+  up is `not_tested`: it gets no score, counts as neither passed nor failed,
+  and is counted in the scorecard's `not_tested_runs`. Runs flagged by
+  `simulator_fidelity` are also left out of pass^k. `evalkit lint` adds
+  `W-CONVERSATION-GOAL-UNSCORED`.
 
 - **Evaluators:** `claim_grounding` (`evaluators.conversation.claim_grounding:
   {}`) checks every figure and link the agent gave in a conversation against
@@ -222,7 +221,7 @@
   case without it.
 
 - **Server:** The Harness API takes conversations. A harness that declares
-  `accepts.conversation` gets each user turn as its own `POST /runs` with
+  `accepts.conversation` and `provides.trajectory` gets each user turn as its own `POST /runs` with
   `conversation: {session_id, messages}` (the dialogue so far, ending with the
   user turn) and `metadata.turn`, and answers with `{run_id, session_id}`.
   `GET /runs/{id}` may set `conversation_ended`, and
@@ -243,7 +242,8 @@
   harness that declares `accepts.conversation`, and reports a `conversation`
   row: it fails when the session id is missing or changes, a run id is reused
   or a turn does not complete, and warns when the model changes between turns
-  or a declared session trajectory misses a turn.
+  or a declared session trajectory misses a turn. It also fails when
+  `provides.trajectory` is false.
 
 - **Runs:** `--session-since` and `--session-until` on `evalkit runs list` and
   `runs pull` (`session_since`/`session_until` in the API,
@@ -326,13 +326,11 @@
   simulated user, and the tab shows why the conversation ended and what the
   simulated user was told. The `gauge_turns` reading is labelled "agent steps",
   since it counts the agent's steps and not the turns of the conversation.
-- **Web UI:** The page of a conversation case in a dataset shows the whole
-  conversation of the case's latest run, with a link to that run, instead of
-  only the first question. A case that has not run, or that changed since its
-  latest run, shows the messages written in the case. The page, and a run's
-  Case tab, also show what `conversation.expect` asks of each reply and
-  whether `stop_on_stuck` is set. The page loads only its own case:
-  `GET /api/experiments/{id}/runs` and `/cases` take an optional `case_id`.
+- **Web UI:** The page of a conversation case in a dataset shows how the case
+  is written: who plays the user, the turn limit, the scenario given to the
+  simulated user, the messages in the case, what `conversation.expect` asks of
+  each reply, and whether `stop_on_stuck` is set. The conversation of a run is
+  on the run's Case tab.
 - **Web UI:** Settings pages sit in a centred column, with each page's title
   and buttons at the top of the column instead of a bar across the page.
 - **Web UI:** Settings has an App settings section for admins, with

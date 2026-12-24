@@ -4,8 +4,6 @@ import pytest
 
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.conversation.record import ConversationRecord
-from evalkit.core.conversation.transport import Message
 from evalkit.core.evaluators import presentation, rubrics
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext, execute
 from evalkit.core.judge import JudgeUsage
@@ -114,17 +112,6 @@ async def graded_answer(monkeypatch, context: EvalContext) -> str:
     config = {"rubrics": [{"rubric": "A.", "type": "derived_computation"}]}
     await rubrics.answer_rubrics(context, config)
     return prompts[0].split("\nANSWER\n", 1)[1]
-
-
-def conversation(*messages: tuple[str, str], history_len: int = 0) -> ConversationRecord:
-    return ConversationRecord(
-        turns=1,
-        max_turns=4,
-        ended_by="script_end",
-        mode="scripted",
-        history_len=history_len,
-        messages=[Message(role=role, content=text) for role, text in messages],
-    )
 
 
 async def test_rubrics_grade_the_answer_on_a_single_turn(monkeypatch):

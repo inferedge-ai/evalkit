@@ -234,7 +234,7 @@ async def test_record_counts_user_turns_after_golden_history():
     spec = golden()
     _, state = await drive(spec, FakeTransport())
     record = conversation_record(spec, state, ended_by="script_end", session_id="s")
-    assert record.history_len == 2
+    assert len(record.user_messages) == 1
     assert record.turns == 1
     assert record.max_turns == 1
     assert record.mode == "golden"

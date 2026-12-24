@@ -234,13 +234,13 @@ async def test_conversation_check_fails_when_turn_1_fails(tmp_path):
     assert "turn 1" in report["conversation"]["detail"]
 
 
-async def test_conversation_check_warns_on_session_trajectory_without_trajectory(tmp_path):
+async def test_conversation_check_fails_without_trajectories(tmp_path):
     fake = FakeHarness(
         conversation="stateful",
         capabilities_overrides={"provides": {"trajectory": False}},
     )
     report = await run_check(tmp_path, fake)
-    assert report["conversation"]["status"] == "warn"
+    assert report["conversation"]["status"] == "fail"
     assert "provides.trajectory=false" in report["conversation"]["detail"]
 
 

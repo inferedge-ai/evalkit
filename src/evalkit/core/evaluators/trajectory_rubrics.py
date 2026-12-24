@@ -195,11 +195,12 @@ def _explanation(rubrics: list[str], verdicts: list[TrajectoryVerdict]) -> str:
     requires={"trajectory", "tool_calls"},
     emits=(SCORE_NAME,),
     uses_judge=True,
-    reads_messages_alone=True,
 )
 async def trajectory_rubrics(ctx: EvalContext, config: dict[str, Any]) -> list[ScoreRow]:
     cfg = TrajectoryRubrics.model_validate(config)
     if ctx.conversation is not None:
+        if ctx.trajectory_view is None:
+            raise ValueError("no trajectory recorded for this conversation")
         return [await grade_conversation(ctx, cfg, SCORE_NAME)]
     if ctx.trajectory_view is None:
         return [neutral_skip(SCORE_NAME, "no trajectory recorded for this run")]
@@ -207,7 +208,7 @@ async def trajectory_rubrics(ctx: EvalContext, config: dict[str, Any]) -> list[S
     trajectory = trajectory_json(ctx.trajectory_view.trajectory)
     case = ctx.require_case()
     question = str(compose_input(case.input, case.files).get("question", ""))
-    rubrics = cfg.texts()
+    rubrics = cfg.rubrics
     parsed = await _judge(ctx, user_prompt(question, rubrics, trajectory, ctx.answer), len(rubrics))
     score = sum(1 for v in parsed.verdicts if v.satisfied) / len(rubrics)
     return [

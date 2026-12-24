@@ -6,7 +6,6 @@ from evalkit.contracts.cases import (
     Case,
     FixtureEntry,
     Overlay,
-    TrajectoryRubrics,
     load_cases_from_yaml,
 )
 from evalkit.contracts.harness import DEFAULT_INPUT_SCHEMA
@@ -356,13 +355,6 @@ def test_a_goal_no_evaluator_scores_warns():
     [finding] = run_lint([chat_case(spec, evaluators={})])
     assert finding.code == "W-CONVERSATION-GOAL-UNSCORED"
     assert "conversation.expect only ends" in finding.message
-
-
-def test_importance_without_a_conversation_warns():
-    rubrics = [{"rubric": "Finds the price.", "importance": "critical"}]
-    case = make_case()
-    case.evaluators.trajectory.trajectory_rubrics = TrajectoryRubrics(rubrics=rubrics)
-    assert "W-IMPORTANCE-ONE-TURN" in codes(run_lint([case]))
 
 
 def test_simulated_with_success_condition_does_not_warn():

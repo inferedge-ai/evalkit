@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import Any
 
-from evalkit.core.conversation.record import MAX_MESSAGE_CHARS
 from evalkit.core.evaluators.base import EvalContext
 from evalkit.core.turn_view import TurnView
 
@@ -33,14 +31,9 @@ def conversation_view(ctx: EvalContext) -> TurnView:
     view = ctx.turn_view
     if view is None:
         raise ValueError("this run has no conversation")
-    if not view.turns or not view.turns[-1].shown:
-        return view
-    last = view.turns[-1]
-    cut = last.shown[-1]
-    if len(cut) != MAX_MESSAGE_CHARS or not ctx.answer.startswith(cut):
-        return view
-    whole = replace(last, shown=(*last.shown[:-1], ctx.answer))
-    return replace(view, turns=(*view.turns[:-1], whole))
+    if ctx.conversation is not None and view.alignment == "no_trajectory":
+        raise ValueError("the agent's replies were not recorded for this run")
+    return view
 
 
 def _reply_turns(ctx: EvalContext, number: int) -> str:

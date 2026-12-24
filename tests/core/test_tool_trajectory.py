@@ -329,7 +329,7 @@ def with_results(calls: list[tuple[str, dict, bool]], *, conversation: bool) -> 
     ]
     doc = validate_trajectory({"schema_version": "ATIF-v1.8", "steps": steps})
     record = ConversationRecord(
-        turns=1, max_turns=1, ended_by="script_end", mode="scripted", messages=[]
+        turns=1, max_turns=1, ended_by="script_end", mode="scripted", user_messages=[]
     )
     return replace(
         ctx([]), trajectory_view=TrajectoryView(doc), conversation=record if conversation else None

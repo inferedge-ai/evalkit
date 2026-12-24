@@ -47,7 +47,7 @@ Without `input_schema`, the default applies: an object with a required string `q
 
 ## Conversations
 
-A harness that can hold a conversation over several user turns declares `accepts.conversation: true`. evalkit then sends each user turn as its own `POST /runs`, with the same case `input` every turn and a `conversation` that holds the dialogue so far:
+A harness that can hold a conversation over several user turns declares `accepts.conversation: true` and `provides.trajectory: true`: evalkit reads the agent's replies from the trajectory. evalkit then sends each user turn as its own `POST /runs`, with the same case `input` every turn and a `conversation` that holds the dialogue so far:
 
 ```json
 {
@@ -73,10 +73,10 @@ A harness that can hold a conversation over several user turns declares `accepts
 - A harness whose trajectory for a turn holds the whole session up to that turn, not only the turn's own steps, also declares `provides.session_trajectory: true`.
 - An agent that asks the user through a tool, or shows the user content through one (a card, a form, a document), names those tools in `provides.user_input_tools` and `provides.shown_content_tools`, for example `"user_input_tools": ["ask_person"]`. Conversation scoring then reads each call's arguments as text shown to the user in that turn, and the answer a user-input tool returns as the user's next message, which opens a new turn. Turn numbers in scores and judge prompts count those turns, the judge sees the tool's name beside such a message (`"via": "ask_person"`), and a turn split this way has no duration of its own. A name may appear in one list only, once, without surrounding spaces.
 - Each turn is polled like any run and stopped after the agent's `run_timeout_seconds`. The whole conversation has its own limit, `conversation_timeout_seconds` (default 3600, set with `evalkit agents edit --conversation-timeout`): evalkit stops the turn that is running when it runs out and starts no further turn. The limit stops the agent only: a call to the simulated user or the stop judge that is already running is finished first, so a conversation can end some minutes after it.
-- A conversation case is one eval run. It is stored under the last turn's run id and the conversation's `session_id`; its workspace and artifacts are the last turn's, and the run's `conversation` holds the messages, the turns, why the conversation ended (`ended_by`) and each turn's run id. A `session_id` that another eval run of the agent already used fails the run.
-- The run's trajectory is the last turn's when the harness declares `provides.session_trajectory`; otherwise evalkit joins every turn's trajectory into one.
+- A conversation case is one eval run. It is stored under the last turn's run id and the conversation's `session_id`; its workspace and artifacts are the last turn's, and the run's `conversation` holds the user messages evalkit sent, the turns, why the conversation ended (`ended_by`) and each turn's run id. A `session_id` that another eval run of the agent already used fails the run.
+- The run's trajectory is the last turn's when the harness declares `provides.session_trajectory`; otherwise evalkit joins every turn's trajectory into one. When a turn's trajectory cannot be read, or does not hold the reply evalkit received, evalkit adds the user message and that reply to the stored trajectory.
 - A turn that runs on another model than the first completed turn does not fail the run: `notes` in the run's `conversation` says which turns differ. It also says when a conversation was too long (over 300,000 characters) to show the simulated user or the stop judge in full, or when the message or reply the stop judge checks was (over 50,000 characters).
-- Conversation cases are skipped for an agent whose trajectories come from traces, and golden conversation cases (`conversation.user.mode: golden`) run only in SDK runs.
+- Conversation cases are skipped for an agent that does not declare `provides.trajectory` or whose trajectories come from traces, and golden conversation cases (`conversation.user.mode: golden`) run only in SDK runs.
 
 ## Already have a harness? Keep it
 
@@ -110,4 +110,4 @@ The server stores the [app runs](concepts.md#app-run) of a shared agent whose ha
 evalkit harness check ouragent@dev
 ```
 
-runs a trivial call, exercises every declared capability and prints a pass/fail table. With `accepts.conversation` it also sends two user turns in one session: the row fails when the first turn returns no `session_id`, the second reuses the run id or returns another session, or a turn does not complete, and warns when the model changes between turns or the second turn's trajectory holds fewer than two user steps although `provides.session_trajectory` is declared. For a harness agent whose trajectory source is `otel` the trajectory row reads "from traces" and a session row reports the collected spans.
+runs a trivial call, exercises every declared capability and prints a pass/fail table. With `accepts.conversation` it also sends two user turns in one session: the row fails when `provides.trajectory` is false, the first turn returns no `session_id`, the second reuses the run id or returns another session, or a turn does not complete, and warns when the model changes between turns or the second turn's trajectory holds fewer than two user steps although `provides.session_trajectory` is declared. For a harness agent whose trajectory source is `otel` the trajectory row reads "from traces" and a session row reports the collected spans.

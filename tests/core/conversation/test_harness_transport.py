@@ -8,6 +8,7 @@ from evalkit.contracts.enums import RunStatus, TrajectoryStatus
 from evalkit.contracts.harness import RunMetadata
 from evalkit.contracts.settings import AgentSettings
 from evalkit.core.conversation.harness_transport import HarnessTransport
+from evalkit.core.conversation.trajectory_merge import messages_only
 from evalkit.core.conversation.transport import Message, TurnRequest
 from evalkit.core.harness import HarnessClient
 from tests.fake_agents import FAKE_SETTINGS, fake_agent
@@ -345,6 +346,29 @@ async def test_trajectory_fetch_session_mode_notes_missing_turns():
 
     assert status == TrajectoryStatus.PARTIAL
     assert note == "the session trajectory holds 1 user messages for 2 turns"
+
+
+async def test_trajectory_fetch_session_mode_keeps_the_messages_when_the_fetch_fails():
+    fake = FakeHarness(conversation="stateful")
+    transport = await transport_for(fake)
+    turns = await two_turns(transport)
+
+    async def unreachable(run_id):
+        raise httpx2.ConnectError("down")
+
+    transport._client.trajectory = unreachable
+    trajectory, status, note = await transport.fetch_trajectory()
+
+    assert status == TrajectoryStatus.UNAVAILABLE
+    assert note == "the session trajectory could not be fetched; only the messages are stored"
+    assert trajectory is not None and messages_only(trajectory)
+    said = [(step.source, step.message) for step in trajectory.steps]
+    assert said == [
+        ("user", "hi"),
+        ("agent", turns[0].answer),
+        ("user", "more"),
+        ("agent", turns[1].answer),
+    ]
 
 
 async def test_trajectory_fetch_per_turn_mode_merges():

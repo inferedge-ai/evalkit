@@ -139,7 +139,7 @@ async def test_an_invalid_run_is_pending_and_replaced_on_resume(session_factory,
         pending = await pending_runs(s, exp_id)
         left = await has_pending_runs(s, exp_id)
         retry = await record_run(s, exp_id, "q-1", 1, attempt("h2", RunStatus.COMPLETED), None)
-        replaced = (await run_details(s, exp_id, case_id="q-1"))[0]
+        replaced = (await run_details(s, exp_id))[0]
         await s.commit()
     assert (stored.invalid_reason, stored.conversation) == (reason, talk)
     assert (replaced.invalid_reason, replaced.conversation) == (None, None)

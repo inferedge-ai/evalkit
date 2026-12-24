@@ -8,7 +8,7 @@ from typing import Any, Literal, TypeGuard
 
 from evalkit.contracts.atif import ObservationResult, Step, Trajectory
 from evalkit.contracts.harness import Provides
-from evalkit.core.conversation.record import MAX_MESSAGE_CHARS, ConversationRecord
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.conversation.trajectory_merge import MISSING_TURNS, parse_stamp, subagent_name
 from evalkit.core.conversation.transport import Message
 from evalkit.core.trajectory import TrajectoryView, message_text, result_text, turn_groups
@@ -103,10 +103,11 @@ def build_turn_view(
     record: ConversationRecord | None,
     view: TrajectoryView | None,
     tools: UserFacingTools = NO_USER_FACING_TOOLS,
+    history: Sequence[Message] = (),
 ) -> TurnView | None:
     trajectory = view.trajectory if view is not None else None
     if record is not None:
-        built = _from_record(record, trajectory)
+        built = _from_record(record, trajectory, history)
     elif trajectory is not None:
         built = _from_trajectory(trajectory)
     else:
@@ -125,8 +126,10 @@ class _Split:
     unplaced: list[Step]
 
 
-def _from_record(record: ConversationRecord, trajectory: Trajectory | None) -> TurnView:
-    users, replies = _record_turns(record)
+def _from_record(
+    record: ConversationRecord, trajectory: Trajectory | None, history: Sequence[Message]
+) -> TurnView:
+    users = record.user_messages
     split = _split_main(trajectory, len(users))
     starts = _starts(record, split.groups, len(users))
     placed: dict[int, list[PlacedStep]] = {}
@@ -136,14 +139,14 @@ def _from_record(record: ConversationRecord, trajectory: Trajectory | None) -> T
         placed, sub_unplaced = _place_subagents(trajectory, starts)
     missing = _int_set((trajectory.extra or {}).get(MISSING_TURNS)) if trajectory else set()
     turns = []
-    for i, (user, reply) in enumerate(zip(users, replies, strict=True)):
+    for i, user in enumerate(users):
         main = split.groups[i] if split.groups else []
         steps = [PlacedStep(MAIN, s) for s in main] + placed.get(i, [])
         turns.append(
             Turn(
                 index=i + 1,
                 user=user,
-                shown=_shown(main, reply),
+                shown=_shown(main),
                 tool_calls=tool_call_views(steps),
                 steps=tuple(steps),
                 started_at=starts[i],
@@ -153,7 +156,7 @@ def _from_record(record: ConversationRecord, trajectory: Trajectory | None) -> T
         )
     return TurnView(
         turns=tuple(turns),
-        history=tuple(record.messages[: record.history_len]),
+        history=tuple(history),
         alignment=split.alignment,
         unassigned_steps=tuple([PlacedStep(MAIN, s) for s in split.unplaced] + sub_unplaced),
         truncated=record.truncated,
@@ -172,7 +175,7 @@ def _from_trajectory(trajectory: Trajectory) -> TurnView:
             Turn(
                 index=i + 1,
                 user=message_text(group[0].message),
-                shown=_shown(group, []),
+                shown=_shown(group),
                 tool_calls=tool_call_views(steps),
                 steps=tuple(steps),
                 started_at=starts[i],
@@ -186,18 +189,6 @@ def _from_trajectory(trajectory: Trajectory) -> TurnView:
             [PlacedStep(MAIN, s) for s in split.unplaced + left_out] + sub_unplaced
         ),
     )
-
-
-def _record_turns(record: ConversationRecord) -> tuple[list[str], list[list[str]]]:
-    users: list[str] = []
-    replies: list[list[str]] = []
-    for message in record.messages[record.history_len :]:
-        if message.role == "user":
-            users.append(message.content)
-            replies.append([])
-        elif message.role == "assistant" and replies:
-            replies[-1].append(message.content)
-    return users, replies
 
 
 def _split_main(trajectory: Trajectory | None, count: int) -> _Split:
@@ -221,13 +212,16 @@ def _marked(trajectory: Trajectory) -> tuple[list[Step], list[Step]]:
 
 
 def _split_stored(steps: list[Step], boundaries: Any, count: int) -> _Split | None:
-    if not isinstance(boundaries, list) or len(boundaries) != count or count == 0:
+    if not isinstance(boundaries, list) or not 0 < len(boundaries) <= count:
         return None
     raw = [b.get("first_step_id") if isinstance(b, dict) else None for b in boundaries]
     firsts = [f for f in raw if _is_int(f)]
-    if len(firsts) != count or any(a >= b for a, b in zip(firsts, firsts[1:], strict=False)):
+    if len(firsts) != len(boundaries) or any(
+        a >= b for a, b in zip(firsts, firsts[1:], strict=False)
+    ):
         return None
-    groups: list[list[Step]] = [[] for _ in firsts]
+    # a last message the agent never took has no boundary
+    groups: list[list[Step]] = [[] for _ in range(count)]
     unplaced: list[Step] = []
     for step in steps:
         owner = max((i for i, first in enumerate(firsts) if first <= step.step_id), default=None)
@@ -322,30 +316,8 @@ def _normal(text: str) -> str:
     return " ".join(text.split())
 
 
-def _shown(steps: Sequence[Step], recorded: Sequence[str]) -> tuple[str, ...]:
-    texts = [
-        text for s in steps if s.source == "agent" and (text := message_text(s.message)).strip()
-    ]
-    normals = [_normal(text) for text in texts]
-    missing = [reply for reply in recorded if _normal(reply) and not _present(reply, normals)]
-    return tuple(texts + missing)
-
-
-def _present(reply: str, normals: Sequence[str]) -> bool:
-    wanted = _normal(reply)
-    joined = " ".join(normals)
-    starts: list[int] = []
-    ends: set[int] = set()
-    at = 0
-    for text in normals:
-        starts.append(at)
-        ends.add(at + len(text))
-        at += len(text) + 1
-    was_cut = len(reply) >= MAX_MESSAGE_CHARS
-    return any(
-        joined.startswith(wanted, start) and (was_cut or start + len(wanted) in ends)
-        for start in starts
-    )
+def _shown(steps: Sequence[Step]) -> tuple[str, ...]:
+    return tuple(text for step in steps if (text := _agent_text(step)))
 
 
 def tool_call_views(steps: Sequence[PlacedStep]) -> tuple[ToolCallView, ...]:
@@ -387,8 +359,6 @@ def _split_turn(turn: Turn, tools: UserFacingTools) -> list[Turn]:
     parts = [_Part(turn.user, turn.asked_by)]
     for step in main:
         parts += _walk(step, parts[-1], tools)
-    told = sum(1 for step in main if _agent_text(step))
-    parts[-1].shown += turn.shown[told:]
     others = [placed for placed in turn.steps if placed.agent != MAIN]
     starts = [turn.started_at, *(_first_stamp(part.main) or part.asked_at for part in parts[1:])]
     owners = [_owner(placed.step, starts) or 0 for placed in others]

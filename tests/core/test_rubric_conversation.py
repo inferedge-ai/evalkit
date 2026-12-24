@@ -5,12 +5,12 @@ import pytest
 from evalkit.contracts.atif import validate_trajectory
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.conversation.record import ConversationRecord
-from evalkit.core.conversation.transport import Message
 from evalkit.core.evaluators import presentation, rubrics
 from evalkit.core.evaluators.base import EvalContext
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.trajectory import TrajectoryView
 from evalkit.store.base import CaseView
+from tests.chats import chat_view
 
 CHAT = [
     ("user", "How long do I fast?"),
@@ -20,12 +20,18 @@ CHAT = [
 ]
 
 
-def chat(*messages: tuple[str, str], history_len: int = 0) -> EvalContext:
+def chat(*messages: tuple[str, str], history: list[dict] | None = None) -> EvalContext:
     spoken = messages or CHAT
     return EvalContext(
-        case=CaseView(case_ref=1, case_id="c1", content_hash="h", input={"question": "q"}),
+        case=CaseView(
+            case_ref=1,
+            case_id="c1",
+            content_hash="h",
+            input={"question": "q"},
+            conversation={"user": {"mode": "scripted"}, "history": history or []},
+        ),
         answer=spoken[-1][1],
-        trajectory_view=None,
+        trajectory_view=chat_view(*spoken),
         wall_ms=1,
         judge_cfg=JudgeSettings(base_url="http://j", model="m"),
         conversation=ConversationRecord(
@@ -33,8 +39,7 @@ def chat(*messages: tuple[str, str], history_len: int = 0) -> EvalContext:
             max_turns=4,
             ended_by="script_end",
             mode="scripted",
-            history_len=history_len,
-            messages=[Message(role=role, content=text) for role, text in spoken],
+            user_messages=[text for role, text in spoken if role == "user"],
         ),
     )
 
@@ -80,7 +85,9 @@ async def test_the_judge_is_told_how_to_treat_two_values_and_the_users_own(monke
 
 
 async def test_history_the_agent_did_not_write_is_left_out(monkeypatch):
-    _, [prompt] = await grade(monkeypatch, chat(*CHAT, history_len=2), ["satisfied"], [fact()])
+    history = [{"role": role, "content": text} for role, text in CHAT[:2]]
+    context = chat(*CHAT[2:], history=history)
+    _, [prompt] = await grade(monkeypatch, context, ["satisfied"], [fact()])
     assert [line["content"] for line in lines(prompt)] == [CHAT[2][1], CHAT[3][1]]
 
 

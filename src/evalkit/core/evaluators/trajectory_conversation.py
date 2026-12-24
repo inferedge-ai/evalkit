@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from evalkit.contracts.cases import Importance, TrajectoryRubric, TrajectoryRubrics
+from evalkit.contracts.cases import TrajectoryRubrics
 from evalkit.core.evaluators.base import EvalContext
 from evalkit.core.evaluators.conversation_scoring import (
     NOT_EXERCISED,
@@ -46,7 +46,6 @@ Verdict = Literal["satisfied", "unsatisfied", "not_exercised", "not_shown"]
 @dataclass(frozen=True)
 class Asked:
     text: str
-    importance: Importance
     asked_by: str | None = None
 
 
@@ -104,12 +103,6 @@ steps that could not be placed in a turn. A result longer than
 {RESULT_CAP_CHARS} characters is cut there and ends with
 "[cut at {RESULT_CAP_CHARS} characters]"; the rest of it is not shown."""
 
-_MESSAGES_ONLY = """\
-The conversation is listed turn by turn, one JSON object per line: the user's
-message, then what the assistant showed the user. Lines with "history": true
-are earlier conversation the assistant was given, not its work. The assistant's
-steps and tool calls were not recorded."""
-
 _GRADING = """\
 For each rubric, work in this order.
 
@@ -145,8 +138,7 @@ For each rubric, work in this order.
    an every_time rubric that is satisfied because nothing ever put it at risk."""
 
 _NOT_SHOWN = """\
-Because the steps were not recorded, or not for every turn, there is one more
-verdict:
+Because the steps were not recorded for every turn, there is one more verdict:
    not_shown      the rubric is about work behind the messages, such as a check
                   or an action, in turns whose steps were not recorded, and
                   what is there does not show either way whether it was done."""
@@ -163,11 +155,10 @@ it. Grade every rubric independently of the others."""
 
 
 def asked_rubrics(ctx: EvalContext, cfg: TrajectoryRubrics) -> list[Asked]:
-    written = [
-        Asked(r.rubric, r.importance) if isinstance(r, TrajectoryRubric) else Asked(r, "normal")
-        for r in cfg.rubrics
+    return [
+        *(Asked(rubric) for rubric in cfg.rubrics),
+        *(Asked(text, field) for field, text in asked_in_case(ctx)),
     ]
-    return written + [Asked(text, "normal", field) for field, text in asked_in_case(ctx)]
 
 
 def render_conversation(view: TurnView) -> str:
@@ -196,8 +187,7 @@ def _prompt(view: TurnView, asked: Sequence[Asked], legend: str, heading: str, b
 
 
 def conversation_prompt(view: TurnView, asked: Sequence[Asked]) -> str:
-    legend = _MESSAGES_ONLY if view.alignment == "no_trajectory" else _BY_TURN
-    return _prompt(view, asked, legend, "CONVERSATION", render_conversation(view))
+    return _prompt(view, asked, _BY_TURN, "CONVERSATION", render_conversation(view))
 
 
 def reader_prompt(view: TurnView, asked: Sequence[Asked]) -> str:
@@ -326,7 +316,6 @@ def _rows(
             {
                 "index": index,
                 "rubric": item.text,
-                **({} if item.importance == "normal" else {"importance": item.importance}),
                 **({} if item.asked_by is None else {"from": item.asked_by}),
                 "verdict": verdict,
                 "evidence": _real_places(where, places),
@@ -337,36 +326,23 @@ def _rows(
     return rows
 
 
-def _untested_reason(rows: Sequence[dict[str, Any]], counted: int) -> str | None:
-    critical = [
-        row["index"]
-        for row in rows
-        if row.get("importance") == "critical" and row["verdict"] in (NOT_EXERCISED, "not_shown")
-    ]
-    if critical:
-        return f"critical rubrics {critical} were never put to the test"
+def _untested_reason(rows: Sequence[dict[str, Any]]) -> str | None:
     if any(r.get("from") == "success_condition" and r["verdict"] == "not_shown" for r in rows):
-        return "the recorded messages do not show whether the success_condition was reached"
-    only_minor = all(row.get("importance") == "minor" for row in rows)
-    graded = any(row["verdict"] in ("satisfied", "unsatisfied") for row in rows)
-    if counted or (only_minor and graded):
+        return "the recorded steps do not show whether the success_condition was reached"
+    if any(row["verdict"] in ("satisfied", "unsatisfied") for row in rows):
         return None
-    return "no rubric that can fail the run was put to the test"
+    return "no rubric was put to the test"
 
 
 def score_row(name: str, rows: Sequence[dict[str, Any]], *, read_on_demand: bool) -> ScoreRow:
     graded = [r for r in rows if r["verdict"] in ("satisfied", "unsatisfied")]
-    counted = [r for r in graded if r.get("importance") != "minor"]
-    met = sum(1 for r in counted if r["verdict"] == "satisfied")
-    untested = _untested_reason(rows, len(counted)) if met == len(counted) else None
+    met = sum(1 for r in graded if r["verdict"] == "satisfied")
+    untested = _untested_reason(rows) if met == len(graded) else None
     body: dict[str, Any] = {
         "satisfied": met,
-        "total": len(counted),
+        "total": len(graded),
         "not_exercised": sum(1 for r in rows if r["verdict"] == NOT_EXERCISED),
         "not_shown": sum(1 for r in rows if r["verdict"] == "not_shown"),
-        "minor_unsatisfied": sum(
-            1 for r in graded if r not in counted and r["verdict"] != "satisfied"
-        ),
         **({"not_tested": untested} if untested else {}),
         "verdicts": list(rows),
         **({"read_on_demand": True} if read_on_demand else {}),
@@ -378,8 +354,8 @@ def score_row(name: str, rows: Sequence[dict[str, Any]], *, read_on_demand: bool
         )
     return ScoreRow(
         name=name,
-        score=conversation_score(met, len(counted)),
-        label="pass" if met == len(counted) else "fail",
+        score=conversation_score(met, len(graded)),
+        label="pass" if met == len(graded) else "fail",
         explanation=explanation,
         annotator_kind="LLM",
     )

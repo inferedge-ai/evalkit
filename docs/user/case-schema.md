@@ -60,7 +60,7 @@ A harness declares its own `input_schema` in `GET /capabilities` ([Harness API](
 
 ## Conversations
 
-A case with a `conversation` block is a conversation: evalkit plays the user and the agent answers each user message in turn, in one session. The whole conversation is one run. SDK runs play every conversation case. A harness agent plays them when its capabilities declare `accepts.conversation` and its trajectories don't come from traces, and it skips `golden` cases; any other agent skips conversation cases.
+A case with a `conversation` block is a conversation: evalkit plays the user and the agent answers each user message in turn, in one session. The whole conversation is one run. SDK runs play every conversation case, unless the agent sets `provides.trajectory` to false. A harness agent plays them when its capabilities declare `accepts.conversation` and `provides.trajectory` and its trajectories don't come from traces, and it skips `golden` cases; any other agent skips conversation cases. The run's `conversation` holds the user messages evalkit sent; the agent's replies are in the run's trajectory.
 
 `input.question` is always the user's first message. `conversation.user.mode` says who plays the user after that:
 
@@ -125,7 +125,7 @@ When evalkit's own judge fails while it plays the user ("simulated user failed: 
       simulator_fidelity: {}
 ```
 
-The evaluators are the same as for any other case. `answer_rubrics` and `presentation_judge` read everything the agent showed the user in every turn, without `history`; the ones under `evaluators.trajectory` read the trajectory of the whole conversation. When the agent shares no trajectory, a message before the last reply is read up to 20,000 characters.
+The evaluators are the same as for any other case. `answer_rubrics` and `presentation_judge` read everything the agent showed the user in every turn, without `history`; the ones under `evaluators.trajectory` read the trajectory of the whole conversation.
 
 `answer_rubrics` grades a conversation on all of it, not on its best message. A fact is `incorrect` when the agent gives the right value once and a different one elsewhere, or corrects a wrong value only after the user questioned it. A value only the user stated does not count. A rubric about something the user never asked is `not_exercised` and left out of the score, and one rubric that is not met fails the run: `answer_rubric_score` is then capped at 0.79. In `presentation_judge`, a property must hold in every reply it applies to.
 
@@ -133,10 +133,11 @@ The evaluators are the same as for any other case. `answer_rubrics` and `present
 
 - One unmet rubric fails the run. The score is 1 when every rubric is met; otherwise it is the share met, capped at 0.79, so a failed run still shows how close it was.
 - A rubric about how to react to something is checked on every occasion it came up, and one bad reaction breaks it.
-- A rubric about something that never came up (`not_exercised`) is left out of the score. When no rubric that can fail the run came up, or one marked `importance: critical` did not, the run is `not_tested`: it gets no score, and it counts as neither passed nor failed.
+- A rubric about something that never came up (`not_exercised`) is left out of the score. When no rubric came up, the run is `not_tested`: it gets no score, and it counts as neither passed nor failed.
 - `success_condition` and each `expect` entry are graded as rubrics too. `evalkit lint` warns (`W-CONVERSATION-GOAL-UNSCORED`) when a case has one and no `trajectory_rubrics`.
 - Every verdict says where: a turn, a step, or both.
-- When the agent shares no trajectory, the judge reads the messages alone, and a rubric about work they don't show (`not_shown`) is left out of the score. When that is the `success_condition`, the run is `not_tested`. The same goes for a turn whose steps were not recorded.
+- It needs the run's trajectory: without one it reports an error and gives no score.
+- When the steps of some turns were not recorded, a rubric about work in those turns is `not_shown` and left out of the score. When that is the `success_condition`, the run is `not_tested`.
 - A conversation over 400,000 characters is read with tools, one turn at a time, which needs a judge that supports tool calling.
 
 A suite's `defaults.max_response_time` is not applied to conversation cases, and `evalkit lint` refuses `max_response_time` on one: it caps a single run, and a conversation is several replies.
@@ -210,19 +211,6 @@ evaluators:
         - Retrieves FY2024 Platform revenue as $3,522,776,000.
         - Rounds the final figure to the nearest basis point.
 ```
-
-In a conversation case, a rubric can say how much it matters. An entry is then a mapping:
-
-```yaml
-      rubrics:
-        - rubric: When the user disputes a figure, checks it again before answering.
-          importance: critical   # the case exists to test this
-        - Gives the refund amount in the user's currency.
-        - rubric: Explains financial terms in plain words.
-          importance: minor      # reported, never fails the run
-```
-
-`normal` is the default: the run fails when the rubric is not met. `critical` does the same, and a run in which it never came up is `not_tested`. `minor` never fails the run.
 
 ### tool_trajectory_match
 

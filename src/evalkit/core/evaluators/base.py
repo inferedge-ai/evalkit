@@ -1,11 +1,12 @@
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, Literal
 
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.conversation.record import ConversationRecord
+from evalkit.core.conversation.transport import Message
 from evalkit.core.judge import JudgeUsage
 from evalkit.core.reliability import PASS_THRESHOLD
 from evalkit.core.trajectory import RunMetrics, TrajectoryView
@@ -50,10 +51,18 @@ class EvalContext:
     judge_api_key: str | None = None
     conversation: ConversationRecord | None = None
     user_facing: UserFacingTools = NO_USER_FACING_TOOLS
+    messages_view: TrajectoryView | None = None
 
     @cached_property
     def turn_view(self) -> TurnView | None:
-        return build_turn_view(self.conversation, self.trajectory_view, self.user_facing)
+        return self.turns_as_sent(self.user_facing)
+
+    def turns_as_sent(self, tools: UserFacingTools = NO_USER_FACING_TOOLS) -> TurnView | None:
+        """Without `tools`, one turn for each user message of the conversation record."""
+        spec = (self.case.conversation if self.case else None) or {}
+        history = [Message.model_validate(message) for message in spec.get("history") or []]
+        view = self.trajectory_view or self.messages_view
+        return build_turn_view(self.conversation, view, tools, history)
 
     def require_case(self) -> CaseView:
         if self.case is None:
@@ -82,7 +91,6 @@ class BuiltinEval:
     emits: tuple[str, ...]
     uses_judge: bool = False
     local_only: bool = False
-    reads_messages_alone: bool = False
 
 
 BUILTIN_EVALUATORS: dict[str, BuiltinEval] = {}
@@ -95,7 +103,6 @@ def builtin_evaluator(
     emits: tuple[str, ...] | None = None,
     uses_judge: bool = False,
     local_only: bool = False,
-    reads_messages_alone: bool = False,
 ):
     def decorate(fn: EvalFn) -> EvalFn:
         BUILTIN_EVALUATORS[name] = BuiltinEval(
@@ -106,7 +113,6 @@ def builtin_evaluator(
             emits=emits or (name,),
             uses_judge=uses_judge,
             local_only=local_only,
-            reads_messages_alone=reads_messages_alone,
         )
         return fn
 
@@ -133,10 +139,7 @@ async def execute(
     config: dict[str, Any],
     capabilities: Capabilities,
 ) -> list[ScoreRow]:
-    gated = not gate(evaluator, capabilities)
-    if gated and evaluator.reads_messages_alone and ctx.conversation is not None:
-        ctx, gated = replace(ctx, trajectory_view=None), False
-    if gated:
+    if not gate(evaluator, capabilities):
         missing = sorted(
             flag for flag in evaluator.requires if not getattr(capabilities.provides, flag, False)
         )

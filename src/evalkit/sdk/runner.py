@@ -36,7 +36,7 @@ from evalkit.core.agents import AgentDefinition, explicit
 from evalkit.core.blob import trajectory_key
 from evalkit.core.capabilities import sdk_capabilities
 from evalkit.core.conversation.simulated import SimulatorSetup
-from evalkit.core.conversation.trajectory_merge import align_turns
+from evalkit.core.conversation.trajectory_merge import align_turns, from_messages, messages_only
 from evalkit.core.costmap import load_cost_map
 from evalkit.core.python_eval import PythonEvaluator
 from evalkit.core.runner import (
@@ -437,18 +437,11 @@ async def settle_and_record(
             outcome.trajectory = None
     trajectory_doc: dict[str, Any] | None = None
     note: str | None = None
-    status: str | None
-    if outcome.trajectory is not None:
-        try:
-            validate_trajectory(outcome.trajectory)
-            trajectory_doc, note = outcome.trajectory, outcome.trajectory_note
-            status = "valid" if note is None else "partial"
-        except TrajectoryValidationError as exc:
-            status = "invalid"
-            deps.progress(f"run {case.case_id} #{repetition}: pushed trajectory invalid: {exc}")
-    elif outcome.session_id is None:
-        status = "unavailable"
-    else:
+    status: str
+    status = "unavailable"
+    polled = False
+    if outcome.reads_session:
+        assert outcome.session_id is not None
         assert deps.sessions is not None
         trajectory_doc, status, note = await poll_trajectory(
             deps.sessions,
@@ -459,22 +452,37 @@ async def settle_and_record(
             wait_setting=budget.setting,
             origin=budget.origin,
         )
+        polled = trajectory_doc is not None
+    if trajectory_doc is None and outcome.trajectory is not None:
+        try:
+            validate_trajectory(outcome.trajectory)
+            trajectory_doc, note = outcome.trajectory, outcome.trajectory_note
+            status = "valid" if note is None else "partial"
+        except TrajectoryValidationError as exc:
+            status, note = "invalid", "the pushed trajectory is not valid ATIF"
+            deps.progress(f"run {case.case_id} #{repetition}: pushed trajectory invalid: {exc}")
+    if trajectory_doc is None and outcome.turn_marks:
+        messages = from_messages(outcome.turn_marks, outcome.session_id)
+        trajectory_doc = messages.model_dump(mode="json", exclude_none=True)
+        status = "unavailable"
+        note = f"{note or 'no trajectory was recorded'}; only the messages are stored"
     key: str | None = None
     metrics: dict[str, Any] = {}
     if trajectory_doc is not None:
         trajectory = validate_trajectory(trajectory_doc)
-        if outcome.turn_marks and outcome.trajectory is None:
+        if polled and outcome.turn_marks:
             trajectory = align_turns(trajectory, outcome.turn_marks)
         backfill_step_costs(trajectory, load_cost_map(deps.cfg.cost_map), model or outcome.model)
-        if status == "partial":
+        if status != "valid":
             trajectory.extra = {**(trajectory.extra or {}), "trajectory_status": status}
         key = trajectory_key(exp.agent_id, outcome.session_id or outcome.run_id)
         await deps.blob_store.put_object(
             key, json.dumps(trajectory.model_dump(exclude_none=True)).encode()
         )
-        metrics = derive_metrics(TrajectoryView(trajectory), outcome.wall_ms).model_dump(
-            exclude_none=True
-        )
+        if not messages_only(trajectory):
+            metrics = derive_metrics(TrajectoryView(trajectory), outcome.wall_ms).model_dump(
+                exclude_none=True
+            )
     metrics.setdefault("duration_ms", outcome.wall_ms)
     await deps.store.record_run(
         exp.id,
@@ -489,7 +497,7 @@ async def settle_and_record(
             started_at=outcome.started,
             ended_at=datetime.now(UTC),
             trajectory_key=key,
-            trajectory_status=TrajectoryStatus(status) if status else None,
+            trajectory_status=TrajectoryStatus(status),
             trajectory_note=note,
             metrics=metrics,
             title=case_title(case.input),
@@ -654,14 +662,9 @@ async def _dry_run(
         progress(f"  answer: {outcome.answer if outcome.answer is not None else outcome.output}")
         if outcome.error:
             progress(f"  error: {outcome.error}")
-        status: str | None = None
-        if outcome.trajectory is not None:
-            status = "valid" if outcome.trajectory_note is None else "partial"
-            progress(f"  pushed trajectory: {len(outcome.trajectory.get('steps') or [])} steps")
-            if outcome.trajectory_note is not None:
-                progress(f"  {outcome.trajectory_note}")
-        elif outcome.session_id is not None:
-            assert deps.sessions is not None
+        status: str | None = "unavailable"
+        if outcome.reads_session:
+            assert deps.sessions is not None and outcome.session_id is not None
             try:
                 status = await _report_session(
                     api,
@@ -675,11 +678,15 @@ async def _dry_run(
             except ApiRequestError as exc:
                 status = "unavailable"
                 progress(f"  session {outcome.session_id}: trajectory read failed: {exc}")
-        else:
-            status = "unavailable"
+        pushed = outcome.trajectory if status == "unavailable" else None
+        if pushed is not None:
+            status = "valid" if outcome.trajectory_note is None else "partial"
+            progress(f"  pushed trajectory: {len(pushed.get('steps') or [])} steps")
+            if outcome.trajectory_note is not None:
+                progress(f"  {outcome.trajectory_note}")
         run_url = (
             links.build_agent_run_url(server_url, slug(agent_ref), outcome.session_id)
-            if outcome.trajectory is None and outcome.session_id is not None
+            if pushed is None and outcome.session_id is not None
             else None
         )
         if run_url is not None:

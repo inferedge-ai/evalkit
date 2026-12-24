@@ -329,14 +329,15 @@ get_trajectory.
 
 Args:
   experiment_id: One experiment id.
-  failed_only: Only runs with an error or a score below 1. Default false.
+  failed_only: Only runs with an error, an `invalid_reason` or a score below 1. Default
+    false.
   limit: 1-200. Default 50.
   offset: Pass `meta.next_offset` while `meta.has_more` is true.
 
 Returns:
-  {"data": [{"id", "case_id", "repetition", "status", "error", "answer", "started_at",
-    "ended_at", "metrics", "evaluations": [{"name", "kind", "value", "label", "explanation",
-    "error"}]}],
+  {"data": [{"id", "case_id", "repetition", "status", "error", "invalid_reason", "answer",
+    "started_at", "ended_at", "metrics", "evaluations": [{"name", "kind", "value", "label",
+    "explanation", "error"}]}],
    "meta": {"count", "total", "has_more", "next_offset"?, "agent"}}
 
 Errors:

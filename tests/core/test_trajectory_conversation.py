@@ -6,8 +6,7 @@ import pytest
 from evalkit.contracts.atif import validate_trajectory
 from evalkit.contracts.harness import Capabilities
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.conversation.record import MAX_MESSAGE_CHARS, ConversationRecord
-from evalkit.core.conversation.transport import Message
+from evalkit.core.conversation.record import ConversationRecord
 from evalkit.core.evaluators import trajectory_conversation as tc
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext, execute
 from evalkit.core.judge import JudgeUsage
@@ -18,7 +17,6 @@ from evalkit.store.base import CaseView
 CAPS = Capabilities.model_validate(
     {"agent": "x", "provides": {"trajectory": True, "tool_calls": True}}
 )
-NO_STEPS = Capabilities.model_validate({"agent": "x", "provides": {"trajectory": False}})
 EVALUATOR = BUILTIN_EVALUATORS["trajectory_rubrics"]
 
 
@@ -42,11 +40,7 @@ def trajectory(turns: int) -> TrajectoryView:
     return TrajectoryView(validate_trajectory({"schema_version": "ATIF-v1.8", "steps": steps}))
 
 
-def chat(turns: int = 3, *, conversation: dict | None = None, steps: bool = True) -> EvalContext:
-    messages = []
-    for turn in range(1, turns + 1):
-        messages.append(Message(role="user", content=f"ask {turn}"))
-        messages.append(Message(role="assistant", content=f"reply {turn}"))
+def chat(turns: int = 3, *, conversation: dict | None = None) -> EvalContext:
     return EvalContext(
         case=CaseView(
             case_ref=1,
@@ -56,13 +50,23 @@ def chat(turns: int = 3, *, conversation: dict | None = None, steps: bool = True
             conversation=conversation,
         ),
         answer=f"reply {turns}",
-        trajectory_view=trajectory(turns) if steps else None,
+        trajectory_view=trajectory(turns),
         wall_ms=1,
         judge_cfg=JudgeSettings(base_url="http://j", model="m"),
         conversation=ConversationRecord(
-            turns=turns, max_turns=5, ended_by="script_end", mode="scripted", messages=messages
+            turns=turns,
+            max_turns=5,
+            ended_by="script_end",
+            mode="scripted",
+            user_messages=[f"ask {turn}" for turn in range(1, turns + 1)],
         ),
     )
+
+
+def missing_steps(context: EvalContext, *turns: int) -> EvalContext:
+    extra = {"conversation_missing_turns": list(turns)}
+    document = context.trajectory_view.trajectory.model_copy(update={"extra": extra})
+    return replace(context, trajectory_view=TrajectoryView(document))
 
 
 def verdict(index: int, word: str, where: str = "turn 1", **kwargs) -> tc.ConversationVerdict:
@@ -85,8 +89,8 @@ def judge(monkeypatch):
     return fake
 
 
-async def grade(context: EvalContext, rubrics: list, caps: Capabilities = CAPS):
-    [row] = await execute(EVALUATOR, context, {"rubrics": rubrics}, caps)
+async def grade(context: EvalContext, rubrics: list):
+    [row] = await execute(EVALUATOR, context, {"rubrics": rubrics}, CAPS)
     return row, json.loads(row.explanation)
 
 
@@ -113,31 +117,13 @@ async def test_nothing_put_to_the_test_is_not_tested(judge):
     judge.answers.append([verdict(1, "not_exercised", "")])
     row, detail = await grade(chat(), ["when disputed, checks again"])
     assert (row.score, row.label) == (None, "not_tested")
-    assert detail["not_tested"] == "no rubric that can fail the run was put to the test"
+    assert detail["not_tested"] == "no rubric was put to the test"
 
 
-CRITICAL = {"rubric": "when disputed, checks again", "importance": "critical"}
-
-
-async def test_a_critical_rubric_that_never_came_up_makes_the_run_not_tested(judge):
-    judge.answers.append([verdict(1, "satisfied"), verdict(2, "not_exercised", "")])
-    row, detail = await grade(chat(), ["a", CRITICAL])
-    assert (row.score, row.label) == (None, "not_tested")
-    assert "[2]" in detail["not_tested"]
-
-
-async def test_a_failure_counts_even_when_the_critical_rubric_never_came_up(judge):
+async def test_a_failure_counts_even_when_another_rubric_never_came_up(judge):
     judge.answers.append([verdict(1, "unsatisfied"), verdict(2, "not_exercised", "")])
-    row, _ = await grade(chat(), ["a", CRITICAL])
+    row, _ = await grade(chat(), ["a", "when disputed, checks again"])
     assert (row.score, row.label) == (0.0, "fail")
-
-
-async def test_a_minor_rubric_is_reported_and_never_fails_the_run(judge):
-    judge.answers.append([verdict(1, "satisfied"), verdict(2, "unsatisfied")])
-    row, detail = await grade(chat(), ["a", {"rubric": "no jargon", "importance": "minor"}])
-    assert (row.score, row.label) == (1.0, "pass")
-    assert (detail["total"], detail["minor_unsatisfied"]) == (1, 1)
-    assert detail["verdicts"][1]["importance"] == "minor"
 
 
 def occasion(turn: int, met: bool) -> dict:
@@ -206,30 +192,19 @@ async def test_a_rule_nothing_put_at_risk_needs_no_place(judge):
     assert detail["verdicts"][0]["evidence"] == ""
 
 
-@pytest.mark.parametrize(("word", "unmet"), [("satisfied", 0), ("unsatisfied", 1)])
-async def test_a_case_with_only_minor_rubrics_passes(judge, word, unmet):
-    judge.answers.append([verdict(1, word)])
-    row, detail = await grade(chat(), [{"rubric": "no jargon", "importance": "minor"}])
-    assert (row.score, row.label, detail["minor_unsatisfied"]) == (1.0, "pass", unmet)
-
-
 GOAL = {"user": {"mode": "simulated"}, "success_condition": "The refund is issued."}
 
 
-async def test_a_goal_the_messages_cannot_show_is_not_a_pass(judge):
+async def test_a_goal_the_recorded_steps_cannot_show_is_not_a_pass(judge):
     judge.answers.append([verdict(1, "satisfied"), verdict(2, "not_shown", "")])
-    row, detail = await grade(chat(conversation=GOAL, steps=False), ["is polite"], NO_STEPS)
+    row, detail = await grade(missing_steps(chat(conversation=GOAL), 3), ["is polite"])
     assert (row.score, row.label) == (None, "not_tested")
     assert "success_condition" in detail["not_tested"]
 
 
 async def test_missing_steps_in_one_turn_are_told_and_not_held_against_the_agent(judge):
     judge.answers.append([verdict(1, "satisfied"), verdict(2, "not_shown", "")])
-    context = chat()
-    extra = {"conversation_missing_turns": [2]}
-    document = context.trajectory_view.trajectory.model_copy(update={"extra": extra})
-    context = replace(context, trajectory_view=TrajectoryView(document))
-    row, detail = await grade(context, ["a", "looks it up"])
+    row, detail = await grade(missing_steps(chat(), 2), ["a", "looks it up"])
     assert (row.score, detail["not_shown"]) == (1.0, 1)
     assert "not_shown      the rubric" in judge.prompts[0]
     assert (
@@ -286,29 +261,16 @@ async def test_the_prompt_lists_messages_and_steps_by_turn(judge):
     assert lines[2]["content"] == "reply 1"
 
 
-async def test_an_agent_that_shares_no_steps_is_graded_on_its_messages(judge):
-    judge.answers.append([verdict(1, "satisfied"), verdict(2, "not_shown", "")])
-    row, detail = await grade(chat(), ["Says the price", "Looks the price up"], NO_STEPS)
-    assert row.score == 1.0
-    assert (detail["total"], detail["not_shown"]) == (1, 1)
-    assert "result 1" not in judge.prompts[0]
-    assert "were not recorded" in judge.prompts[0]
+async def test_a_conversation_without_a_trajectory_is_an_error(judge):
+    with pytest.raises(ValueError, match="no trajectory recorded for this conversation"):
+        await grade(replace(chat(), trajectory_view=None), ["a"])
+    assert judge.prompts == []
 
 
 async def test_not_shown_is_no_way_out_when_the_steps_are_there(judge):
     judge.answers.append([verdict(1, "not_shown", "")])
     row, _ = await grade(chat(), ["Looks the price up"])
     assert row.score == 0.0
-
-
-async def test_a_last_reply_cut_in_the_record_is_read_whole(judge):
-    judge.answers.append([verdict(1, "satisfied")])
-    context = chat(1, steps=False)
-    whole = "x" * MAX_MESSAGE_CHARS + " the end"
-    context.answer = whole
-    context.conversation.messages[-1] = Message(role="assistant", content=whole[:MAX_MESSAGE_CHARS])
-    await grade(context, ["a"])
-    assert "the end" in judge.prompts[0]
 
 
 async def test_a_conversation_too_long_for_one_prompt_is_read_with_tools(monkeypatch):

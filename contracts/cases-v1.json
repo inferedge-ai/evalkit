@@ -707,48 +707,14 @@
       "title": "TrajectoryEvaluators",
       "type": "object"
     },
-    "TrajectoryRubric": {
-      "additionalProperties": false,
-      "properties": {
-        "rubric": {
-          "description": "The checkpoint, as a single sentence.",
-          "minLength": 1,
-          "title": "Rubric",
-          "type": "string"
-        },
-        "importance": {
-          "default": "normal",
-          "description": "In a conversation case. normal: the conversation fails when it is not met. critical: the same, and a conversation in which it never came up is not tested instead of passed. minor: reported, and never fails the conversation. No effect in other cases, where every rubric counts the same.",
-          "enum": [
-            "critical",
-            "normal",
-            "minor"
-          ],
-          "title": "Importance",
-          "type": "string"
-        }
-      },
-      "required": [
-        "rubric"
-      ],
-      "title": "TrajectoryRubric",
-      "type": "object"
-    },
     "TrajectoryRubrics": {
       "additionalProperties": false,
       "description": "Checkpoints the recorded trajectory must show, one sentence each: an\nintermediate value the derivation needs (\"Retrieves FY2024 Platform revenue\nas $3,522,776,000\") or a process step in plain language (\"Rounds the final\nfigure to the nearest basis point\"). Order is not graded. By convention a\nrubric never names a tool, skill or MCP server, so the case stays portable\nacross harnesses.",
       "properties": {
         "rubrics": {
           "items": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "$ref": "#/$defs/TrajectoryRubric"
-              }
-            ]
+            "minLength": 1,
+            "type": "string"
           },
           "minItems": 1,
           "title": "Rubrics",

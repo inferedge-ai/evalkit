@@ -1,6 +1,10 @@
-import type { ConversationRecord, ConversationSpec } from "./types";
-
-type Message = ConversationRecord["messages"][number];
+import { messageText } from "./atif";
+import type {
+  AtifStep,
+  AtifTrajectory,
+  ConversationRecord,
+  ConversationSpec,
+} from "./types";
 
 export interface ConversationTurn {
   number: number;
@@ -45,29 +49,66 @@ function scriptedMessages(
   return spec ? 1 + (spec.user.turns ?? []).length : null;
 }
 
+function stepsPerTurn(
+  trajectory: AtifTrajectory,
+  count: number,
+): AtifStep[][] | null {
+  const extra = trajectory.extra ?? {};
+  const unassigned = Array.isArray(extra.conversation_unassigned_step_ids)
+    ? extra.conversation_unassigned_step_ids
+    : [];
+  const steps = trajectory.steps.filter((s) => !unassigned.includes(s.step_id));
+  const boundaries = Array.isArray(extra.conversation_turns)
+    ? extra.conversation_turns.map((turn) => turn?.first_step_id)
+    : [];
+  const stored =
+    boundaries.length > 0 &&
+    boundaries.length <= count &&
+    boundaries.every(
+      (first, i) =>
+        typeof first === "number" && (i === 0 || first > boundaries[i - 1]),
+    );
+  const firsts: number[] = stored
+    ? boundaries
+    : steps.filter((s) => s.source === "user").map((s) => s.step_id);
+  if (!stored && firsts.length !== count) return null;
+  // A last message the agent never took has no boundary.
+  return Array.from({ length: count }, (_, i) =>
+    steps.filter(
+      (s) =>
+        s.step_id >= (firsts[i] ?? Infinity) &&
+        s.step_id < (firsts[i + 1] ?? Infinity),
+    ),
+  );
+}
+
+function replies(steps: AtifStep[]): string[] {
+  return steps
+    .filter((step) => step.source === "agent")
+    .map((step) => messageText(step.message))
+    .filter((text) => text.trim() !== "");
+}
+
 export function conversationTurns(
   record: ConversationRecord,
+  trajectory: AtifTrajectory | null,
   spec?: ConversationSpec | null,
-): { history: Message[]; turns: ConversationTurn[]; authorsKnown: boolean } {
-  const start = record.history_len ?? 0;
+): {
+  turns: ConversationTurn[];
+  authorsKnown: boolean;
+  repliesPlaced: boolean;
+} {
   const scripted = scriptedMessages(record.mode, spec);
-  const turns = record.messages
-    .slice(start)
-    .reduce<ConversationTurn[]>((all, message) => {
-      const last = all.at(-1);
-      if (message.role === "assistant" && last)
-        return [
-          ...all.slice(0, -1),
-          { ...last, replies: [...last.replies, message.content] },
-        ];
-      if (message.role === "assistant") return all;
-      const number = all.length + 1;
-      const byCase = scripted !== null && number <= scripted;
-      return [...all, { number, user: message.content, replies: [], byCase }];
-    }, []);
+  const steps =
+    trajectory && stepsPerTurn(trajectory, record.user_messages.length);
   return {
-    history: record.messages.slice(0, start),
-    turns,
+    turns: record.user_messages.map((user, i) => ({
+      number: i + 1,
+      user,
+      replies: steps ? replies(steps[i]) : [],
+      byCase: scripted !== null && i < scripted,
+    })),
     authorsKnown: scripted !== null,
+    repliesPlaced: steps !== null,
   };
 }

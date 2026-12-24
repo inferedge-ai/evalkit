@@ -3,7 +3,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from evalkit.contracts.harness import Accepts, Capabilities
+from evalkit.contracts.harness import Accepts, Capabilities, Provides
 from evalkit.contracts.settings import JudgeSettings
 from evalkit.core.capabilities import SDK_CONTRACT_VERSION, supports_conversation
 from evalkit.core.conversation import simulated, stop_judge
@@ -103,9 +103,9 @@ async def test_the_task_s_own_session_id_on_every_turn_is_the_run_s():
     assert outcome.session_id == "mine"
 
 
-async def test_pushed_trajectories_are_merged_only_when_every_turn_pushes():
+async def test_pushed_trajectories_are_merged_and_a_turn_without_one_is_noted():
     every = await run(lambda messages: RunResult(answer="x", trajectory=DEFAULT_TRAJECTORY))
-    assert every.trajectory is not None
+    assert every.trajectory is not None and not every.reads_session
     turns = every.trajectory["extra"]["conversation_turns"]
     assert [t["turn"] for t in turns] == [1, 2, 3]
     users = [s["message"] for s in every.trajectory["steps"] if s["source"] == "user"]
@@ -115,7 +115,11 @@ async def test_pushed_trajectories_are_merged_only_when_every_turn_pushes():
         pushed = DEFAULT_TRAJECTORY if metadata["turn"] == 1 else None
         return RunResult(answer="x", trajectory=pushed)
 
-    assert (await run(some)).trajectory is None
+    outcome = await run(some)
+    assert outcome.reads_session
+    assert outcome.trajectory is not None
+    assert outcome.trajectory["extra"]["conversation_missing_turns"] == [2, 3]
+    assert outcome.trajectory_note == "turns 2, 3 have no trajectory"
 
 
 def whole_session(messages, metadata):
@@ -218,12 +222,11 @@ async def test_metrics_conversation_shape():
         "ended_by",
         "reason",
         "mode",
-        "history_len",
         "turn_run_ids",
         "turn_started_at",
         "turn_wall_ms",
         "session_id",
-        "messages",
+        "user_messages",
         "simulator",
         "stop_judge",
         "truncated",
@@ -234,7 +237,7 @@ async def test_metrics_conversation_shape():
     assert len(record["turn_started_at"]) == 2
     assert all(isinstance(stamp, str) for stamp in record["turn_started_at"])
     assert record["session_id"] == outcome.session_id
-    assert [m["content"] for m in record["messages"]] == ["hi", "ok", "more", "ok"]
+    assert record["user_messages"] == ["hi", "more"]
 
 
 async def test_golden_case_gets_history_and_question_once():
@@ -266,7 +269,7 @@ async def test_golden_case_gets_history_and_question_once():
         ]
     ]
     assert outcome.conversation is not None
-    assert outcome.conversation["history_len"] == 2
+    assert outcome.conversation["user_messages"] == ["and now?"]
 
 
 def test_task_without_messages_is_refused_before_running():
@@ -278,12 +281,21 @@ def test_task_without_messages_is_refused_before_running():
 
 
 def test_sdk_agents_and_harnesses_that_accept_conversations_hold_them():
-    sdk = Capabilities(contract_version=SDK_CONTRACT_VERSION, agent="a")
+    sdk = Capabilities(
+        contract_version=SDK_CONTRACT_VERSION, agent="a", provides=Provides(trajectory=True)
+    )
     harness = Capabilities(contract_version="1", agent="a", accepts=Accepts(files=True))
-    chatty = Capabilities(contract_version="1", agent="a", accepts=Accepts(conversation=True))
+    chatty = Capabilities(
+        contract_version="1",
+        agent="a",
+        accepts=Accepts(conversation=True),
+        provides=Provides(trajectory=True),
+    )
+    stepless = chatty.model_copy(update={"provides": Provides(trajectory=False)})
     assert supports_conversation(sdk, traced=False)
     assert not supports_conversation(harness, traced=False)
     assert supports_conversation(chatty, traced=False)
+    assert not supports_conversation(stepless, traced=False)
     assert not supports_conversation(chatty, traced=True)
 
 

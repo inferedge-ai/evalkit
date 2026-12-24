@@ -168,7 +168,9 @@ def test_trajectory_rubrics_is_a_list_of_sentences():
     }
 
 
-@pytest.mark.parametrize("rubrics", [[], [""], ["ok", ""]])
+@pytest.mark.parametrize(
+    "rubrics", [[], [""], ["ok", ""], [{"rubric": "ok", "importance": "minor"}]]
+)
 def test_trajectory_rubrics_rejects_empty(rubrics):
     from evalkit.contracts.cases import TrajectoryRubrics
 

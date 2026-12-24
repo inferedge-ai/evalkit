@@ -149,12 +149,16 @@ export function RunPage() {
   const run =
     runs?.find((r) => r.repetition === repetition) ?? runs?.[0] ?? null;
 
+  // A conversation's replies are in its trajectory, so its case tab loads it too.
+  const needsTrajectory =
+    (TRAJECTORY_TABS as readonly string[]).includes(tab) ||
+    (tab === "case" && run?.conversation != null);
   // Loads once a trajectory tab opens, and once per run: a disabled query keeps
   // its data, so the toolbar badge stays on the other tabs. Dropped on close.
   const trajectoryQuery = useApi<AtifTrajectory>(
     run ? `${base}/runs/${run.experiment_run_id}/trajectory` : null,
     {
-      enabled: (TRAJECTORY_TABS as readonly string[]).includes(tab),
+      enabled: needsTrajectory,
       staleTime: Infinity,
       gcTime: 0,
     },
@@ -375,6 +379,8 @@ export function RunPage() {
                 <ConversationView
                   key={run?.experiment_run_id}
                   record={conversation}
+                  trajectory={trajectory}
+                  trajectoryError={trajectoryError}
                 />
               )}
               {example && (
@@ -385,6 +391,8 @@ export function RunPage() {
                         key={run?.experiment_run_id}
                         record={conversation}
                         spec={example.conversation}
+                        trajectory={trajectory}
+                        trajectoryError={trajectoryError}
                       />
                     ) : (
                       <>

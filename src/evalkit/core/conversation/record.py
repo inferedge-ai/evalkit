@@ -37,8 +37,8 @@ EndedBy = Literal[
 class ConversationRecord(BaseModel):
     """What a conversation run stores in `experiment_runs.conversation`.
 
-    Scorers read the user and assistant text from `messages` only. The first `history_len`
-    messages are golden history, not written by the agent.
+    The agent's replies are in the run's trajectory and golden history is in the case, so
+    neither is here.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -48,22 +48,15 @@ class ConversationRecord(BaseModel):
     ended_by: EndedBy
     reason: str | None = None
     mode: UserMode
-    history_len: int = 0
     turn_run_ids: list[str | None] = []
     turn_started_at: list[datetime] | None = None
     turn_wall_ms: list[int] | None = None
     session_id: str | None = None
-    messages: list[Message]
+    user_messages: list[str]
     simulator: dict | None = None
     stop_judge: dict | None = None
     truncated: bool = False
     notes: list[str] = []
-
-
-def _capped(message: Message) -> Message:
-    if len(message.content) <= MAX_MESSAGE_CHARS:
-        return message
-    return message.model_copy(update={"content": message.content[:MAX_MESSAGE_CHARS]})
 
 
 @dataclass
@@ -98,24 +91,21 @@ def conversation_record(
     simulator: dict | None = None,
     stop_judge: dict | None = None,
 ) -> ConversationRecord:
-    history_len = len(spec.history)
-    sent = state.messages[history_len:]
-    capped = [_capped(message) for message in state.messages]
-    turns = sum(1 for message in sent if message.role == "user")
+    sent = [m.content for m in state.messages[len(spec.history) :] if m.role == "user"]
+    turns = len(sent)
     return ConversationRecord(
         turns=turns,
         max_turns=turn_limit(spec),
         ended_by=ended_by,
         reason=reason,
         mode=spec.user.mode,
-        history_len=history_len,
         turn_run_ids=list(state.run_ids),
         turn_started_at=list(state.started_at) if len(state.started_at) == turns else None,
         turn_wall_ms=[r.wall_ms for r in state.replies] if len(state.replies) == turns else None,
         session_id=session_id,
-        messages=capped,
+        user_messages=[text[:MAX_MESSAGE_CHARS] for text in sent],
         simulator=simulator,
         stop_judge=stop_judge,
-        truncated=any(a is not b for a, b in zip(capped, state.messages, strict=True)),
+        truncated=any(len(text) > MAX_MESSAGE_CHARS for text in sent),
         notes=list(notes),
     )

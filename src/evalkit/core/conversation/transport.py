@@ -5,6 +5,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict
 
 from evalkit.contracts.enums import RunStatus
+from evalkit.contracts.harness import answer_text
 
 
 class Message(BaseModel):
@@ -40,6 +41,10 @@ class TurnReply(BaseModel):
     run_id: str | None = None
     session_id: str | None = None
     wall_ms: int = 0
+
+
+def reply_text(answer: str | None, output: dict | None) -> str | None:
+    return None if answer is None and output is None else answer_text(answer, output)
 
 
 class Transport(Protocol):

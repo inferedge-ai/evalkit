@@ -109,7 +109,7 @@ def conversation(simulator=None, stop_judge=None):
         max_turns=4,
         ended_by="user_done",
         mode="simulated",
-        messages=[],
+        user_messages=[],
         simulator=simulator,
         stop_judge=stop_judge,
     )

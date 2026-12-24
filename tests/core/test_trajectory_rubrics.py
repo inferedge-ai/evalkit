@@ -135,17 +135,6 @@ async def test_one_call_over_the_full_trajectory(monkeypatch):
     assert detail["verdicts"][0]["evidence"] == "main:1"
 
 
-async def test_importance_does_not_change_a_one_turn_score(monkeypatch):
-    async def judge(cfg, **kwargs):
-        assert "2. minor one" in kwargs["user_prompt"]
-        return output(True, False), JudgeUsage()
-
-    monkeypatch.setattr(tr, "call_judge", judge)
-    rubrics = ["a", {"rubric": "minor one", "importance": "minor"}]
-    [row] = await tr.trajectory_rubrics(ctx(["x"]), {"rubrics": rubrics})
-    assert row.score == 0.5
-
-
 async def test_gap_retries_once_then_raises(monkeypatch):
     attempts = []
 

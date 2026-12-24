@@ -27,7 +27,7 @@ TURNS = [
 
 
 def chat(turns=TURNS, *, steps: bool = True, history: tuple[Message, ...] = ()) -> EvalContext:
-    listed, messages = [], list(history)
+    listed = []
     for number, (user, args, result, reply) in enumerate(turns, 1):
         call = {"tool_call_id": f"c{number}", "function_name": "fetch", "arguments": args}
         found = {"source_call_id": f"c{number}", "content": result}
@@ -41,13 +41,18 @@ def chat(turns=TURNS, *, steps: bool = True, history: tuple[Message, ...] = ()) 
                 "observation": {"results": [found]},
             },
         ]
-        messages += [
-            Message(role="user", content=user),
-            Message(role="assistant", content=reply),
-        ]
     document = validate_trajectory({"schema_version": "ATIF-v1.8", "steps": listed})
     return EvalContext(
-        case=CaseView(case_ref=1, case_id="c", content_hash="h", input={"question": "q"}),
+        case=CaseView(
+            case_ref=1,
+            case_id="c",
+            content_hash="h",
+            input={"question": "q"},
+            conversation={
+                "user": {"mode": "scripted"},
+                "history": [message.model_dump() for message in history],
+            },
+        ),
         answer=turns[-1][3],
         trajectory_view=TrajectoryView(document) if steps else None,
         wall_ms=1,
@@ -57,8 +62,7 @@ def chat(turns=TURNS, *, steps: bool = True, history: tuple[Message, ...] = ()) 
             max_turns=5,
             ended_by="script_end",
             mode="scripted",
-            history_len=len(history),
-            messages=messages,
+            user_messages=[user for user, *_ in turns],
         ),
     )
 
