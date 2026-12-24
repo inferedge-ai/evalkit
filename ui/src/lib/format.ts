@@ -32,7 +32,7 @@ export function stringify(value: unknown): string {
 
 export function fmtGauge(name: string, value: number | null): string {
   if (value === null || value === undefined) return "—";
-  if (name.includes("cost_usd")) return `$${value.toFixed(4)}`;
+  if (name.includes("cost_usd")) return formatUsd(value);
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
@@ -238,7 +238,8 @@ export function selectionLabel(
 export function formatUsd(n: number): string {
   if (n >= 100) return `$${n.toFixed(0)}`;
   if (n >= 1) return `$${n.toFixed(2)}`;
-  return `$${n.toFixed(4)}`;
+  if (n <= 0 || n >= 0.01) return `$${n.toFixed(4)}`;
+  return `$${n.toFixed(Math.min(1 - Math.floor(Math.log10(n)), 100))}`;
 }
 
 export function formatTokens(n: number): string {

@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from evalkit.contracts.atif import TrajectoryValidationError, validate_trajectory
 from evalkit.contracts.enums import RunStatus, ScoredOn, TrajectoryStatus
+from evalkit.contracts.esf import MappingDocument
 from evalkit.contracts.harness import Capabilities, RunListItem
 from evalkit.core.agent_runs import build_agent_run, shorten_title
 from evalkit.core.agents import AgentDefinition
@@ -23,8 +24,11 @@ from evalkit.core.pull import MAX_HARNESS_SCAN, list_harness_runs, matching_runs
 from evalkit.core.retry import Retry
 from evalkit.core.run_digest import Turn, turns
 from evalkit.core.scoring import build_context, run_gauges
+from evalkit.core.traces.mapping import kind_attributes
+from evalkit.core.traces.raw import RawSpan
 from evalkit.core.traces.sessions import SessionReader, SessionTooLarge
 from evalkit.core.traces.settle import is_settled_since
+from evalkit.core.traces.trace_session import find_llm_traces
 from evalkit.core.turn_view import UserFacingTools
 from evalkit.store.base import AgentRunRecord, EvaluationRow
 
@@ -85,6 +89,18 @@ class AppRunStore(Protocol):
     async def list_app_sessions(
         self, agent_id: int, received_after: datetime
     ) -> list[AppSession]: ...
+
+    async def active_mapping(self, agent_id: int) -> MappingDocument | None: ...
+
+    async def list_unsessioned_traces(
+        self, agent_id: int, received_after: datetime
+    ) -> dict[str, datetime]: ...
+
+    async def read_trace_heads(
+        self, agent_id: int, trace_ids: list[str], keys: set[str]
+    ) -> list[RawSpan]: ...
+
+    async def set_trace_sessions(self, agent_id: int, trace_ids: list[str]) -> int: ...
 
     async def stored_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]: ...
 
@@ -281,12 +297,29 @@ async def store_app_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassResult
     return await store_harness_runs(deps, agent)
 
 
+async def assign_trace_sessions(
+    deps: AppRunDeps, agent: AgentDefinition, received_after: datetime, now: datetime, settle: int
+) -> datetime | None:
+    traces = await deps.store.list_unsessioned_traces(agent.id, received_after)
+    settled = {t: at for t, at in traces.items() if is_settled_since(at, now, settle)}
+    if not settled:
+        return None
+    active = await deps.store.active_mapping(agent.id)
+    heads = await deps.store.read_trace_heads(agent.id, list(settled), kind_attributes(active))
+    llm_traces = find_llm_traces(heads, active)
+    if llm_traces:
+        assigned = await deps.store.set_trace_sessions(agent.id, llm_traces)
+        LOGGER.info("trace sessions assigned: agent=%s traces=%s", agent.ref, assigned)
+    return max(settled.values())
+
+
 async def store_session_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassResult:
     now = deps.now()
     settle = deps.settle_seconds(agent)
     start = cursor = await deps.store.cursor(agent.id)
     if agent.settings.trace_source is not None:
         await deps.import_traces(agent, cursor, now)
+    traces_until = await assign_trace_sessions(deps, agent, cursor, now, settle)
     sessions = sorted(
         await deps.store.list_app_sessions(agent.id, cursor), key=lambda s: s.last_received_at
     )
@@ -357,6 +390,8 @@ async def store_session_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
     # it started, so the next pass tries those runs again.
     if not stored and failures.total:
         cursor = start
+    elif stopped is None and traces_until is not None:
+        cursor = max(cursor, traces_until)
     await deps.store.move_cursor(agent.id, cursor)
     return PassResult(stored=stored, waiting=waiting, failed=failures.total, stopped=stopped)
 

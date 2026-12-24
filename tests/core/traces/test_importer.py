@@ -134,6 +134,19 @@ async def test_run_writes_the_spans_of_every_page_and_finishes_done():
     assert store.finished == [(TraceImportStatus.DONE, None)]
 
 
+async def test_a_malformed_llm_span_does_not_stop_the_import():
+    client = FakeClient().page((1, hour(1), None))
+    bad = {
+        "openinference.span.kind": "LLM",
+        "llm.input_messages.0.message.role": "tool",
+        "llm.input_messages.0.message.tool_call_id": 7,
+    }
+    client.spans["t1"][0] = client.spans["t1"][0].model_copy(update={"attributes": bad})
+    store = FakeStore()
+    await run_import(12, "pod:a", client, store, FakeSpans(), MAPPING)
+    assert store.finished == [(TraceImportStatus.DONE, None)]
+
+
 async def test_stopping_finishes_stopped_after_the_current_page():
     client = FakeClient().page((1, hour(1), None)).page((2, hour(2), None))
     store, spans = FakeStore([TraceImportStatus.STOPPING]), FakeSpans()

@@ -298,6 +298,42 @@ async def test_continued_trace_with_its_own_session_lists_once(env):
     assert listed["title"] == "q1"
 
 
+async def test_runs_land_on_the_experiments_agent_without_an_agent_block(env):
+    srv, blob, _ = env
+    token = httpx2.post(
+        f"{srv.base_url}/api/auth/login", json={"username": "admin", "password": "hunter2-pw"}
+    ).json()["token"]
+    provider = TracerProvider()
+    exporter = OTLPSpanExporter(
+        endpoint=tracing.collector_url(srv.base_url),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    tracing.configure(provider, exporter)
+    tracer = provider.get_tracer("client")
+
+    def task(input: dict, metadata: dict) -> str:
+        with tracer.start_as_current_span("llm", attributes=LLM_ATTRS):
+            pass
+        return "42"
+
+    result = await arun_experiment(
+        dataset="finance",
+        workspace="canonical",
+        agent="sdk",
+        task=task,
+        tracer_provider=provider,
+        case_ids=["case-1"],
+        poll_interval=0.2,
+    )
+    assert [r.trajectory_status for r in result.runs] == ["valid"]
+    auth = {"Authorization": f"Bearer {token}"}
+    session_url = f"{srv.base_url}/api/agents/sdk@admin/sessions/{result.runs[0].session_id}"
+    raw = httpx2.get(f"{session_url}/spans", headers=auth).json()
+    assert sorted(s["name"] for s in raw) == ["evalkit.run", "llm"]
+    agents = httpx2.get(f"{srv.base_url}/api/agents", headers=auth).json()
+    assert not [a["ref"] for a in agents if ":" in a["name"]]
+
+
 async def test_returned_session_absorbs_the_sdk_root_and_links_the_case(env):
     srv, blob, provider = env
     base_url = srv.base_url

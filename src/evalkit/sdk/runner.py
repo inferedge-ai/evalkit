@@ -76,7 +76,7 @@ from evalkit.sdk.binding import (
 )
 from evalkit.sdk.conversation import converse
 from evalkit.sdk.outcome import Outcome
-from evalkit.sdk.tracing import CURRENT_RUN
+from evalkit.sdk.tracing import AGENT_ATTRIBUTE, CURRENT_AGENT, CURRENT_RUN
 from evalkit.store.base import AgentRunRecord, CaseView, Experiment, Selection
 
 ROOT_SPAN_NAME = "evalkit.run"
@@ -238,6 +238,7 @@ async def call_task_traced(
     exp_id: int | None,
     model: str | None,
     provider: Any,
+    agent: str,
     messages: list[dict[str, str]] | None = None,
     turn: int | None = None,
     session: str | None = None,
@@ -276,6 +277,8 @@ async def call_task_traced(
                         "input.value": json.dumps(case.input),
                     }
                 )
+                if CURRENT_AGENT.get() is None:
+                    span.set_attribute(AGENT_ATTRIBUTE, agent)
             try:
                 result = _coerce(await call_task(task, args, kwargs))
             except Exception as exc:
@@ -319,6 +322,7 @@ async def run_case(
     exp_id: int | None,
     model: str | None,
     provider: Any,
+    agent: str,
     session_trajectory: bool = False,
     simulator: SimulatorSetup | None = None,
 ) -> Outcome:
@@ -332,6 +336,7 @@ async def run_case(
             exp_id=exp_id,
             model=model,
             provider=provider,
+            agent=agent,
         )
     session = str(uuid.uuid4())
 
@@ -345,6 +350,7 @@ async def run_case(
             exp_id=exp_id,
             model=model,
             provider=provider,
+            agent=agent,
             messages=messages,
             turn=number,
             session=session,
@@ -635,6 +641,7 @@ async def _dry_run(
             exp_id=None,
             model=model,
             provider=provider,
+            agent=slug(agent_ref),
             session_trajectory=sdk_capabilities(definition).provides.session_trajectory,
         )
         progress(f"dry run {case.case_id}: {outcome.status}")
@@ -842,6 +849,7 @@ async def arun_experiment(
                     exp_id=exp.id,
                     model=model,
                     provider=provider,
+                    agent=slug(agent_ref),
                     session_trajectory=sdk_capabilities(definition).provides.session_trajectory,
                     simulator=played_by,
                 )

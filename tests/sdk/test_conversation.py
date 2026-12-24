@@ -44,6 +44,7 @@ async def run(task, case=None, provider=None, **kwargs):
         exp_id=7,
         model=None,
         provider=provider,
+        agent="helper",
         **kwargs,
     )
 
@@ -78,6 +79,7 @@ async def test_root_span_per_turn_carries_session_and_turn():
     roots = [s for s in exporter.get_finished_spans() if s.name == ROOT_SPAN_NAME]
     assert [s.attributes["evalkit.turn"] for s in roots] == [1, 2, 3]
     assert {s.attributes["session.id"] for s in roots} == {outcome.session_id}
+    assert {s.attributes["evalkit.agent"] for s in roots} == {"helper"}
     assert len({s.context.trace_id for s in roots}) == 3
     assert outcome.conversation is not None
     assert outcome.conversation["turn_run_ids"] == [
@@ -330,6 +332,7 @@ async def test_a_simulated_user_plays_the_sdk_conversation_in_its_session(monkey
         exp_id=7,
         model=None,
         provider=traced()[0],
+        agent="helper",
         simulator=setup,
     )
     assert outcome.status == "completed"
@@ -372,6 +375,7 @@ async def test_a_stuck_agent_ends_the_sdk_conversation_and_records_the_stop_judg
         exp_id=7,
         model=None,
         provider=traced()[0],
+        agent="helper",
         simulator=setup,
     )
     assert outcome.status == "completed"

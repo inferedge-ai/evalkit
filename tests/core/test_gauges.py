@@ -56,7 +56,7 @@ async def test_all_gauges_read(monkeypatch):
         "gauge_output_tokens": 450,
         "gauge_cached_tokens": 2300,
         "gauge_agent_cost_usd": 0.02,
-        "gauge_judge_cost_usd": round(1000 * 1e-6 + 100 * 2e-6, 4),
+        "gauge_judge_cost_usd": round(1000 * 1e-6 + 100 * 2e-6, 10),
         "gauge_total_tool_calls": 3,
         "gauge_errored_tool_calls": 1,
         "gauge_subagents": 2,
@@ -66,6 +66,15 @@ async def test_all_gauges_read(monkeypatch):
         row = await run_gauge(name, ctx, FULL_CAPS)
         assert row.score == expected, f"{name}: {row.score} != {expected}"
         assert row.kind == "gauge" and row.label == "info"
+
+
+async def test_small_costs_keep_their_value():
+    ctx = make_ctx()
+    assert ctx.metrics is not None
+    ctx.metrics.cost_usd = 21 * 0.15e-6 + 3 * 0.6e-6
+    assert (await run_gauge("gauge_agent_cost_usd", ctx, FULL_CAPS)).score == 0.00000495
+    ctx.record_judge_usage(JudgeUsage(input_tokens=21, output_tokens=3))
+    assert (await run_gauge("gauge_judge_cost_usd", ctx, FULL_CAPS)).score == 0.000027
 
 
 async def test_gauges_skip_without_capability():
