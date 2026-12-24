@@ -114,7 +114,7 @@ For Langfuse, the env var holds the public key and secret key joined with a colo
 evalkit trace-sources create langfuse --provider langfuse --url https://cloud.langfuse.com --api-key-env LANGFUSE_KEYS
 ```
 
-In the UI: Settings › Organization › Trace sources.
+In the UI: Settings › App settings › Trace sources.
 
 ![The Trace sources page with a trace source named phoenix](images/quickstart-trace-source.png)
 
@@ -154,19 +154,22 @@ Does your agent start its own trace? Read [An agent with its own trace store](sd
 
 #### No traces yet
 
-Make your agent a token for sending traces:
+Make a [tracing token](tracing.md#tracing-tokens) for sending traces. It covers every agent in your personal workspace:
 
 ```bash
-evalkit tokens create --agent myagent
+evalkit tokens create --name laptop
 ```
 
-On hosted evalkit you can also make it in the UI: Settings › API keys.
+In the UI: Settings › Workspace › Tracing tokens, then New token.
 
-Export it in every shell that runs your agent:
+The command prints the token once, with two variables to set. Export them in every shell that runs your agent:
 
 ```bash
-export EVALKIT_OTEL_TOKEN=<token>
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
 ```
+
+Keep the `%20` after `Bearer`: the variable is URL-encoded.
 
 Add the OpenTelemetry instrumentor for your framework. The Instrumentation column of [Framework mappings](framework-mappings.md) names it.
 

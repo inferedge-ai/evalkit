@@ -70,8 +70,9 @@
 
 .dark {
   /* Dark neutrals are the dark end of Tailwind's gray: background 950,
-   * card/popover/sidebar 900, muted/secondary/accent/border/input 800,
-   * muted foreground 400, foreground 50. */
+   * card/popover/sidebar 900, muted/secondary/accent/border 800, input 700
+   * so a field still shows on a muted or accent row, muted foreground 400,
+   * foreground 50. */
   --background: var(--color-gray-950);
   --foreground: var(--color-gray-50);
   --card: var(--color-gray-900);
@@ -92,7 +93,7 @@
   --success: rgb(51 255 153);
   --success-foreground: var(--color-gray-900);
   --border: var(--color-gray-800);
-  --input: var(--color-gray-800);
+  --input: var(--color-gray-700);
   --ring: var(--color-gray-500);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);

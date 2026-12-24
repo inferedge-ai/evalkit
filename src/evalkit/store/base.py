@@ -249,6 +249,9 @@ class AgentRunRecord(BaseModel):
     metrics: dict[str, Any] = Field(default_factory=dict)
     title: str | None = None
     session_id: str | None = None
+    session_started_at: datetime | None = None
+    user_id: str | None = None
+    org_id: str | None = None
 
 
 class RunRef(BaseModel):

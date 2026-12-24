@@ -78,7 +78,7 @@ def test_collector_url_and_token_resolution(monkeypatch):
     monkeypatch.setenv("EVALKIT_OTEL_TOKEN", "agent-token")
     monkeypatch.setenv("EVALKIT_SERVER_URL", "http://env")
     url, token = tracing.resolve_destination()
-    assert (url, token) == ("http://env", "agent-token")
+    assert (url, token) == ("http://env/api/otel/v1/traces", "agent-token")
 
 
 def test_register_adds_an_exporter_to_the_global_provider(monkeypatch):

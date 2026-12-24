@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from evalkit.contracts.atif import TrajectoryValidationError, validate_trajectory
 from evalkit.contracts.enums import RunStatus, ScoredOn, TrajectoryStatus
+from evalkit.contracts.esf import MappingDocument
 from evalkit.contracts.harness import Capabilities, RunListItem
 from evalkit.core.agent_runs import build_agent_run, shorten_title
 from evalkit.core.agents import AgentDefinition
@@ -23,8 +24,11 @@ from evalkit.core.pull import MAX_HARNESS_SCAN, list_harness_runs
 from evalkit.core.retry import Retry
 from evalkit.core.run_digest import Turn, turns
 from evalkit.core.scoring import build_context, run_gauges
+from evalkit.core.traces.mapping import kind_attributes
+from evalkit.core.traces.raw import RawSpan
 from evalkit.core.traces.sessions import SessionReader, SessionTooLarge
 from evalkit.core.traces.settle import is_settled_since
+from evalkit.core.traces.trace_session import find_llm_traces
 from evalkit.store.base import AgentRunRecord, EvaluationRow
 
 LOGGER = logging.getLogger(__name__)
@@ -48,6 +52,7 @@ IGNORES_UNTIL = (
     f"the harness ignores until: GET /runs returned more than {MAX_HARNESS_SCAN} runs, some "
     "created at or after it; none of them was stored"
 )
+HARNESS_FIELDS = {"session_id", "session_started_at", "user_id", "org_id"}
 HARNESS_FINAL = frozenset({"completed", "failed", "cancelled"})
 HARNESS_RETRY = Retry(
     total=2,
@@ -84,6 +89,18 @@ class AppRunStore(Protocol):
         self, agent_id: int, received_after: datetime
     ) -> list[AppSession]: ...
 
+    async def active_mapping(self, agent_id: int) -> MappingDocument | None: ...
+
+    async def list_unsessioned_traces(
+        self, agent_id: int, received_after: datetime
+    ) -> dict[str, datetime]: ...
+
+    async def read_trace_heads(
+        self, agent_id: int, trace_ids: list[str], keys: set[str]
+    ) -> list[RawSpan]: ...
+
+    async def set_trace_sessions(self, agent_id: int, trace_ids: list[str]) -> int: ...
+
     async def stored_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]: ...
 
     async def stored_run_times(self, agent_id: int, run_ids: list[str]) -> dict[str, datetime]: ...
@@ -91,6 +108,8 @@ class AppRunStore(Protocol):
     async def stored_session_times(
         self, agent_id: int, session_ids: list[str]
     ) -> dict[str, datetime]: ...
+
+    async def fill_harness_fields(self, agent_id: int, items: list[RunListItem]) -> None: ...
 
     async def eval_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]: ...
 
@@ -228,7 +247,7 @@ async def record_unstored_run(
     status: RunStatus,
     started_at: datetime,
     title: str | None,
-    session_id: str | None = None,
+    item: RunListItem | None = None,
 ) -> UnstoredRun:
     LOGGER.error("could not store app run %s of agent %s", run_id, agent.ref, exc_info=exc)
     run = await build_agent_run(
@@ -243,7 +262,7 @@ async def record_unstored_run(
         trajectory_status=TrajectoryStatus.UNAVAILABLE,
         trajectory_note=f"{UNSTORED_NOTE}{error_text(exc)}",
         title=shorten_title(title),
-        session_id=session_id,
+        **(harness_fields(item) if item is not None else {}),
     )
     saved = await deps.store.save(agent.id, run, [])
     return UnstoredRun(run=run, failed_before=saved.replaced_unstored_run)
@@ -269,12 +288,29 @@ async def store_app_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassResult
     return await store_harness_runs(deps, agent)
 
 
+async def assign_trace_sessions(
+    deps: AppRunDeps, agent: AgentDefinition, received_after: datetime, now: datetime, settle: int
+) -> datetime | None:
+    traces = await deps.store.list_unsessioned_traces(agent.id, received_after)
+    settled = {t: at for t, at in traces.items() if is_settled_since(at, now, settle)}
+    if not settled:
+        return None
+    active = await deps.store.active_mapping(agent.id)
+    heads = await deps.store.read_trace_heads(agent.id, list(settled), kind_attributes(active))
+    llm_traces = find_llm_traces(heads, active)
+    if llm_traces:
+        assigned = await deps.store.set_trace_sessions(agent.id, llm_traces)
+        LOGGER.info("trace sessions assigned: agent=%s traces=%s", agent.ref, assigned)
+    return max(settled.values())
+
+
 async def store_session_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassResult:
     now = deps.now()
     settle = deps.settle_seconds(agent)
     start = cursor = await deps.store.cursor(agent.id)
     if agent.settings.trace_source is not None:
         await deps.import_traces(agent, cursor, now)
+    traces_until = await assign_trace_sessions(deps, agent, cursor, now, settle)
     sessions = sorted(
         await deps.store.list_app_sessions(agent.id, cursor), key=lambda s: s.last_received_at
     )
@@ -345,8 +381,14 @@ async def store_session_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
     # it started, so the next pass tries those runs again.
     if not stored and failures.total:
         cursor = start
+    elif stopped is None and traces_until is not None:
+        cursor = max(cursor, traces_until)
     await deps.store.move_cursor(agent.id, cursor)
     return PassResult(stored=stored, waiting=waiting, failed=failures.total, stopped=stopped)
+
+
+def harness_fields(item: RunListItem) -> dict[str, Any]:
+    return item.model_dump(include=HARNESS_FIELDS)
 
 
 def is_missing(exc: httpx2.HTTPStatusError) -> bool:
@@ -377,7 +419,7 @@ async def build_harness_run(
             trajectory_note=str(exc),
             error=str(exc),
             title=shorten_title(item.title),
-            session_id=item.session_id,
+            **harness_fields(item),
         )
     if status.status not in HARNESS_FINAL:
         return None
@@ -394,6 +436,7 @@ async def build_harness_run(
         trajectory_status, note = TrajectoryStatus.INVALID, str(exc)
     run_turns = turns(trajectory) if trajectory is not None else []
     ended = max((t.ended_at for t in run_turns if t.ended_at is not None), default=None)
+    started = item.session_started_at or item.created_at
     return await build_agent_run(
         deps.blob_store,
         deps.cost_map,
@@ -408,10 +451,10 @@ async def build_harness_run(
         answer=status.answer,
         output=status.output,
         error=status.error,
-        wall_ms=int((ended - item.created_at).total_seconds() * 1000) if ended else None,
+        wall_ms=int((ended - started).total_seconds() * 1000) if ended else None,
         title=shorten_title(item.title) or shorten_title(first_question(run_turns)),
         model=status.model,
-        session_id=item.session_id,
+        **harness_fields(item),
     )
 
 
@@ -423,8 +466,8 @@ def is_older_than_stored(item: RunListItem, session_times: dict[str, datetime]) 
 async def list_harness_window(
     deps: AppRunDeps, agent: AgentDefinition, client: HarnessClient, since: datetime, now: datetime
 ) -> tuple[list[RunListItem], datetime] | str:
-    async def eval_runs(run_ids: list[str]) -> set[str]:
-        return await deps.store.eval_run_ids(agent.id, run_ids)
+    async def eval_runs(items: list[RunListItem]) -> set[str]:
+        return await deps.store.eval_run_ids(agent.id, [item.run_id for item in items])
 
     # The harness lists newest first and a listing stops at MAX_HARNESS_SCAN
     # runs, so a window that reaches it is halved: its oldest runs were not
@@ -469,6 +512,9 @@ async def store_harness_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
                 break
             runs, until = window
             known = await deps.store.stored_run_ids(agent.id, [item.run_id for item in runs])
+            await deps.store.fill_harness_fields(
+                agent.id, [item for item in runs if item.run_id in known]
+            )
             # The stored app run of a session is its newest run: an older run of
             # the session that is listed again is already covered by it.
             session_times = await deps.store.stored_session_times(
@@ -524,7 +570,7 @@ async def store_harness_runs(deps: AppRunDeps, agent: AgentDefinition) -> PassRe
                                     status=RunStatus.FAILED,
                                     started_at=item.created_at,
                                     title=item.title,
-                                    session_id=item.session_id,
+                                    item=item,
                                 )
                             )
                         if too_many:

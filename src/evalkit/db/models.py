@@ -184,6 +184,38 @@ class AuthToken(AuditMixin, Base):
     )
 
 
+class TracingToken(AuditMixin, Base):
+    __tablename__ = "tracing_tokens"
+    __table_args__ = (
+        Index(
+            "uq_tracing_tokens_workspace_name",
+            "workspace_id",
+            "name",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(Text, default=None)
+    prefix: Mapped[str] = mapped_column(String(255))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
+    revoked_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, default=None
+    )
+
+
 class Agent(AuditMixin, Base):
     __tablename__ = "agents"
     __table_args__ = (
@@ -581,6 +613,11 @@ class AgentRun(AuditMixin, Base):
     agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id"))
     harness_run_id: Mapped[str] = mapped_column(String(255))
     session_id: Mapped[str | None] = mapped_column(String(255), default=None)
+    session_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    user_id: Mapped[str | None] = mapped_column(Text, default=None)
+    org_id: Mapped[str | None] = mapped_column(Text, default=None)
     kind: Mapped[str] = mapped_column(String(8))
     status: Mapped[str] = mapped_column(String(16))
     answer: Mapped[str | None] = mapped_column(Text, default=None)

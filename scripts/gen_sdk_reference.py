@@ -19,7 +19,7 @@ SECTIONS = [
         "Running experiments",
         ["run_experiment", "arun_experiment", "evaluate_experiment", "aevaluate_experiment"],
     ),
-    ("Tracing", ["tracing.register"]),
+    ("Tracing", ["tracing.register", "tracing.agent"]),
     ("Evaluators", ["evaluator"]),
     (
         "Types",

@@ -47,6 +47,8 @@ class PullRequest(BaseModel):
     source: RunSource = "all"
     since: datetime | None = None
     until: datetime | None = None
+    session_since: datetime | None = None
+    session_until: datetime | None = None
     limit: int = Field(default=MAX_PULL, ge=1, le=MAX_PULL)
     offset: int = Field(default=0, ge=0)
     run_ids: list[str] | None = Field(default=None, min_length=1, max_length=MAX_PULL)
@@ -153,6 +155,8 @@ async def _select(
         source=body.source,
         since=body.since,
         until=body.until,
+        session_since=body.session_since,
+        session_until=body.session_until,
         limit=body.limit,
         offset=body.offset,
     )

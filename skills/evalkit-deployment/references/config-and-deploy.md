@@ -345,7 +345,7 @@ Client suites that need input files register them per that skill's
 ## OpenTelemetry collector and trace sources
 
 The server accepts OTLP/HTTP spans at `POST /api/otel/v1/traces` (protobuf
-or JSON, gzip accepted) with a user token or an agent token, and converts a
+or JSON, gzip accepted) with a user token or a tracing token, and converts a
 session's spans to ATIF on demand. The optional `otel` block:
 
 ```yaml
@@ -399,8 +399,10 @@ timeout: `OTEL_BSP_MAX_EXPORT_BATCH_SIZE=16` and
 milliseconds). The server's Tracing docs page and the connect-traces skill
 give the agent's developers the same settings.
 
-Spans land in the `spans` table; mappings in `span_mappings`; agent tokens
-are rows in `auth_tokens` with `kind = agent`. History comes from a trace
+Spans land in the `spans` table; mappings in `span_mappings`; tracing
+tokens in `tracing_tokens`, one row per token with its workspace, name and
+the token's SHA-256 hash. Older agent tokens are rows in `auth_tokens` with
+`kind = agent`. History comes from a trace
 source registered with `evalkit trace-sources create` and named on the agent
 (`evalkit agents edit <agent> --trace-source <name> --project <project>`,
 optionally `--trace-filter`). Imports always read the agent's trace source,

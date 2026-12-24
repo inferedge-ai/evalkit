@@ -27,7 +27,7 @@ from evalkit.db.session import tenant_session
 from evalkit.db.sessions import DbSessionReader
 from evalkit.db.spans import SpanStore
 from evalkit.db.store import PgStore
-from evalkit.db.tokens import AgentTokens
+from evalkit.db.tokens import AgentTokens, TracingTokens
 from evalkit.db.trace_imports import TraceImportStore
 from evalkit.db.trace_sources import TraceSourceStore
 from evalkit.db.users import UserStore
@@ -48,6 +48,7 @@ class TenantStores:
     spans: SpanStore
     mappings: MappingStore
     tokens: AgentTokens
+    tracing_tokens: TracingTokens
     keys: KeyLoader
     review: ReviewLog
     sessions: DbSessionReader
@@ -97,6 +98,7 @@ def build_tenant_stores(state: State, tenant_id: str) -> TenantStores:
         spans=spans,
         mappings=mappings,
         tokens=AgentTokens(sf, tenant_id),
+        tracing_tokens=TracingTokens(sf, tenant_id),
         keys=keys,
         review=ReviewLog(sf, tenant_id),
         sessions=sessions,

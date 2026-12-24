@@ -19,7 +19,7 @@ from tests.api.native_api import CAPS, api_env, login_as
 from tests.api.test_auth_sso import sso_app
 from tests.fake_agents import reference_mapping
 from tests.fake_harness import FakeHarness
-from tests.identity import FakeIdp, seed_agent
+from tests.identity import FakeIdp, mint_agent_token, seed_agent
 from tests.native import seed_env
 
 PROTO = {"content-type": "application/x-protobuf"}
@@ -236,7 +236,8 @@ async def test_foreign_workspace_unknown_agent_and_size_cap(api):
     ).status_code == 403
     assert (
         await alice.post("/api/otel/v1/traces", content=payload, headers=PROTO)
-    ).status_code == 400
+    ).status_code == 200
+    assert "unknown:llm@alice" in {a["ref"] for a in (await alice.get("/api/agents")).json()}
     api.app.state.cfg.otel.max_batch_bytes = 10
     own = {**PROTO, "X-Evalkit-Agent": "sdk"}
     assert (await api.post("/api/otel/v1/traces", content=payload, headers=own)).status_code == 413
@@ -244,7 +245,7 @@ async def test_foreign_workspace_unknown_agent_and_size_cap(api):
 
 
 async def test_agent_token_implies_agent_and_rejects_another(api):
-    token = (await api.post("/api/tokens", json={"agent": "deployed"})).json()["token"]
+    token = (await mint_agent_token(api.app.state.session_factory, "deployed@admin"))["token"]
     client = bearer(api, token)
     ok = await client.post(
         "/api/otel/v1/traces", content=otlp_payload(session_id="d-1"), headers=PROTO
@@ -321,14 +322,15 @@ async def test_streamed_batch_stops_at_max_batch_bytes(api):
     )
 
 
-def two_agent_payload(resource_agent=None) -> bytes:
+def two_agent_payload(resource_agent=None, unnamed_kind="CHAIN") -> bytes:
     exporter = InMemorySpanExporter()
     resource = Resource.create({"evalkit.agent": resource_agent} if resource_agent else {})
     provider = TracerProvider(resource=resource)
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     tracer = provider.get_tracer("t")
     for agent, session in (("chat", "c-1"), ("tagging", "t-1"), (None, "h-1")):
-        attributes = {"session.id": session, "openinference.span.kind": "CHAIN"}
+        kind = unnamed_kind if agent is None else "CHAIN"
+        attributes = {"session.id": session, "openinference.span.kind": kind}
         if agent:
             attributes["evalkit.agent"] = agent
         with tracer.start_as_current_span("turn", attributes=attributes):
@@ -355,12 +357,13 @@ async def test_span_attribute_picks_the_agent_and_the_header_is_the_default(api)
 
 async def test_every_named_agent_is_authorized_before_anything_is_stored(api):
     alice = await login_as(api, "alice", "password")
-    assert await export(alice, two_agent_payload(), PROTO) == 400
+    assert await export(alice, two_agent_payload(unnamed_kind="LLM"), PROTO) == 404
+    assert "unknown:turn@alice" not in {a["ref"] for a in (await api.get("/api/agents")).json()}
     foreign = two_agent_payload(resource_agent="sdk@admin")
     assert await export(alice, foreign, {**PROTO, "X-Evalkit-Agent": "mine"}) == 404
     assert await export(alice, otlp_payload(agent_attr="sdk@admin"), PROTO) == 403
     assert await span_count(api, "sdk@admin", "sess-1") == 0
-    token = (await api.post("/api/tokens", json={"agent": "chat"})).json()["token"]
+    token = (await mint_agent_token(api.app.state.session_factory, "chat@admin"))["token"]
     bound = bearer(api, token)
     assert await export(bound, two_agent_payload(), PROTO) == 403
     assert await span_count(api, "chat@admin", "c-1") == 0
@@ -407,13 +410,13 @@ async def test_rejections_are_logged_with_agent_reason_and_status(api, caplog):
 async def test_archived_workspace_refuses_trace_writes(api):
     await api.post("/api/workspaces/admin/archive")
     assert await export(api, otlp_payload(), {**PROTO, "X-Evalkit-Agent": "sdk"}) == 409
-    minted = await api.post("/api/tokens", json={"agent": "sdk"})
+    minted = await api.post("/api/workspaces/admin/tracing-tokens", json={"name": "t"})
     assert minted.status_code == 409 and "archived" in minted.json()["detail"]
     draft = await api.put("/api/agents/sdk@admin/mappings/draft", json=reference_mapping())
     assert draft.status_code == 409
 
 
-async def shared_agent_token(api, session_factory) -> httpx2.AsyncClient:
+async def shared_tracing_token(api, session_factory) -> httpx2.AsyncClient:
     await seed_agent(
         session_factory,
         "team",
@@ -426,25 +429,26 @@ async def shared_agent_token(api, session_factory) -> httpx2.AsyncClient:
     await WorkspaceStore(session_factory, "default").add_member(
         "canonical", "alice", WorkspaceRole.WRITER, granted_by=1
     )
-    minted = await alice.post("/api/tokens", json={"agent": "team@canonical"})
+    minted = await alice.post("/api/workspaces/canonical/tracing-tokens", json={"name": "team"})
     assert minted.status_code == 200, minted.text
     await alice.aclose()
     token = bearer(api, minted.json()["token"])
-    assert await export(token, otlp_payload(session_id="t-1"), PROTO) == 200
+    assert await export(token, otlp_payload(session_id="t-1", agent_attr="team"), PROTO) == 200
     return token
 
 
-async def test_agent_token_outlives_its_creator_losing_access(api, session_factory):
-    token = await shared_agent_token(api, session_factory)
+async def test_tracing_token_outlives_its_creator_losing_access(api, session_factory):
+    token = await shared_tracing_token(api, session_factory)
     removed = await api.delete("/api/workspaces/canonical/members/alice/writer")
     assert removed.status_code == 200, removed.text
     assert (await api.post("/api/users/alice/archive")).status_code == 200
-    assert await export(token, otlp_payload(session_id="t-2"), PROTO) == 200
+    payload = otlp_payload(session_id="t-2", agent_attr="team")
+    assert await export(token, payload, PROTO) == 200
     await token.aclose()
 
 
 async def test_archiving_the_agent_revokes_its_tokens(api, session_factory):
-    minted = (await api.post("/api/tokens", json={"agent": "deployed"})).json()
+    minted = await mint_agent_token(session_factory, "deployed@admin")
     token = bearer(api, minted["token"])
     assert await export(token, otlp_payload(session_id="a-1"), PROTO) == 200
     assert (await api.post("/api/agents/deployed@admin/archive")).status_code == 200
@@ -455,12 +459,17 @@ async def test_archiving_the_agent_revokes_its_tokens(api, session_factory):
     await token.aclose()
 
 
-async def test_agent_token_stops_when_the_workspace_is_archived(api):
-    minted = (await api.post("/api/tokens", json={"agent": "deployed"})).json()
+async def test_tokens_stop_when_the_workspace_is_archived(api):
+    minted = await mint_agent_token(api.app.state.session_factory, "deployed@admin")
     token = bearer(api, minted["token"])
+    tracing = await api.post("/api/workspaces/admin/tracing-tokens", json={"name": "t"})
+    by_workspace = bearer(api, tracing.json()["token"])
     assert (await api.post("/api/workspaces/admin/archive")).status_code == 200
     assert await export(token, otlp_payload(session_id="w-1"), PROTO) == 409
+    named = {**PROTO, "X-Evalkit-Agent": "deployed"}
+    assert await export(by_workspace, otlp_payload(session_id="w-2"), named) == 409
     await token.aclose()
+    await by_workspace.aclose()
 
 
 async def test_login_token_cannot_export_to_an_archived_agent(api):
@@ -501,7 +510,7 @@ async def test_the_collector_refuses_an_idp_token_without_the_required_scope(
         }
         resp = await client.post("/api/otel/v1/traces", content=otlp_payload(), headers=headers)
         assert resp.status_code == 403
-        minted = await client.post("/api/tokens", json={"agent": "fake@canonical"})
-        agent = bearer(client, minted.json()["token"])
+        minted = await mint_agent_token(session_factory, "fake@canonical")
+        agent = bearer(client, minted["token"])
         assert await export(agent, otlp_payload(session_id="s-1"), PROTO) == 200
         await agent.aclose()

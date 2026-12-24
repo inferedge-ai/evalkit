@@ -7,5 +7,6 @@ export const extensions: UiExtensions = {
   landingPage: null,
   nav: [],
   accountSettings: [],
+  workspaceSettings: [],
   organizationSettings: [],
 };

@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from evalkit.api.oidc import IdpUnavailable, require_scopes, verify_access_token, verify_id_token
 from evalkit.contracts.enums import TokenKind
 from evalkit.core.tenant import DEFAULT_TENANT_ID, check_tenant_id
-from evalkit.db.auth import find_token
+from evalkit.db.auth import find_token, use_tracing_token
 from evalkit.db.models import AuthToken, User, Workspace, WorkspaceMember
 from evalkit.db.session import tenant_session
 from evalkit.db.tokens import token_hash
@@ -198,6 +198,7 @@ class Principal:
     user: User | None
     agent_id: int | None
     tenant_id: str
+    workspace_id: int | None = None
 
 
 async def collector_principal(request: Request) -> Principal:
@@ -207,7 +208,12 @@ async def collector_principal(request: Request) -> Principal:
         user = await sso_user(state, token, api_audience(state), request)
         return Principal(user=user, agent_id=None, tenant_id=user.tenant_id)
     session_factory = request.app.state.session_factory
-    found = await find_token(session_factory, token_hash(token))
+    hashed = token_hash(token)
+    tracing = await use_tracing_token(session_factory, hashed)
+    if tracing is not None:
+        workspace_id, tenant_id = tracing
+        return Principal(user=None, agent_id=None, tenant_id=tenant_id, workspace_id=workspace_id)
+    found = await find_token(session_factory, hashed)
     if found is None:
         raise HTTPException(status_code=401, detail="invalid token")
     row, tenant_id = found

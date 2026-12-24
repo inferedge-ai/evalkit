@@ -124,8 +124,6 @@ async def test_archived_agent_refuses_check_token_and_local_resume(users):
     assert (await users["akshat"].post("/api/agents/fake@akshat/archive")).status_code == 200
     check = await users["carol"].post("/api/agents/fake@canonical/check")
     assert check.status_code == 409 and "archived" in check.json()["detail"]
-    token = await users["akshat"].post("/api/tokens", json={"agent": "fake@akshat"})
-    assert token.status_code == 409 and "archived" in token.json()["detail"]
     resume = await users["akshat"].patch(
         f"/api/experiments/{mine}",
         json={"status": "evaluating", "holder": PERSONAL["holder"]},

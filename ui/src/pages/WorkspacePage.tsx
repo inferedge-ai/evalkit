@@ -23,6 +23,7 @@ import { describePromotion } from "../lib/workspace";
 import { useMe } from "../shell/capabilities";
 import { useWorkspace } from "../shell/workspace";
 import { BuiltinEvaluatorsNote } from "./BuiltinEvaluatorsNote";
+import { TracingTokensTab } from "./TracingTokensTab";
 import { Empty } from "@/components/widgets/Empty";
 import { PageHeader } from "@/components/widgets/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -31,10 +32,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
-type WorkspaceTab = "evaluators" | "members";
+type WorkspaceTab = "evaluators" | "members" | "tracing-tokens";
 const TABS: { id: WorkspaceTab; label: string }[] = [
   { id: "evaluators", label: "Evaluators" },
   { id: "members", label: "Members" },
+  { id: "tracing-tokens", label: "Tracing tokens" },
 ];
 
 const EVALUATOR_COLUMNS =
@@ -337,11 +339,6 @@ export function WorkspacePage() {
   const me = useMe();
   const { workspace: ws, workspaces } = useWorkspace();
   const [error, setError] = useState<string | null>(null);
-  const [errorWorkspace, setErrorWorkspace] = useState(ws.name);
-  if (errorWorkspace !== ws.name) {
-    setErrorWorkspace(ws.name);
-    setError(null);
-  }
 
   if (!isTab(tab))
     return <Navigate to="/settings/workspace/evaluators" replace />;
@@ -418,6 +415,7 @@ export function WorkspacePage() {
         <div className="mt-4">
           {tab === "evaluators" && <EvaluatorsTab ws={ws} />}
           {tab === "members" && <MembersTab ws={ws} />}
+          {tab === "tracing-tokens" && <TracingTokensTab ws={ws} />}
         </div>
       </div>
     </>

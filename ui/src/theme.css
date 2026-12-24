@@ -5,6 +5,7 @@
 @import "./styles/shadcn.css";
 @import "@fontsource-variable/roboto/wght.css";
 @import "@fontsource-variable/jetbrains-mono/wght.css";
+@import "./extensions/styles.css";
 
 @theme {
   /* The grey steps sit on Tailwind's gray, like the tokens; .dark flips them. */

@@ -230,10 +230,13 @@ Docs → Install page has the exact command for your server), create a code-driv
 and run the experiment from your own code. A local run uses
 your own login for the API calls (the one from `evalkit login`, or
 `EVALKIT_SERVER_URL` and the machine client variables). The exported traces
-need an agent token from `evalkit tokens create --agent <name>` in
-`EVALKIT_OTEL_TOKEN`, required by `tracing.register`: it never expires,
-while a login token runs out under a long-running process and the export
-would fail silently.
+need a tracing token, required by `tracing.register`: mint one with
+`evalkit tokens create --name <name>` (your personal workspace by default;
+`--workspace <ws>` for another) and set the two variables it prints,
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<server>/api/otel/v1/traces` and
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'`. It never
+expires, while a login token runs out under a long-running process and the
+export would fail silently.
 
 ```python
 # run_evals.py — python run_evals.py
@@ -328,12 +331,20 @@ Rules of the road:
   follow the **connect-traces** skill if the span kinds or messages look
   wrong. The mapping you created the agent with decides how spans are read.
 - `evalkit traces check <agent> <session id>` is the diagnostic; `evalkit
-  tokens create --agent <name>` mints a collector-only token for a deployed
-  agent that cannot carry your login.
-- An agent token is bound to one agent on the server, and the agent must
-  exist first (`evalkit agents create`). Neither `tokens create` nor the
-  first span export creates an agent. You mint, list and revoke only your
-  own tokens.
+  tokens create --workspace <ws> --name <name>` mints a collector-only
+  tracing token for a deployed agent that cannot carry your login. The web
+  UI has the same under Settings › Workspace › Tracing tokens.
+- A tracing token covers every agent of one workspace. Each span names its
+  agent with the `evalkit.agent` span or resource attribute, or the
+  `X-Evalkit-Agent` header; a bare name is an agent in the token's
+  workspace. One process that runs several agents calls `tracing.register()`
+  with no agent and wraps each agent's work in
+  `with tracing.agent("<agent>"):`.
+- The agent must exist first (`evalkit agents create`): the first span
+  export does not create it. Writers of the workspace mint and revoke its
+  tokens (`evalkit tokens list` / `revoke <id>`, with `--workspace`); any
+  writer may revoke any of them. Older agent tokens keep working until
+  removed: `evalkit tokens list --legacy` finds them.
 
 ## Already have a Harness API?
 
@@ -402,7 +413,7 @@ Harness API page has the full table.
 | Check which server and user the CLI uses | `evalkit whoami` |
 | Show one experiment: dataset, agent, status, progress and its link in the web UI | `evalkit status <id>` (`evalkit experiments list` gives the ids) |
 | Read an experiment's scorecard, or compare it with another | `evalkit summary <id>` (`--baseline <id>`); it ends with the experiment's link |
-| List an agent's runs: app runs (outside any experiment) and eval runs, with status and duration | `evalkit runs list` (`--source app\|eval`, `--since`, `--until`) |
+| List an agent's runs: app runs (outside any experiment) and eval runs, with status and duration | `evalkit runs list` (`--source app\|eval`; `--since`, `--until` on a session's newest run that evalkit has stored or the harness lists in the window, so on a personal agent, whose app runs are not stored, a session can show in every window it had a run in; `--session-since`, `--session-until` on when the session started) |
 | Pull runs to a local directory (ATIF trajectories, case versions, scores) for diagnosis or profiling | `evalkit runs pull <agent>` (same filters, `--limit`, `--offset`) or `evalkit runs pull --experiment <id>` |
 | See or fetch a pulled run's workspace files and full tool outputs | `evalkit runs files <pull dir> <run_id>` lists the tree; add `--path <file or folder>` to fetch only those |
 | Generate new eval cases from an agent's app runs (production, staging or manual traffic) | the `eval-driven-development` skill, Loop 2 (`runs list` / `runs pull --source app`, then analysis and authoring) |
@@ -561,7 +572,7 @@ claude mcp add --transport http evalkit {{origin}}/mcp --header "Authorization: 
 
 If your deployer configured `mcp.oauth`, an OAuth client (Claude, Cursor,
 Codex) connects with the URL alone and signs in through your identity
-provider. Agent tokens are refused. The tools, their limits and the shape of
+provider. Tracing tokens and older agent tokens are refused. The tools, their limits and the shape of
 what they return are in [MCP](../evalkit-docs/mcp.md).
 
 ## Deeper work

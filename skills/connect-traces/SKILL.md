@@ -93,17 +93,50 @@ lacks it. That is what a wrong mapping looks like in the check.
    evalkit agents create <agent> --trajectory-source otel --mapping openinference
    ```
 
-   The agent must exist before any span arrives: the collector refuses spans
-   for an unknown agent, and neither a token nor the first export creates
-   one.
-3. **Register the exporter.** *After* the client's own tracer provider is set
-   up, add
+   A named agent must exist before any span arrives: the collector refuses
+   spans for an unknown agent, and neither a token nor the first export
+   creates one. Spans that name no agent are the exception: their LLM,
+   agent and RAG spans, when the trace holds an LLM span, go to an auto agent
+   `<service.name>:<LLM span name>` the collector creates in the token's workspace
+   (fine for a plain LLM call, see
+   [Single LLM calls](../evalkit-docs/tracing.md#single-llm-calls)). Other
+   unnamed spans are refused through OTLP partial success (`rejected_spans`
+   in the response). The Python exporter ignores partial success, so the
+   app logs nothing; only the server logs `otel spans refused`.
+3. **Register the exporter.** Every exporter needs a tracing token of the
+   agent's workspace. Ask the developer to mint one (a writer of the
+   workspace; the default is their personal workspace), or to open
+   Settings › Workspace › Tracing tokens in the UI:
+
+   ```bash
+   evalkit tokens create --workspace <workspace> --name "<where it runs>"
+   ```
+
+   It prints the token once, with the two variables to set on every process
+   that exports:
+   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<server>/api/otel/v1/traces` and
+   `OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'`. Keep the
+   `%20`: header variables are URL-encoded and Python OpenTelemetry drops a
+   header with a raw space. Keep the token out of files the repo tracks. One token covers
+   every agent of the workspace, so a process that runs several agents needs
+   one. A login token is not accepted: it expires and a long-running worker
+   then loses every span without an error of its own.
+
+   *After* the client's own tracer provider is set up, add
 
    ```python
    from evalkit.sdk import tracing
 
    tracing.register(agent="<agent name>")
    ```
+
+   When one process runs several agents, call `tracing.register()` with no
+   agent and wrap each agent's work in `with tracing.agent("<agent>"):`. The
+   block sets `evalkit.agent` on every span started inside it; blocks nest,
+   the inner one wins, and it beats the agent `register` names. A span
+   started outside any block takes its parent span's agent; one that still
+   names no agent is exported as it is: it lands under an auto agent when
+   its trace holds an LLM span, and is refused otherwise.
 
    `register` adds an exporter to the provider that exists; placed before the
    client's setup it creates a second provider and the agent's spans never
@@ -113,8 +146,12 @@ lacks it. That is what a wrong mapping looks like in the check.
    `tracing.processor(agent=...)` returns evalkit's batch processor (it also
    stamps the run's `session.id` and `evalkit.*` attributes),
    `tracing.exporter(agent=...)` the OTLP HTTP exporter inside it, and
-   `tracing.headers(agent=...)` its headers. All three read the server URL
-   like `register` does and require `EVALKIT_OTEL_TOKEN`.
+   `tracing.headers(agent=...)` its headers. `agent` is optional in each,
+   but only the processor reads `tracing.agent` blocks: an exporter or
+   headers used alone send spans as they are. All three read the endpoint
+   and token like `register` does: `EVALKIT_OTEL_TOKEN` with
+   `EVALKIT_SERVER_URL` (or the logged-in server), or else the OTel trace
+   variables above, both of them.
    `register` only sees spans that pass through the provider's span
    processors. Code that hands spans straight to one processor or exporter
    (a bridge that converts another tool's spans, for example) bypasses it;
@@ -123,14 +160,14 @@ lacks it. That is what a wrong mapping looks like in the check.
    included. Such spans are already finished, so the processor cannot stamp
    them: the bridge copies `session.id` onto each span it converts.
    A non-Python agent, or any exporter outside the process that calls
-   `run_experiment`, sets
-   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=<server>/api/otel/v1/traces` and
-   `OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <token>,X-Evalkit-Agent=<agent>"`
-   instead, with an agent token from `evalkit tokens create --agent <agent>`.
-   The login token expires and a long-running worker then loses every span
-   without an error of its own. One process that serves several agents can
-   name the agent per span or per resource with the `evalkit.agent`
-   attribute; the header is the default for spans that carry none.
+   `run_experiment`, uses its own OpenTelemetry SDK with the same two
+   variables and names the agent with the `evalkit.agent` span or resource
+   attribute (`OTEL_RESOURCE_ATTRIBUTES=evalkit.agent=<agent>`), or with
+   `X-Evalkit-Agent=<agent>` added to `OTEL_EXPORTER_OTLP_TRACES_HEADERS`. The
+   collector reads the span attribute first, then the resource attribute,
+   then the header. A bare name is an agent in the token's workspace; a span
+   that names no agent lands under an auto agent when its trace holds an
+   LLM span, and is refused through OTLP partial success otherwise.
    LLM spans that carry the full input of every call (OpenInference and
    GenAI instrumentations do) are large, so also set
    `OTEL_BSP_MAX_EXPORT_BATCH_SIZE=16` and `OTEL_EXPORTER_OTLP_TIMEOUT=60`

@@ -140,6 +140,21 @@ conventions, so evalkit's `gen_ai` mapping preset reads them as it is:
 evalkit agents create analyst --trajectory-source otel --mapping gen_ai
 ```
 
+`run.py` sends the agent's spans with a tracing token. Make one for your
+personal workspace, where `analyst` lives:
+
+```bash
+evalkit tokens create --name try
+```
+
+It prints the token once, with two variables. Export them in the terminal
+that runs `run.py`:
+
+```bash
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT={{origin}}/api/otel/v1/traces
+export OTEL_EXPORTER_OTLP_TRACES_HEADERS='Authorization=Bearer%20<token>'
+```
+
 Run one case without creating an experiment:
 
 ```bash
@@ -212,7 +227,8 @@ Do the same in your own repository:
    judge. To judge with your own key instead, see [Config](config.md).
 4. **Script.** Copy `run.py`. Pin evalkit in its header to your evalkit
    server's version (`evalkit-py==<version>`), call
-   `tracing.register(agent="myagent")`, and write a `task` that calls your
+   `tracing.register(agent="myagent")` with a tracing token in the
+   environment as in step 2, and write a `task` that calls your
    agent with the case input. `uv run run.py` builds an environment from the
    header alone, so add your agent's packages to its `dependencies`. If your
    agent lives in a uv project, you can instead add evalkit to the project

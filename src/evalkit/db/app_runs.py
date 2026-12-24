@@ -7,13 +7,17 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.contracts.enums import RunKind, TrajectorySource, TrajectoryStatus
+from evalkit.contracts.esf import MappingDocument
+from evalkit.contracts.harness import RunListItem
 from evalkit.contracts.settings import AgentSettings
-from evalkit.core.app_runs import UNSTORED_NOTE, AppSession, SavedRun
+from evalkit.core.app_runs import HARNESS_FIELDS, UNSTORED_NOTE, AppSession, SavedRun
 from evalkit.core.traces.mapping import SDK_ROOT_ATTRIBUTE
+from evalkit.core.traces.raw import RawSpan
 from evalkit.db import models
+from evalkit.db.mappings import active_mapping
 from evalkit.db.runs import eval_run_ids, insert_agent_run, publish_agent_run_evaluations
 from evalkit.db.session import ALL_TENANTS, tenant_session
-from evalkit.db.spans import is_failed_root
+from evalkit.db.spans import LOCK_TRACES, is_failed_root, read_trace_heads
 from evalkit.store.base import AgentRunRecord, EvaluationRow
 
 
@@ -112,6 +116,65 @@ class PgAppRunStore:
                 .values(app_runs_stored_until=to)
             )
             await session.commit()
+
+    async def active_mapping(self, agent_id: int) -> MappingDocument | None:
+        async with self._session() as session:
+            found = await active_mapping(session, agent_id)
+        return MappingDocument.model_validate(found.mapping) if found else None
+
+    async def list_unsessioned_traces(
+        self, agent_id: int, received_after: datetime
+    ) -> dict[str, datetime]:
+        span = models.Span
+        touched = (
+            select(span.trace_id)
+            .where(
+                span.agent_id == agent_id,
+                span.received_at > received_after,
+                span.session_id.is_(None),
+            )
+            .distinct()
+        )
+        async with self._session() as session:
+            rows = await session.execute(
+                select(span.trace_id, func.max(span.received_at))
+                .where(span.agent_id == agent_id, span.trace_id.in_(touched))
+                .group_by(span.trace_id)
+                .having(func.count(span.session_id) == 0)
+            )
+            return {trace_id: received for trace_id, received in rows.all()}
+
+    async def read_trace_heads(
+        self, agent_id: int, trace_ids: list[str], keys: set[str]
+    ) -> list[RawSpan]:
+        heads: list[RawSpan] = []
+        async with self._session() as session:
+            for batch in batched(trace_ids, RUN_IDS_PER_QUERY):
+                heads += await read_trace_heads(session, agent_id, list(batch), keys)
+        return heads
+
+    async def set_trace_sessions(self, agent_id: int, trace_ids: list[str]) -> int:
+        span = models.Span
+        assigned = 0
+        async with self._session() as session:
+            for batch in batched(sorted(trace_ids), RUN_IDS_PER_QUERY):
+                names = [f"spans:{agent_id}:{trace_id}" for trace_id in batch]
+                await session.execute(LOCK_TRACES, {"names": names})
+                still = (
+                    select(span.trace_id)
+                    .where(span.agent_id == agent_id, span.trace_id.in_(batch))
+                    .group_by(span.trace_id)
+                    .having(func.count(span.session_id) == 0)
+                )
+                open_traces = list((await session.scalars(still)).all())
+                await session.execute(
+                    update(span)
+                    .where(span.agent_id == agent_id, span.trace_id.in_(open_traces))
+                    .values(session_id=span.trace_id)
+                )
+                assigned += len(open_traces)
+            await session.commit()
+        return assigned
 
     async def list_app_sessions(self, agent_id: int, received_after: datetime) -> list[AppSession]:
         span = models.Span
@@ -217,6 +280,40 @@ class PgAppRunStore:
                 )
                 times.update((session_id, started) for session_id, started in rows.all())
         return times
+
+    # Runs stored before evalkit kept their owner and session start get them
+    # when a pass lists them again. The run itself has not changed, so its
+    # updated_at stays.
+    async def fill_harness_fields(self, agent_id: int, items: list[RunListItem]) -> None:
+        run = models.AgentRun
+        columns = {name: getattr(run, name) for name in HARNESS_FIELDS}
+        listed = {item.run_id: item for item in items}
+        async with self._session() as session:
+            for batch in batched(listed, RUN_IDS_PER_QUERY):
+                rows = await session.execute(
+                    select(run.id, run.harness_run_id, *columns.values()).where(
+                        run.agent_id == agent_id,
+                        run.kind == RunKind.APP.value,
+                        run.harness_run_id.in_(batch),
+                        or_(*(column.is_(None) for column in columns.values())),
+                    )
+                )
+                for row in rows.mappings().all():
+                    item = listed[row["harness_run_id"]]
+                    missing = {
+                        name: value
+                        for name in columns
+                        if row[name] is None and (value := getattr(item, name)) is not None
+                    }
+                    if missing:
+                        await session.execute(
+                            update(run)
+                            .where(run.id == row["id"])
+                            .values(
+                                **missing, started_at=item.created_at, updated_at=run.updated_at
+                            )
+                        )
+            await session.commit()
 
     async def eval_run_ids(self, agent_id: int, run_ids: list[str]) -> set[str]:
         evals: set[str] = set()

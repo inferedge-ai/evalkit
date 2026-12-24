@@ -716,8 +716,22 @@
               }
             ],
             "default": null,
-            "description": "Run creation time.",
+            "description": "When this run was created, which the listing is ordered by. For a harness with several runs per session, the run's own time, never the session's: evalkit finds a session's newer runs by it.",
             "title": "Created At"
+          },
+          "session_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When the run's session started, for a harness that keeps several of its own runs per session. Without it evalkit takes `created_at`.",
+            "title": "Session Started At"
           },
           "session_id": {
             "anyOf": [

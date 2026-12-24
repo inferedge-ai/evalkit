@@ -1,5 +1,135 @@
 # Changelog
 
+## 0.12.0
+
+_Released 2026-12-24._ One tracing token per workspace replaces per-agent
+tokens, and a single LLM call is now a run, even when its spans name no agent.
+App runs keep their user, org and session start.
+
+### Before you upgrade
+
+- **CLI:** Run `evalkit update --server <url>` once the server is on 0.12.0;
+  a 0.11 CLI refuses every other command against it.
+- **Server:** Run `evalkit db upgrade` before the server starts: migration
+  `0029` adds the `tracing_tokens` table and `0030` adds `user_id`, `org_id`
+  and `session_started_at` to `agent_runs`.
+- **Server:** For a harness with several runs per session, `created_at` in
+  `GET /runs` must be the run's own creation time; a harness that sends the
+  session's instead has later runs missed. Send the session's as the new
+  optional `session_started_at`.
+- **Server:** App runs stored before this release have no user, org or
+  session start, so the session date filters go by the run's own time for
+  them. To fill them in, set "Store app runs since" on the agent to an earlier
+  time (`evalkit agents edit <agent> --app-runs-since <time>`); the next passes
+  go back over those runs without scoring them again.
+- **CLI:** `evalkit tokens create --agent` is gone and `POST /api/tokens`
+  answers 410. Mint a tracing token instead:
+  `evalkit tokens create --workspace <workspace> --name <name>`. Agent tokens
+  minted before keep exporting; `evalkit tokens list --legacy` lists them and
+  `evalkit tokens revoke <id> --legacy` revokes them. They will be removed in
+  a later release.
+- **SDK:** Upgrade the server before the SDK: the new SDK exports spans that
+  name no agent, and an older server answers such a batch with 400.
+- **Extending evalkit:** A package that mints agent tokens with
+  `POST /api/tokens` gets 410. Mint tracing tokens with
+  `POST /api/workspaces/{ws}/tracing-tokens` (body `name`, optional
+  `description`) and list or revoke them under the same path.
+- **Extending evalkit:** Add `styles.css` to your extensions folder; an empty
+  file will do, and `vite build` fails without it. evalkit's stylesheet
+  imports it after Tailwind, shadcn's variants and the fonts, so a component
+  library's `@source` and `@theme` rules go there and join evalkit's Tailwind
+  build.
+
+### Features
+
+- **Tracing:** Tracing tokens: one collector token per workspace, so one
+  deployment exports spans for all its agents with one token. Each span names
+  its agent with `evalkit.agent` (a bare name is an agent of the token's
+  workspace). A token has a name and an optional description, reads
+  `ekt_<tenant>_<workspace>_<secret>`, never expires and works only on
+  `/api/otel/v1/traces`. Writers of the workspace mint and revoke them, in
+  Settings → Workspace → Tracing tokens, with
+  `evalkit tokens create|list|revoke --workspace`, or through
+  `/api/workspaces/{ws}/tracing-tokens`. A new token is shown once, with the
+  OpenTelemetry environment variables and the SDK lines to use it.
+- **Tracing:** A single LLM call is a run. Spans that name no agent no longer
+  get 400: the collector keeps their LLM, agent and RAG spans
+  (`openinference.span.kind`, `gen_ai.*` or `llm.*` attributes) under an auto
+  agent named `<service.name>:<LLM span name>` after the trace's earliest LLM
+  span (`unknown` for a missing part, e.g. `my-app:chat gpt-4o`), created in
+  the tracing token's workspace, or in your personal workspace for a login
+  token. Every other span that names no agent is refused through OTLP partial
+  success (`rejected_spans`, `error_message`); the batch still answers 200 and
+  the server logs `otel spans refused`. Name the agent to send HTTP, database
+  or other spans.
+- **Tracing:** Once a trace has settled, the app-run pass gives a trace with
+  no session id on any span and an LLM span its trace id as session id, and
+  stores it as an app run with its trajectory and gauges. This covers a lone
+  LLM call, an LLM call under an HTTP request span, spans that arrive in any
+  order or across import pages, and an LLM span whose parent never arrives.
+  It applies to named agents too: under an existing agent such a trace is now
+  its own app run, where before the pass skipped it. Traces with a session id
+  on any span keep their sessions.
+- **SDK:** `tracing.agent(name)` tags every span started inside the block
+  with its agent, so one process can trace several agents; a span takes its
+  parent span's agent. `tracing.register()`, `processor()`, `exporter()` and
+  `headers()` take the agent as optional, and spans that name no agent are
+  exported for the server to name. `run_experiment` names the experiment's
+  agent on each case's `evalkit.run` span when no `tracing.agent` block is
+  open. Without `EVALKIT_OTEL_TOKEN`, the SDK reads the token from
+  `OTEL_EXPORTER_OTLP_TRACES_HEADERS` (`Authorization=Bearer%20<token>`) and
+  the endpoint from `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, and needs both (the
+  plain `OTEL_EXPORTER_OTLP_*` names work too).
+- **CLI:** `--session-since` and `--session-until` on `evalkit runs list` and
+  `runs pull` (`session_since`/`session_until` in the API,
+  `session_start_date`/`session_end_date` in the MCP tools `find_runs` and
+  `get_run_stats`) filter by when a run's session started. `--since` and
+  `--until` go by the session's newest run that evalkit has stored or the
+  harness lists in the window. evalkit stores no app runs of a personal agent,
+  so there a session can show in every window it had a run in.
+- **Web UI:** The account menu offers System, Light and Dark. Everyone starts
+  on System, which follows the operating system's setting as it changes,
+  including people who switched theme in an earlier version; a theme picked
+  from the menu is kept.
+- **Extending evalkit:** `UiExtensions` takes `workspaceSettings`, optional:
+  Settings pages listed in the Workspace section after the workspace's own, at
+  `/settings/<name>`, for everyone who can open Settings. `useTheme` also
+  returns `choice` (`system`, `light` or `dark`, a `ThemeChoice`) and
+  `setChoice`.
+
+### Improvements
+
+- **Web UI:** Settings pages sit in a centred column, with each page's title
+  and buttons at the top of the column. Admins get an App settings section
+  with Workspaces, LLM providers and Trace sources, which were under
+  Organization. The sections are in the order Account, Organization, App
+  settings, Workspace; page addresses are unchanged.
+- **Docs:** The eval-driven-development skill's findings carry `type`
+  (`incorrect`, `incomplete`, `inefficient`, `presentation` or `security`) and
+  `severity` (`high` or `low`) in place of `verdict`, and the failures in a
+  run analysis carry `type` in place of `kind`. Surface kinds drop `mcp` and
+  gain `infra`, `network` and `llm-provider`. Anything that reads a finding's
+  `verdict` or a failure's `kind` from the skill's output must switch to
+  `severity` and `type`.
+
+### Fixes
+
+- **Server:** Fixed stored app runs losing the `user_id` and `org_id` their
+  harness lists. They are stored with the run, shown, and used by the user and
+  org filters, also while the harness is unreachable.
+- **Server:** Fixed a session being listed twice, once as stored and once from
+  the harness, when it had a newer run than the stored one.
+- **Server:** Fixed `evalkit serve` dropping evalkit's INFO logs, such as the
+  app-run passes of its embedded worker. The `evalkit` loggers now log at INFO
+  with timestamps; libraries such as `httpx` stay at WARNING.
+- **Evaluators:** Fixed small costs reading 0: `gauge_agent_cost_usd` and
+  `gauge_judge_cost_usd` were rounded to 4 decimals. The web UI shows a cost
+  under $0.01 with two significant digits (`$0.0000053`) instead of `$0.0000`.
+- **Web UI:** Fixed a workspace Settings page keeping the old workspace's form
+  or dialog open, with what had been typed into it, after switching workspace.
+- **Web UI:** Fixed checkboxes, text fields, selects and switches not showing
+  on muted or highlighted rows in dark mode.
+
 ## 0.11.0
 
 _Released 2026-12-09._ A server can offer its own LLM gateway to every tenant

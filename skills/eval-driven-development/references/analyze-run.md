@@ -46,8 +46,9 @@ trajectory alone.
    `degraded` (they got it, with real waste or friction), `ok` (no failure),
    `unclear` (the trajectory does not show enough to judge). Record `ok` runs
    too; synthesis needs them.
-5. For each failure, trace the surface (skill, tool, prompt, data source) in
-   the repo and name the file when you can.
+5. For each failure, trace the surface (skill, tool, prompt, data source,
+   infrastructure, network, model provider) in the repo and name the file
+   when you can.
 6. **The run is history.** It shows the agent as of `run.json` /
    `index.json` `created_at`. Check what changed since:
    `git log --since=<created_at> -- <surface files>` and
@@ -71,10 +72,10 @@ trajectory alone.
   "signals": ["<short label, e.g. 'user re-asked', 'tool error x3'>"],
   "failures": [
     {
-      "kind": "wrong_answer | wrong_tool | missing_step | inefficiency | presentation | refusal",
+      "type": "incorrect | incomplete | inefficient | presentation | security",
       "evidence": "<one specific line, citing main:<step_id> or <trajectory_id>:<step_id>>",
       "steps": [12, 14],
-      "surface": {"kind": "skill | tool | prompt | mcp | data | absent", "file": "<repo path or null>"}
+      "surface": {"kind": "skill | tool | prompt | data | infra | network | llm-provider | absent", "file": "<repo path or null>"}
     }
   ],
   "ideal_behaviour": "<one or two lines: what a good run does>",
@@ -87,6 +88,20 @@ trajectory alone.
 Rules:
 
 - `failures` is empty when `verdict` is `ok`.
+- A failure's `type` is the closest of: `incorrect` (wrong, or not supported
+  by the run's own steps), `incomplete` (stopped short: gave up, refused,
+  stopped to ask, crashed, timed out, lacked the capability), `inefficient` (wasted steps
+  or time), `presentation` (right content, badly shaped for the person, or
+  internal detail shown to them), `security` (used against its purpose:
+  followed injected instructions, revealed a secret, reached what it should
+  not).
+- `surface.kind`: a tool is `tool` however it is served. `infra` is the
+  platform the agent runs on (storage, sandbox, files, queues, a server that
+  is down); `network` is reaching something outside (DNS, TLS, proxies,
+  blocked hosts); `llm-provider` is the model provider (content filter, rate
+  limit, outage).
+- `surface.file` is a path that exists in the repo, or `null` when no file in
+  the repo is responsible or you cannot localize it.
 - Every `evidence` line cites a concrete step, tool result or artifact.
 - `ground_truth_known` is `true` only when the correct answer can be checked
   from the run's own tool results or the agent's data sources.

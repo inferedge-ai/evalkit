@@ -91,8 +91,8 @@ sequenceDiagram
   - **`users set-password NAME`:** sets the password and signs the user out
     everywhere.
   - **`users archive NAME`:**
-    - Blocks login and revokes the user's login tokens. Agent tokens they
-      minted keep working: they belong to the agent.
+    - Blocks login and revokes the user's login tokens. Tracing tokens they
+      minted keep working: they belong to the workspace.
     - Archives their personal workspace and keeps all their data.
     - Users are never deleted. The username stays reserved.
   - **`users restore NAME`:** allows login again, and restores the personal

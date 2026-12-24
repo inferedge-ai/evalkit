@@ -58,7 +58,7 @@ Use this vocabulary everywhere — code, specs, PRs, UI copy.
 | Promotion | Approving a case in a suite of a promotion source adds that version, approved, to the same-named suite of the promotion target, with the source workspace's overlays for it. A whole-dataset sync of the source that removes a case, or changes requested on the version the target holds, removes it from the target; a removed case that comes back at an approved version is promoted again. Each change is recorded as a `dataset_syncs` row with source `promotion`. |
 | Promotion source | A shared workspace an admin linked to a target (`evalkit workspaces promote-to <source> <target>`). One target per source. |
 | Promotion target | The shared workspace that receives promoted cases. Fed by promotion only: `evalkit sync` and review decisions there are refused; comments stay open. One source per target, no chains. |
-| Surface | The place a fix lands during EDD: a skill, tool description, prompt, or data source. |
+| Surface | The part of the agent where a problem's root cause is: a skill, a tool description, a prompt, a data source, or the infrastructure, network or model provider the agent runs on. The fix usually lands there. |
 | EDD | Eval-driven development: author case → run (red) → diagnose → fix agent → re-run (green). |
 | Experiment runner | evalkit's own two-phase engine (never "harness"). |
 | Phoenix | Arize Phoenix, usable as a trace source. |
@@ -69,11 +69,13 @@ Use this vocabulary everywhere — code, specs, PRs, UI copy.
 | Code-driven agent | An agent without a `harness_url`: the client's own code invokes it, through the task `run_experiment` calls. Only SDK runs can run it. The agent is the client's, not evalkit's. |
 | Task | The client's Python function `run_experiment` calls once per case and repetition. Takes the case input, returns the answer. |
 | Collector | The server endpoint that receives OTel spans over OTLP/HTTP (`/api/otel/v1/traces`). |
-| Agent token | A bearer token bound to one agent and scoped to the collector only, for deployed agents that cannot carry a person's token. |
+| Tracing token | A bearer token bound to one workspace and scoped to the collector only, for deployed agents that cannot carry a person's token. Any agent of the workspace exports with it; each span names its agent (`evalkit.agent`). Has a name, an optional description and a visible prefix (`ekt_…`). Writers of the workspace mint and revoke it (`evalkit tokens create --workspace`, Settings → Workspace → Tracing tokens). |
+| Agent token | The older collector token bound to one agent (`auth_tokens` kind `agent`). No longer minted; existing ones keep exporting until they are removed. |
+| Auto agent | An OTel agent the collector creates for an LLM trace whose spans name no agent; it keeps only AI spans (`openinference.span.kind`, `gen_ai.*`, `llm.*`) and refuses other unnamed spans through OTLP partial success, named `<service.name>:<earliest LLM span name>` (`unknown` for a missing part), in the tracing token's workspace or the login's personal workspace (`api/otel.py`, `core/traces/auto_agent.py`). |
 | Raw span | A span exactly as the collector received it, stored verbatim in the `spans` table. |
 | ESF | evalkit span format: the normalized span model (`EsfSpan`) every raw span is mapped into before conversion to ATIF. |
 | Mapping | A per-agent JSON document that says which span attribute holds each ESF field, plus `answer` and `exclude_spans`. Every OTel agent has one, versioned draft → active → retired. The package ships presets to start from (`core/traces/mapping_presets/`, `evalkit traces mapping presets`): `openinference`, `gen_ai` and one per popular framework. |
-| Session | The set of spans that belong to one run, grouped by the session id attribute. One run is one session. |
+| Session | The set of spans that belong to one run, grouped by the session id attribute. One run is one session. A settled trace with no session id on any span and an LLM span gets its trace id as session id in the app-run pass (`assign_trace_sessions`, `core/app_runs.py`). |
 | Settled | A session whose newest span arrived longer ago than the settle window: the agent's `import_settle_seconds` when it has a trace source, otherwise `otel.settle_seconds`. The signal that no more spans are coming. |
 | Pushed trajectory | An ATIF document a task returns directly, bypassing the collector. |
 | Trajectory source | Where an agent's trajectories come from: `atif` (served by a harness or returned by a task) or `otel` (collected spans converted by evalkit). Recorded on the agent row and the experiment. |
@@ -335,7 +337,9 @@ await run_worker(
   sidebar. Start each page with `PageHeader` from
   `@/components/widgets/PageHeader` (title, description, breadcrumbs,
   actions), and show an empty state with `Empty` from
-  `@/components/widgets/Empty`.
+  `@/components/widgets/Empty`. On a Settings page, `PageHeader` puts the
+  title and actions at the top of the page's column instead of a bar across
+  the page.
 - `publicRoutes` render for everyone, as evalkit's `/docs` pages do: on
   their own for a signed-out visitor, and inside the app shell for a
   signed-in person. They suit pages such as terms of use or pricing; their
@@ -379,20 +383,45 @@ await run_worker(
 - Pages may use the shadcn components in `@/components/ui/` (`Button`,
   `buttonVariants`, `Card` and the rest), which keep shadcn's names and
   props.
+- evalkit's stylesheet imports `ui/src/extensions/styles.css` after Tailwind,
+  `tw-animate-css`, shadcn's `@custom-variant`s and the fonts, so the
+  `@import`, `@source` and `@theme` rules in it join evalkit's Tailwind build.
+  Put the CSS of a component library your pages use there. Plain CSS rules,
+  such as a library's reset, go in `@layer components` (or
+  `@import "…" layer(components)`): CSS outside a layer beats every Tailwind
+  utility in the app. `@source` and `@theme` can't go in a layer. The folder
+  must have the file, even empty: `vite build` fails without it.
+- `useTheme` from `@/shell/theme` returns `theme`, the theme on screen
+  (`light` or `dark`), and `choice`, what the person picked: a `ThemeChoice`,
+  `system`, `light` or `dark`, saved in the browser. With nothing saved it is
+  `system`, which follows the operating system's setting as it changes.
+  `setChoice`
+  picks one, as the account menu's System, Light and Dark do, and `toggle`
+  picks the opposite of the theme on screen.
 - A `NavItem` may set `icon`, a `lucide-react` icon; the collapsed sidebar
   shows a puzzle piece for one without. `nav` items get a sidebar section of
   their own after Observe; one that sets `section` (`"Evaluate"` or
   `"Observe"`) goes at the end of that section instead.
-- Settings pages go in `accountSettings` (everyone) and
-  `organizationSettings` (admins only). Each is a `SettingsPage`: `name`,
-  `label`, optional `icon` and `element`. The page renders at
-  `/settings/<name>` inside the Settings area, with its sidebar, after
-  evalkit's own items in that section. A name is lowercase letters, digits
-  and dashes. evalkit drops a page whose name isn't, is one of its own
-  (`workspace`, `users`, `workspaces`, `trace-sources` and
-  `llm-providers`), or is already taken by an earlier page in either list,
-  `accountSettings` first. `organizationSettings` only hides the item from
-  non-admins; the page and its endpoints must check admin themselves.
+- The Settings sidebar has four sections, in this order: Account,
+  Organization (admins only: who can sign in), App settings (admins only:
+  evalkit's setup for every workspace, which takes no pages of yours) and
+  Workspace (the one the person has open).
+- Settings pages go in `accountSettings` (everyone), `workspaceSettings`
+  (everyone, optional) and `organizationSettings` (admins only). Each is a
+  `SettingsPage`: `name`, `label`, optional `icon` and `element`. The page
+  renders at `/settings/<name>` inside the Settings area, with its sidebar,
+  after evalkit's own items in that section, in a centred column
+  (`max-w-4xl`). A Workspace page is about the workspace the person has
+  open: read it with `useWorkspace` from `@/shell/workspace`. Switching
+  workspace mounts a Workspace page again, so its state starts from the new
+  workspace; account and organization pages keep theirs. A name is
+  lowercase letters, digits and dashes. evalkit drops a page whose name
+  isn't, is one of its own (`workspace`, `users`, `workspaces`,
+  `trace-sources` and `llm-providers`), or is already taken by an earlier
+  page in the three lists, `accountSettings` first, then
+  `workspaceSettings`. `organizationSettings` only hides the item from
+  non-admins, and `workspaceSettings` checks nothing; the page and its
+  endpoints must check who may use them.
 - Every `nav` item and every Settings page the person can see is a page in
   ⌘K search.
 - `useRunSidebar`, optional, is a React hook the agent run page
@@ -412,7 +441,9 @@ await run_worker(
 - Keep the folder path, the `extensions` export, `UiExtensions`,
   `useRunSidebar`, `RunRef`, `RunSidebarSection`, `RunSidebarItem`,
   `TrajectoryViewer`'s `doc` and `sections`, `AtifTrajectory`,
-  `PageHeader`, `Empty`, `SignInLink`, `useOptionalMe`, `useTheme`,
+  `workspaceSettings`, `ui/src/extensions/styles.css`, `useWorkspace`,
+  `PageHeader`, `Empty`, `SignInLink`, `useOptionalMe`, `useTheme` (and its
+  `theme`, `toggle`, `choice` and `setChoice`), `ThemeChoice`,
   `Lockup`, `/favicon.svg`, `/login`'s `next` and `prompt`, `getApiToken`,
   `auth.oidc.ui_resources`, `SIGNED_IN`, `get_config`,
   `get_allow_private_endpoints`, `resolve_allow_private_endpoints`,

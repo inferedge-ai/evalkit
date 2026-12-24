@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from datetime import UTC, datetime
 from typing import cast
 
 from pydantic import BaseModel
 from sqlalchemy import CursorResult, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from evalkit.contracts.enums import TokenKind
@@ -17,6 +19,26 @@ from evalkit.db.session import tenant_session
 
 def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+TRACING_TOKEN_MARKER = "ekt"
+SECRET_CHARS_SHOWN = 8
+UNSAFE_LABEL_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+
+
+class DuplicateTokenName(Exception):
+    pass
+
+
+class TracingTokenRecord(BaseModel):
+    id: int
+    workspace: str
+    name: str
+    description: str | None
+    prefix: str
+    created_by: str
+    created_at: datetime
+    last_used_at: datetime | None
 
 
 class AgentTokenRecord(BaseModel):
@@ -122,3 +144,100 @@ class AgentTokens:
             )
             await session.commit()
         return bool(result.rowcount)
+
+
+class TracingTokens:
+    def __init__(self, session_factory: async_sessionmaker[AsyncSession], tenant_id: str):
+        self._sessions = session_factory
+        self._tenant_id = tenant_id
+
+    def _session(self):
+        return tenant_session(self._sessions, self._tenant_id)
+
+    def _select_live(self):
+        return (
+            select(models.TracingToken, models.Workspace.name, models.User.username)
+            .join(models.Workspace, models.Workspace.id == models.TracingToken.workspace_id)
+            .join(models.User, models.User.id == models.TracingToken.created_by)
+            .where(models.TracingToken.revoked_at.is_(None))
+        )
+
+    async def create(
+        self,
+        *,
+        workspace_id: int,
+        workspace: str,
+        name: str,
+        description: str | None,
+        user_id: int,
+    ) -> tuple[str, TracingTokenRecord]:
+        label = UNSAFE_LABEL_CHARS.sub("-", workspace)
+        head = f"{TRACING_TOKEN_MARKER}_{self._tenant_id}_{label}_"
+        token = head + secrets.token_urlsafe(32)
+        async with self._session() as session:
+            token_id = await session.scalar(
+                insert(models.TracingToken)
+                .values(
+                    workspace_id=workspace_id,
+                    name=name,
+                    description=description,
+                    prefix=token[: len(head) + SECRET_CHARS_SHOWN],
+                    token_hash=token_hash(token),
+                    created_by=user_id,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["workspace_id", "name"],
+                    index_where=models.TracingToken.revoked_at.is_(None),
+                )
+                .returning(models.TracingToken.id)
+            )
+            if token_id is None:
+                raise DuplicateTokenName(name)
+            await session.commit()
+            found = (
+                await session.execute(self._select_live().where(models.TracingToken.id == token_id))
+            ).one()
+        return token, _build_tracing_record(*found)
+
+    async def list(self, *, workspace_id: int) -> list[TracingTokenRecord]:
+        async with self._session() as session:
+            rows = (
+                await session.execute(
+                    self._select_live()
+                    .where(models.TracingToken.workspace_id == workspace_id)
+                    .order_by(models.TracingToken.id)
+                )
+            ).all()
+        return [_build_tracing_record(*row) for row in rows]
+
+    async def revoke(self, token_id: int, *, workspace_id: int, revoked_by: int) -> bool:
+        async with self._session() as session:
+            result = cast(
+                CursorResult,
+                await session.execute(
+                    update(models.TracingToken)
+                    .where(
+                        models.TracingToken.id == token_id,
+                        models.TracingToken.workspace_id == workspace_id,
+                        models.TracingToken.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=datetime.now(UTC), revoked_by=revoked_by)
+                ),
+            )
+            await session.commit()
+        return bool(result.rowcount)
+
+
+def _build_tracing_record(
+    row: models.TracingToken, workspace: str, username: str
+) -> TracingTokenRecord:
+    return TracingTokenRecord(
+        id=row.id,
+        workspace=workspace,
+        name=row.name,
+        description=row.description,
+        prefix=row.prefix,
+        created_by=username,
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+    )

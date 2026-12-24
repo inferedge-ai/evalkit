@@ -18,7 +18,7 @@ MAX_PULL = 100
 HARNESS_PAGE = 200
 MAX_HARNESS_SCAN = 10000
 
-Exclude = Callable[[list[str]], Awaitable[set[str]]]
+Exclude = Callable[[list[RunListItem]], Awaitable[set[str]]]
 
 
 class HarnessRuns(BaseModel):
@@ -45,10 +45,14 @@ class RunBundle(BaseModel):
     pull_error: str | None = None
 
 
-def in_window(run: RunListItem, since: datetime | None, until: datetime | None) -> bool:
-    if run.created_at is None:
+def in_window(moment: datetime | None, since: datetime | None, until: datetime | None) -> bool:
+    if moment is None:
         return True
-    return (since is None or run.created_at >= since) and (until is None or run.created_at < until)
+    return (since is None or moment >= since) and (until is None or moment < until)
+
+
+def latest_bound(*bounds: datetime | None) -> datetime | None:
+    return max((bound for bound in bounds if bound is not None), default=None)
 
 
 async def list_harness_runs(
@@ -57,6 +61,8 @@ async def list_harness_runs(
     wanted: int,
     since: datetime | None = None,
     until: datetime | None = None,
+    session_since: datetime | None = None,
+    session_until: datetime | None = None,
     query: str | None = None,
     user_id: str | None = None,
     org_id: str | None = None,
@@ -67,6 +73,9 @@ async def list_harness_runs(
     dropped = offset = 0
     size = HARNESS_PAGE
     ignored_until = False
+    # A session starts no later than its runs, so no run before either bound
+    # can match.
+    earliest = latest_bound(since, session_since)
 
     def new_session(run: RunListItem) -> bool:
         if run.session_id is None:
@@ -84,16 +93,23 @@ async def list_harness_runs(
                 org_id=org_id,
                 limit=size,
                 offset=offset,
-                since=since,
+                since=earliest,
                 until=until,
             )
         )
-        window = [run for run in page.runs if in_window(run, since, until)]
-        ignored_until = ignored_until or (
-            until is not None
-            and any(run.created_at is not None and run.created_at >= until for run in page.runs)
-        )
-        excluded = await exclude([run.run_id for run in window]) if exclude and window else set()
+        window = [
+            run
+            for run in page.runs
+            if in_window(run.created_at, since, until)
+            and in_window(run.session_started_at or run.created_at, session_since, session_until)
+        ]
+        # A session is dated by its newest run, so one with a run after the
+        # window is not in it. A harness that applies `until` does not list
+        # that run, so the session stays in until its newest run is stored.
+        later = [run for run in page.runs if not in_window(run.created_at, None, until)]
+        ignored_until = ignored_until or bool(later)
+        sessions |= {run.session_id for run in later if run.session_id is not None}
+        excluded = await exclude(window) if exclude and window else set()
         fresh = [run for run in window if run.run_id not in excluded and new_session(run)]
         kept += fresh
         dropped += len(page.runs) - len(fresh)
@@ -105,7 +121,7 @@ async def list_harness_runs(
         if (
             not page.runs
             or offset >= page.total
-            or (since is not None and oldest is not None and oldest < since)
+            or (earliest is not None and oldest is not None and oldest < earliest)
         ):
             return HarnessRuns(runs=kept, total=len(kept), ignored_until=ignored_until)
         if len(kept) >= wanted:
