@@ -83,15 +83,6 @@ class TurnView:
     def steps_recorded(self) -> bool:
         return self.alignment != "no_trajectory" and all(t.steps_recorded for t in self.turns)
 
-    def cut_turns(self) -> frozenset[int]:
-        if not self.truncated:
-            return frozenset()
-        return frozenset(
-            turn.index
-            for turn in self.turns
-            if any(len(text) >= MAX_MESSAGE_CHARS for text in turn.shown)
-        )
-
 
 def user_line(turn: Turn) -> dict[str, Any]:
     line: dict[str, Any] = {"turn": turn.index, "role": "user", "content": turn.user}
@@ -355,11 +346,6 @@ def _present(reply: str, normals: Sequence[str]) -> bool:
         joined.startswith(wanted, start) and (was_cut or start + len(wanted) in ends)
         for start in starts
     )
-
-
-def trajectory_tool_calls(trajectory: Trajectory) -> tuple[ToolCallView, ...]:
-    main = [PlacedStep(MAIN, step) for step in trajectory.steps]
-    return tool_call_views(main + _subagent_steps(trajectory))
 
 
 def tool_call_views(steps: Sequence[PlacedStep]) -> tuple[ToolCallView, ...]:
