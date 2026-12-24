@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import IO
 from urllib.parse import quote
@@ -14,6 +14,8 @@ from evalkit.contracts.harness import (
     Capabilities,
     FileList,
     FileRef,
+    InputAnswer,
+    PendingInput,
     RunConversation,
     RunCreated,
     RunList,
@@ -28,10 +30,13 @@ LOGGER = logging.getLogger(__name__)
 
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 GET_ATTEMPTS = 3
+MAX_PAUSES = 10
 STALE_CONNECTION_ERRORS = (httpx2.RemoteProtocolError, httpx2.ReadError)
 # Shorter than the 5s idle keep-alive of uvicorn and Node, so evalkit drops an
 # idle connection before the harness closes it under an in-flight poll.
 KEEPALIVE_EXPIRY_SECONDS = 2
+
+AnswerInput = Callable[[PendingInput], Awaitable[InputAnswer]]
 
 
 @dataclass
@@ -53,6 +58,10 @@ class RunTimeout(Exception):
         self.run_id = run_id
         self.last_status = last_status
         super().__init__(f"run {run_id} did not reach a terminal status in time")
+
+
+class AnswerRefused(Exception):
+    pass
 
 
 def _raise_for_status(resp: httpx2.Response) -> None:
@@ -130,6 +139,7 @@ class HarnessClient:
         model: str | None = None,
         metadata: RunMetadata | None = None,
         conversation: RunConversation | None = None,
+        user_input: bool = False,
     ) -> RunCreated:
         payload: dict = {"input": input}
         if model is not None:
@@ -138,6 +148,8 @@ class HarnessClient:
             payload["metadata"] = metadata.model_dump(exclude_none=True)
         if conversation is not None:
             payload["conversation"] = conversation.model_dump(exclude_none=True)
+        if user_input:
+            payload["user_input"] = True
         if file_refs:
             payload["files"] = [ref.model_dump(exclude_none=True) for ref in file_refs]
         if files:
@@ -156,27 +168,73 @@ class HarnessClient:
         _raise_for_status(resp)
         return RunStatus.model_validate(resp.json())
 
+    async def answer_run(self, run_id: str, answer: InputAnswer) -> None:
+        resp = await self._client.post(
+            f"/runs/{_run_segment(run_id)}/answer", json=answer.model_dump(exclude_none=True)
+        )
+        _raise_for_status(resp)
+
     async def poll_until_terminal(
-        self, run_id: str, timeout_seconds: float | None = None
+        self,
+        run_id: str,
+        timeout_seconds: float | None = None,
+        answer: AnswerInput | None = None,
     ) -> RunStatus:
+        """A pause past `MAX_PAUSES`, or one with no `answer` to call, stops the run and
+        returns it as failed. Time spent in `answer` counts towards the timeout.
+        """
         if timeout_seconds is None:
             timeout_seconds = self.agent.settings.run_timeout_seconds
         deadline = time.monotonic() + timeout_seconds
+        answers: dict[str, InputAnswer] = {}
         last = await self.status(run_id)
         while last.status not in TERMINAL_STATUSES and time.monotonic() < deadline:
+            if last.pending_input is not None:
+                problem = _pause_problem(last.pending_input, answer, answers)
+                if answer is None or problem is not None:
+                    await self._abandon(run_id, last)
+                    return RunStatus(status="failed", error=problem, model=last.model)
+                try:
+                    async with asyncio.timeout(deadline - time.monotonic()) as scope:
+                        await self._answer(run_id, last.pending_input, answer, answers)
+                except TimeoutError:
+                    if not scope.expired():
+                        raise
+                    break
             await asyncio.sleep(self.agent.settings.poll_interval_seconds)
             last = await self.status(run_id)
         if last.status in TERMINAL_STATUSES:
             return last
+        raise RunTimeout(run_id, await self._abandon(run_id, last))
+
+    async def _answer(
+        self,
+        run_id: str,
+        pending: PendingInput,
+        answer: AnswerInput,
+        answers: dict[str, InputAnswer],
+    ) -> None:
+        if pending.id not in answers:
+            answers[pending.id] = await answer(pending)
+        try:
+            await self.answer_run(run_id, answers[pending.id])
+        except httpx2.HTTPStatusError as exc:
+            raise AnswerRefused(str(exc)) from exc
+        except httpx2.TransportError as exc:
+            LOGGER.warning(
+                "answer to %s of run %s may be lost, polling again: %r", pending.id, run_id, exc
+            )
+
+    async def _abandon(self, run_id: str, last: RunStatus) -> RunStatus | None:
         caps = await self.capabilities()
         if not caps.accepts.stop:
             LOGGER.warning(
-                "run %s timed out and harness does not accept stop — resources may leak",
+                "run %s was given up and harness does not accept stop — resources may leak",
                 run_id,
             )
-            raise RunTimeout(run_id, last)
+            return last
         await self.stop(run_id)
-        raise RunTimeout(run_id, await self._poll_after_stop(run_id, last))
+        return await self._poll_after_stop(run_id, last)
 
     async def _poll_after_stop(self, run_id: str, last: RunStatus | None) -> RunStatus | None:
         deadline = time.monotonic() + self.agent.settings.stop_grace_seconds
@@ -236,6 +294,19 @@ class HarnessClient:
         length = resp.headers.get("content-length")
         size = int(length) if length and "content-encoding" not in resp.headers else None
         return HarnessFile(size=size, chunks=_response_chunks(resp))
+
+
+def _pause_problem(
+    pending: PendingInput, answer: AnswerInput | None, answers: dict[str, InputAnswer]
+) -> str | None:
+    if answer is None:
+        return (
+            "the agent asked its user a question, but this run was not started with "
+            "user_input, so nobody can answer"
+        )
+    if pending.id not in answers and len(answers) == MAX_PAUSES:
+        return f"the agent asked its user more than {MAX_PAUSES} times in one run"
+    return None
 
 
 def _run_segment(run_id: str) -> str:

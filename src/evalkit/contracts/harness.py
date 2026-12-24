@@ -104,6 +104,18 @@ class Accepts(HarnessModel):
         description="POST /runs honours `conversation`: each user turn of a conversation "
         "is its own run in one harness session, and RunCreated carries that session's id.",
     )
+    user_input: bool = Field(
+        default=False,
+        description="The agent can pause a run to ask its user something: GET /runs/{id} "
+        "reports `awaiting_input` with the question, and POST /runs/{id}/answer is "
+        "implemented. Needs `conversation`.",
+    )
+
+    @model_validator(mode="after")
+    def _user_input_needs_conversation(self) -> "Accepts":
+        if self.user_input and not self.conversation:
+            raise ValueError("accepts.user_input needs accepts.conversation")
+        return self
 
     @property
     def file_input(self) -> bool:
@@ -230,6 +242,12 @@ class RunRequest(HarnessModel):
         description="Optional. Only sent if accepts.conversation: the conversation this run "
         "continues, ending with the user turn to answer.",
     )
+    user_input: bool = Field(
+        default=False,
+        description="Optional. Only sent, as true, if accepts.user_input and evalkit's "
+        "simulated user can answer: this run may pause with status `awaiting_input`. "
+        "Without it the run must never pause.",
+    )
     model: str | None = Field(
         default=None, description="Optional. Only sent if accepts.model_override."
     )
@@ -268,9 +286,86 @@ class ArtifactRef(HarnessModel):
     content_type: str | None = Field(default=None, description="MIME type, if known.")
 
 
+class QuestionOption(HarnessModel):
+    label: str = Field(
+        pattern=r"\S",
+        description="The choice as the user sees it. An answer names a choice by its label.",
+    )
+    description: str | None = Field(
+        default=None, description="Optional. What picking this choice means."
+    )
+
+
+class InputQuestion(HarnessModel):
+    id: str = Field(pattern=r"\S", description="Unique within its pending input.")
+    text: str = Field(pattern=r"\S", description="The question as the user sees it.")
+    options: list[QuestionOption] = Field(
+        default_factory=list,
+        description="The choices, each with its own label. The user may type an answer "
+        "instead; without choices they always do.",
+    )
+    multi_select: bool = Field(default=False, description="The user may pick several choices.")
+
+    @model_validator(mode="after")
+    def _labels_are_unique(self) -> "InputQuestion":
+        labels = [option.label for option in self.options]
+        if len(set(labels)) != len(labels):
+            raise ValueError(f"question {self.id!r} has two options with the same label")
+        return self
+
+
+class PendingInput(HarnessModel):
+    id: str = Field(
+        pattern=r"\S",
+        description="Names this pause. The same on every poll until it is answered, and "
+        "never used again in the run.",
+    )
+    message: str | None = Field(
+        default=None,
+        description="What the agent has shown the user so far in this run. Send it when a "
+        "question refers to it, such as a plan to approve: the user sees nothing else.",
+    )
+    questions: list[InputQuestion] = Field(
+        min_length=1, description="What the agent asks, all answered together."
+    )
+
+    @model_validator(mode="after")
+    def _question_ids_are_unique(self) -> "PendingInput":
+        ids = [question.id for question in self.questions]
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"pending input {self.id!r} has two questions with the same id")
+        return self
+
+
+class QuestionAnswer(HarnessModel):
+    question_id: str = Field(description="The id of the question this answers.")
+    selected: list[str] = Field(
+        default_factory=list,
+        description="The labels picked, exactly as sent. At most one unless `multi_select`.",
+    )
+    text: str | None = Field(
+        default=None,
+        description="What the user typed instead of a choice, or next to the choices of a "
+        "`multi_select` question.",
+    )
+
+
+class InputAnswer(HarnessModel):
+    id: str = Field(description="The id of the pending input this answers.")
+    answers: list[QuestionAnswer] = Field(description="One answer per question.")
+
+
 class RunStatus(HarnessModel):
-    status: Literal["queued", "running", "completed", "failed", "cancelled"] = Field(
-        description="Run state. evalkit polls until terminal or timeout."
+    status: Literal["queued", "running", "awaiting_input", "completed", "failed", "cancelled"] = (
+        Field(
+            description="Run state. evalkit polls until terminal or timeout. `awaiting_input` "
+            "only for a run whose request set `user_input`."
+        )
+    )
+    pending_input: PendingInput | None = Field(
+        default=None,
+        description="What the agent asks its user. Present exactly when status is "
+        "`awaiting_input`, one at a time.",
     )
     answer: str | None = Field(
         default=None,
@@ -304,6 +399,14 @@ class RunStatus(HarnessModel):
     def _completed_carries_answer_or_output(self) -> "RunStatus":
         if self.status == "completed" and self.answer is None and self.output is None:
             raise ValueError("a completed run must carry an answer or an output")
+        return self
+
+    @model_validator(mode="after")
+    def _awaiting_input_carries_pending_input(self) -> "RunStatus":
+        if self.status == "awaiting_input" and self.pending_input is None:
+            raise ValueError("a run that is awaiting_input must carry pending_input")
+        if self.status != "awaiting_input" and self.pending_input is not None:
+            raise ValueError("only a run that is awaiting_input may carry pending_input")
         return self
 
 

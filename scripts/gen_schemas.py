@@ -11,6 +11,7 @@ from evalkit.contracts.esf import MappingDocument
 from evalkit.contracts.harness import (
     Capabilities,
     FileList,
+    InputAnswer,
     RunCreated,
     RunList,
     RunListParams,
@@ -63,7 +64,9 @@ def _query_params(model: type) -> list[dict]:
 
 
 def harness_openapi() -> dict:
-    schemas, ref = _components([Capabilities, RunRequest, RunCreated, RunStatus, RunList, FileList])
+    schemas, ref = _components(
+        [Capabilities, RunRequest, RunCreated, RunStatus, InputAnswer, RunList, FileList]
+    )
     run_id = {
         "name": "run_id",
         "in": "path",
@@ -136,6 +139,23 @@ def harness_openapi() -> dict:
                     "summary": "Poll run status until terminal",
                     "parameters": [run_id],
                     "responses": {"200": _json_response("Run status", ref[RunStatus])},
+                }
+            },
+            "/runs/{run_id}/answer": {
+                "post": {
+                    "summary": "Answer a run that is awaiting_input (capability: user_input)",
+                    "description": (
+                        "The run continues under the same run_id. evalkit sends an answer "
+                        "again when it cannot tell whether the first one arrived, so an "
+                        "answer to a pending input that is already answered or no longer "
+                        "open succeeds and does nothing."
+                    ),
+                    "parameters": [run_id],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": ref[InputAnswer]}},
+                    },
+                    "responses": {"200": {"description": "Answer accepted"}},
                 }
             },
             "/runs/{run_id}/stop": {

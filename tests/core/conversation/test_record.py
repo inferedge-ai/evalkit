@@ -1,6 +1,8 @@
 import pytest
 
 from evalkit.contracts.conversation import ConversationSpec
+from evalkit.contracts.enums import RunStatus
+from evalkit.contracts.harness import PendingInput
 from evalkit.core.conversation.record import (
     MAX_MESSAGE_CHARS,
     ConversationRecord,
@@ -8,7 +10,8 @@ from evalkit.core.conversation.record import (
     conversation_record,
     turn_limit,
 )
-from evalkit.core.conversation.transport import Message
+from evalkit.core.conversation.transport import Exchange, Message, TurnReply
+from tests.fake_harness import answered, pause
 
 
 def scripted(turns=(), max_turns=None):
@@ -92,3 +95,53 @@ def test_turn_limit_refuses_a_hybrid_user_without_max_turns():
     )
     with pytest.raises(ValueError, match="hybrid mode needs max_turns"):
         turn_limit(spec)
+
+
+def test_a_record_without_pauses_has_no_pauses_field():
+    record = conversation_record(
+        scripted(), state_of("a", "b"), ended_by="script_end", session_id=None
+    )
+    assert record.pauses == []
+    assert "pauses" not in record.model_dump(mode="json")
+    assert "pauses" not in record.model_dump_json()
+
+
+def test_a_record_keeps_each_question_with_its_answer_and_turn():
+    pending = PendingInput.model_validate(pause("p1", "EU", "US", message="Two regions."))
+    exchange = Exchange(pending=pending, answer=answered("p1", "EU"))
+    state = ConversationState(
+        messages=[
+            Message(role="user", content="a"),
+            Message(role="assistant", content="b"),
+            Message(role="user", content="c"),
+            *exchange.messages(),
+            Message(role="assistant", content="d"),
+        ],
+        replies=[
+            TurnReply(answer="b", status=RunStatus.COMPLETED),
+            TurnReply(answer="d", status=RunStatus.COMPLETED, exchanges=(exchange,)),
+        ],
+    )
+    record = conversation_record(scripted(["c"]), state, ended_by="script_end", session_id=None)
+    assert record.turns == 2
+    assert record.user_messages == ["a", "c"]
+    dumped = record.model_dump(mode="json")
+    assert dumped["pauses"] == [
+        {
+            "turn": 2,
+            "id": "p1",
+            "questions": [
+                {
+                    "id": "q1",
+                    "text": "Which one for p1?",
+                    "options": [
+                        {"label": "EU", "description": None},
+                        {"label": "US", "description": None},
+                    ],
+                    "multi_select": False,
+                }
+            ],
+            "answers": [{"question_id": "q1", "selected": ["EU"], "text": None}],
+        }
+    ]
+    assert ConversationRecord.model_validate(dumped) == record

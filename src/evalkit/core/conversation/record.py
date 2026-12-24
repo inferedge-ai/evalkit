@@ -3,9 +3,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
 
 from evalkit.contracts.conversation import (
     SIMULATED_MODES,
@@ -13,6 +13,7 @@ from evalkit.contracts.conversation import (
     UserMode,
     turn_limit_problem,
 )
+from evalkit.contracts.harness import InputQuestion, QuestionAnswer
 from evalkit.core.conversation.transport import Message, TurnReply
 
 MAX_MESSAGE_CHARS = 20_000
@@ -32,6 +33,13 @@ EndedBy = Literal[
     "agent_stuck",
     "stop_judge_error",
 ]
+
+
+class Pause(BaseModel):
+    turn: int
+    id: str
+    questions: list[InputQuestion]
+    answers: list[QuestionAnswer]
 
 
 class ConversationRecord(BaseModel):
@@ -57,6 +65,15 @@ class ConversationRecord(BaseModel):
     stop_judge: dict | None = None
     truncated: bool = False
     notes: list[str] = []
+    pauses: list[Pause] = []
+
+    @model_serializer(mode="wrap")
+    def _leave_out_no_pauses(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """An evalkit that does not know `pauses` refuses a record that has it."""
+        dumped = handler(self)
+        if not self.pauses:
+            dumped.pop("pauses", None)
+        return dumped
 
 
 @dataclass
@@ -91,7 +108,9 @@ def conversation_record(
     simulator: dict | None = None,
     stop_judge: dict | None = None,
 ) -> ConversationRecord:
-    sent = [m.content for m in state.messages[len(spec.history) :] if m.role == "user"]
+    sent = [
+        m.content for m in state.messages[len(spec.history) :] if m.role == "user" and not m.in_run
+    ]
     turns = len(sent)
     return ConversationRecord(
         turns=turns,
@@ -108,4 +127,14 @@ def conversation_record(
         stop_judge=stop_judge,
         truncated=any(len(text) > MAX_MESSAGE_CHARS for text in sent),
         notes=list(notes),
+        pauses=[
+            Pause(
+                turn=turn,
+                id=exchange.pending.id,
+                questions=exchange.pending.questions,
+                answers=exchange.answer.answers,
+            )
+            for turn, reply in enumerate(state.replies, 1)
+            for exchange in reply.exchanges
+        ],
     )

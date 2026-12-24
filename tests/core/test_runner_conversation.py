@@ -13,7 +13,7 @@ from evalkit.core.evaluators import conversation_fidelity
 from evalkit.core.judge import JudgeFailed, JudgeUsage
 from evalkit.core.runner import ExperimentRequest, NoJudge, resolve_simulator
 from evalkit.store.base import Selection
-from tests.fake_harness import FakeHarness
+from tests.fake_harness import FakeHarness, pause
 from tests.native import approve, seed_env, simulated_case, start, sync_cases
 
 CHATS = [
@@ -244,6 +244,82 @@ async def test_simulated_case_records_the_simulator(
     assert {c["tag"] for c in calls} == {"eval-simulated-user"}
     assert run.session_id is not None
     assert [c["session_id"] for c in calls] == [run.session_id, run.session_id]
+
+
+async def test_an_agent_that_cannot_pause_gets_the_same_requests(
+    tmp_path, stub_judges, session_factory, monkeypatch
+):
+    calls = play_user(
+        monkeypatch,
+        simulated.SimulatedReply(message="Order 123, please refund it.", stop=None, revealed=[]),
+        simulated.SimulatedReply(message="", stop="done", reason="refund offered", revealed=[]),
+    )
+    fake = FakeHarness(conversation="stateless")
+    env = await seed_env(session_factory, tmp_path, fake)
+    exp = await simulate(env, simulated_case())
+
+    def body(turn, conversation):
+        metadata = {"experiment_id": str(exp.id), "case_id": "sim-1", "repetition": 1, "turn": turn}
+        question = {"question": "I want a refund."}
+        return {"input": question, "metadata": metadata, "conversation": conversation}
+
+    said = [
+        {"role": "user", "content": "I want a refund."},
+        {"role": "assistant", "content": "reply 1: I want a refund."},
+        {"role": "user", "content": "Order 123, please refund it."},
+    ]
+    assert fake.received_payloads == {
+        "sess-1": body(1, {"messages": said[:1]}),
+        "sess-2": body(2, {"session_id": "conv-1", "messages": said}),
+    }
+    [detail] = await env.details(exp.id)
+    assert (detail.agent_run.status, detail.agent_run.answer) == (
+        "completed",
+        "reply 2: Order 123, please refund it.",
+    )
+    assert "pauses" not in detail.conversation
+    assert {c["system_prompt"] for c in calls} == {simulated.SYSTEM_PROMPT}
+
+
+async def test_a_run_that_pauses_twice_stores_both_answers(
+    tmp_path, stub_judges, session_factory, monkeypatch
+):
+    def pick(choice):
+        reply = simulated.QuestionReply(question=1, choices=[choice], text=None, revealed=[])
+        return simulated.SimulatedAnswer(reason="r", answers=[reply])
+
+    play_user(
+        monkeypatch,
+        pick(2),
+        pick(1),
+        simulated.SimulatedReply(message="", stop="done", reason="refunded", revealed=[]),
+    )
+    fake = FakeHarness(
+        conversation="stateless", pauses=[pause("p1", "EU", "US"), pause("p2", "Approve", "No")]
+    )
+    env = await seed_env(session_factory, tmp_path, fake)
+    exp = await simulate(env, simulated_case())
+
+    [detail] = await env.details(exp.id)
+    assert (detail.agent_run.status, detail.agent_run.harness_run_id) == ("completed", "sess-1")
+    assert list(fake.runs) == ["sess-1"]
+    conversation = detail.conversation
+    assert (conversation["turns"], conversation["ended_by"]) == (1, "user_done")
+    assert [p["answers"][0]["selected"] for p in conversation["pauses"]] == [["US"], ["Approve"]]
+
+
+async def test_a_single_turn_run_that_pauses_fails_with_a_clear_message(
+    tmp_path, stub_judges, session_factory
+):
+    fake = FakeHarness(pauses=[pause("p1", "EU")], pause_unasked=True)
+    env = await seed_env(session_factory, tmp_path, fake)
+    case = Case.model_validate({"id": "single", "input": {"question": "Refund?"}})
+    exp = await simulate(env, case)
+
+    [detail] = await env.details(exp.id)
+    assert detail.agent_run.status == "failed"
+    assert "nobody can answer" in detail.agent_run.error
+    assert fake.stop_calls == [detail.agent_run.harness_run_id]
 
 
 async def test_simulator_fidelity_flags_a_broken_simulated_user(

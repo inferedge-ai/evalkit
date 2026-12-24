@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Server:** An agent can ask its user something in the middle of a run and
+  carry on with the answer. A harness that declares the new capability
+  `accepts.user_input` gets `user_input: true` on `POST /runs` in `simulated`
+  and `hybrid` cases, may answer `GET /runs/{id}` with status `awaiting_input`
+  and `pending_input`, and takes the simulated user's answer on
+  `POST /runs/{id}/answer`. A run may pause 10 times. Harnesses that do not
+  declare it are sent nothing new.
+- **Server:** The questions and answers are stored in the run's
+  `conversation.pauses`, which is left out when there were none. An older CLI
+  or SDK may refuse to read a run that has it; run `evalkit update`.
+- **Server:** The time the simulated user takes to answer counts towards the
+  agent's `run_timeout_seconds` and the run's duration.
+
 ## 0.13.0
 
 _Released 2026-12-24._ evalkit can evaluate multi-turn conversations: a case

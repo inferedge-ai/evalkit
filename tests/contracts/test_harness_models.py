@@ -7,7 +7,9 @@ from evalkit.contracts.harness import (
     Capabilities,
     ConversationMessage,
     FileRef,
+    InputAnswer,
     Provides,
+    QuestionAnswer,
     RunConversation,
     RunCreated,
     RunMetadata,
@@ -169,3 +171,86 @@ def test_run_metadata_carries_the_turn():
 def test_conversation_messages_are_user_or_assistant():
     with pytest.raises(ValidationError):
         ConversationMessage(role="system", content="be brief")
+
+
+QUESTION = {"id": "region", "text": "Which region?", "options": [{"label": "EU"}, {"label": "US"}]}
+
+
+def waiting(**changes):
+    pending = {"id": "p1", "questions": [QUESTION], **changes}
+    return RunStatus.model_validate(
+        {"status": "awaiting_input", "model": "m", "pending_input": pending}
+    )
+
+
+def test_a_waiting_run_carries_its_question():
+    pending = waiting(message="I found two regions.").pending_input
+    assert pending is not None
+    assert (pending.id, pending.message) == ("p1", "I found two regions.")
+    [question] = pending.questions
+    assert [option.label for option in question.options] == ["EU", "US"]
+    assert question.multi_select is False
+
+
+def test_a_question_without_options_is_answered_in_text():
+    pending = waiting(questions=[{"id": "name", "text": "What name?"}]).pending_input
+    assert pending is not None and pending.questions[0].options == []
+
+
+def test_awaiting_input_and_pending_input_appear_together():
+    with pytest.raises(ValidationError, match="must carry pending_input"):
+        RunStatus(status="awaiting_input", model="m")
+    with pytest.raises(ValidationError, match="only a run that is awaiting_input"):
+        RunStatus.model_validate(
+            {
+                "status": "running",
+                "model": "m",
+                "pending_input": {"id": "p1", "questions": [QUESTION]},
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": ""},
+        {"questions": []},
+        {"questions": [QUESTION, QUESTION]},
+        {"questions": [{**QUESTION, "options": [{"label": "EU"}, {"label": "EU"}]}]},
+        {"questions": [{**QUESTION, "options": [{"label": " "}]}]},
+        {"questions": [{**QUESTION, "text": ""}]},
+    ],
+    ids=["no-id", "no-question", "same-question-id", "same-label", "blank-label", "no-text"],
+)
+def test_a_pending_input_that_cannot_be_answered_is_refused(changes):
+    with pytest.raises(ValidationError):
+        waiting(**changes)
+
+
+def test_user_input_needs_conversation():
+    assert Accepts().user_input is False
+    assert Accepts(conversation=True, user_input=True).user_input is True
+    with pytest.raises(ValidationError, match="accepts.user_input needs accepts.conversation"):
+        Accepts(user_input=True)
+
+
+def test_run_request_asks_for_questions_only_when_set():
+    assert RunRequest(input={}).user_input is False
+    assert RunRequest(input={}, user_input=True).user_input is True
+
+
+def test_an_answer_names_its_pending_input_and_each_question():
+    answer = InputAnswer(
+        id="p1",
+        answers=[
+            QuestionAnswer(question_id="region", selected=["EU"]),
+            QuestionAnswer(question_id="name", text="not sure"),
+        ],
+    )
+    assert answer.model_dump(exclude_none=True) == {
+        "id": "p1",
+        "answers": [
+            {"question_id": "region", "selected": ["EU"]},
+            {"question_id": "name", "selected": [], "text": "not sure"},
+        ],
+    }
