@@ -9,11 +9,17 @@
   and `pending_input`, and takes the simulated user's answer on
   `POST /runs/{id}/answer`. A run may pause 10 times. Harnesses that do not
   declare it are sent nothing new.
-- **Server:** The questions and answers are stored in the run's
-  `conversation.pauses`, which is left out when there were none. An older CLI
-  or SDK may refuse to read a run that has it; run `evalkit update`.
+- **Server:** The questions, the message shown with them and the answers are
+  stored in the run's `conversation.pauses`, which is left out when there were
+  none. An older CLI or SDK may refuse to read a run that has it; run
+  `evalkit update`.
 - **Server:** The time the simulated user takes to answer counts towards the
   agent's `run_timeout_seconds` and the run's duration.
+- **Evaluators:** `simulator_fidelity` checks the simulated user's answers to
+  these questions, also in a scripted turn. When the simulated user ends the
+  conversation without having written or answered anything, the score now
+  counts only the `finish` check. Before, the five checks of its messages
+  counted as held.
 
 ## 0.13.0
 

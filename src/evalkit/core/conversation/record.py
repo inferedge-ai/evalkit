@@ -38,6 +38,7 @@ EndedBy = Literal[
 class Pause(BaseModel):
     turn: int
     id: str
+    message: str | None = None
     questions: list[InputQuestion]
     answers: list[QuestionAnswer]
 
@@ -112,6 +113,12 @@ def conversation_record(
         m.content for m in state.messages[len(spec.history) :] if m.role == "user" and not m.in_run
     ]
     turns = len(sent)
+    exchanges = [
+        (turn, exchange)
+        for turn, reply in enumerate(state.replies, 1)
+        for exchange in reply.exchanges
+    ]
+    shown = [exchange.pending.message or "" for _, exchange in exchanges]
     return ConversationRecord(
         turns=turns,
         max_turns=turn_limit(spec),
@@ -125,16 +132,16 @@ def conversation_record(
         user_messages=[text[:MAX_MESSAGE_CHARS] for text in sent],
         simulator=simulator,
         stop_judge=stop_judge,
-        truncated=any(len(text) > MAX_MESSAGE_CHARS for text in sent),
+        truncated=any(len(text) > MAX_MESSAGE_CHARS for text in (*sent, *shown)),
         notes=list(notes),
         pauses=[
             Pause(
                 turn=turn,
                 id=exchange.pending.id,
+                message=text[-MAX_MESSAGE_CHARS:] or None,
                 questions=exchange.pending.questions,
                 answers=exchange.answer.answers,
             )
-            for turn, reply in enumerate(state.replies, 1)
-            for exchange in reply.exchanges
+            for (turn, exchange), text in zip(exchanges, shown, strict=True)
         ],
     )

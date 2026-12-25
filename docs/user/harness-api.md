@@ -118,8 +118,8 @@ An agent that stops in the middle of a run to ask its user something, such as "W
 - Report one `pending_input` at a time. The next question is a new pause, and a run may pause 10 times; evalkit stops and fails a run that asks an eleventh time.
 - An answer to a question that is already answered or no longer open must succeed and do nothing: evalkit sends the same answer again while the run still reports that question, for example after a lost connection. Any HTTP error to an answer stops the run and makes it invalid.
 - The time the simulated user takes to answer counts towards `run_timeout_seconds` and the run's measured duration. An answer still being written when the limit is reached is dropped, and the run times out. Raise the limit with `evalkit agents edit --run-timeout` for an agent that asks often.
-- Conversation scoring reads the trajectory, not `pauses`. Also name the tool that asks in `provides.user_input_tools` and return the user's answer as its result in the trajectory; otherwise the judges see neither the question nor the answer.
-- Pauses do not count towards `max_turns`. The run's `conversation` lists them in `pauses`, each with its turn, questions and answers, and on later turns `conversation.messages` holds each question as an assistant message and its answer as a user message.
+- Conversation scoring reads the trajectory, not `pauses`; only `simulator_fidelity` reads the simulated user's answers from `pauses`. Also name the tool that asks in `provides.user_input_tools` and return the user's answer as its result in the trajectory; otherwise the judges see neither the question nor the answer.
+- Pauses do not count towards `max_turns`. The run's `conversation` lists them in `pauses`, each with its turn, the `message` shown with it (its last 20,000 characters), questions and answers, and on later turns `conversation.messages` holds each question as an assistant message and its answer as a user message.
 
 ## Already have a harness? Keep it
 

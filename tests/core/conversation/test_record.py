@@ -130,6 +130,7 @@ def test_a_record_keeps_each_question_with_its_answer_and_turn():
         {
             "turn": 2,
             "id": "p1",
+            "message": "Two regions.",
             "questions": [
                 {
                     "id": "q1",
@@ -145,3 +146,14 @@ def test_a_record_keeps_each_question_with_its_answer_and_turn():
         }
     ]
     assert ConversationRecord.model_validate(dumped) == record
+
+
+def test_a_record_keeps_the_end_of_a_long_message_shown_with_a_question():
+    shown = "start " + "x" * MAX_MESSAGE_CHARS + " Approve this plan?"
+    pending = PendingInput.model_validate(pause("p1", "EU", message=shown))
+    exchange = Exchange(pending=pending, answer=answered("p1", "EU"))
+    reply = TurnReply(answer="b", status=RunStatus.COMPLETED, exchanges=(exchange,))
+    state = ConversationState(messages=[Message(role="user", content="a")], replies=[reply])
+    record = conversation_record(scripted(), state, ended_by="script_end", session_id=None)
+    assert record.pauses[0].message == shown[-MAX_MESSAGE_CHARS:]
+    assert record.truncated

@@ -36,10 +36,10 @@ class Exchange(BaseModel):
 
     def messages(self) -> tuple[Message, Message]:
         questions = self.pending.questions
-        asked = [_question_text(question) for question in questions]
+        asked = [question_text(question) for question in questions]
         if self.pending.message:
             asked.insert(0, self.pending.message)
-        said = [_said(answer) for answer in self.answer.answers]
+        said = [said_text(answer) for answer in self.answer.answers]
         if len(questions) > 1:
             said = [f"{q.text} {text}" for q, text in zip(questions, said, strict=True)]
         return (
@@ -48,7 +48,7 @@ class Exchange(BaseModel):
         )
 
 
-def _question_text(question: InputQuestion) -> str:
+def question_text(question: InputQuestion) -> str:
     choices = [
         f"- {option.label}: {option.description}" if option.description else f"- {option.label}"
         for option in question.options
@@ -56,7 +56,7 @@ def _question_text(question: InputQuestion) -> str:
     return "\n".join([question.text, *choices])
 
 
-def _said(answer: QuestionAnswer) -> str:
+def said_text(answer: QuestionAnswer) -> str:
     return ", ".join([*answer.selected, *([answer.text] if answer.text else [])])
 
 
