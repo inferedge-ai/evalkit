@@ -66,7 +66,13 @@ class FakeHarness:
         pause_on_turn: int = 1,
         pause_unasked: bool = False,
         answer_status: int = 200,
+        cleanup_status: int = 200,
+        busy_cleanups: int = 0,
     ):
+        self.cleanup_status = cleanup_status
+        self.busy_cleanups = busy_cleanups
+        self.cleanup_calls: list[str] = []
+        self.requests: list[str] = []
         self.pauses = pauses or []
         self.pause_on_turn = pause_on_turn
         self.pause_unasked = pause_unasked
@@ -142,6 +148,7 @@ class FakeHarness:
         async def check_auth(request: Request, call_next):
             from starlette.responses import JSONResponse
 
+            self.requests.append(f"{request.method} {request.url.path}")
             if request.headers.get("x-api-key") != self.api_key:
                 return JSONResponse({"detail": "unauthorized"}, status_code=401)
             if self.down_with is not None:
@@ -271,6 +278,16 @@ class FakeHarness:
             run["polls_after_stop"] = 0
             self.stop_calls.append(run_id)
             return {"status": "cancelled"}
+
+        @app.post("/evalkit/v1/runs/{run_id}/cleanup")
+        async def clean_up_run(run_id: str):
+            self._get(run_id)
+            self.cleanup_calls.append(run_id)
+            if len(self.cleanup_calls) <= self.busy_cleanups:
+                raise HTTPException(status_code=409, detail="a run is still going")
+            if self.cleanup_status != 200:
+                raise HTTPException(status_code=self.cleanup_status, detail="cleanup refused")
+            return {}
 
         @app.get("/evalkit/v1/runs/{run_id}/trajectory")
         async def trajectory(run_id: str):

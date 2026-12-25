@@ -238,6 +238,30 @@
         }
       }
     },
+    "/runs/{run_id}/cleanup": {
+      "post": {
+        "summary": "Remove what the session created (capability: accepts.cleanup)",
+        "description": "evalkit sends it once per finished run, whatever its status, after it has stored the trajectory and files. For a conversation it names the last run, and covers the whole session. Remove what the session created that outlives it; keep the run, its trajectory and its files. Cleaning a session that is already clean succeeds.",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session left nothing behind"
+          },
+          "409": {
+            "description": "A run of the session is still going"
+          }
+        }
+      }
+    },
     "/runs/{run_id}/trajectory": {
       "get": {
         "summary": "The run's trajectory as an ATIF document",
@@ -369,6 +393,12 @@
             "default": false,
             "description": "The agent can pause a run to ask its user something: GET /runs/{id} reports `awaiting_input` with the question, and POST /runs/{id}/answer is implemented. Needs `conversation`.",
             "title": "User Input",
+            "type": "boolean"
+          },
+          "cleanup": {
+            "default": false,
+            "description": "POST /runs/{id}/cleanup is implemented: it removes what the run's session created that outlives it, and keeps the run's trajectory and files.",
+            "title": "Cleanup",
             "type": "boolean"
           }
         },

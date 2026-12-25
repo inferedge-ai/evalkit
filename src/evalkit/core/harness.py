@@ -254,6 +254,15 @@ class HarnessClient:
         resp = await self._client.post(f"/runs/{_run_segment(run_id)}/stop")
         _raise_for_status(resp)
 
+    async def cleanup(self, run_id: str) -> None:
+        deadline = time.monotonic() + self.agent.settings.stop_grace_seconds
+        path = f"/runs/{_run_segment(run_id)}/cleanup"
+        resp = await self._client.post(path)
+        while resp.status_code == 409 and time.monotonic() < deadline:
+            await asyncio.sleep(self.agent.settings.poll_interval_seconds)
+            resp = await self._client.post(path)
+        _raise_for_status(resp)
+
     async def trajectory(self, run_id: str) -> Trajectory:
         resp = await self._get(f"/runs/{_run_segment(run_id)}/trajectory")
         _raise_for_status(resp)

@@ -18,6 +18,7 @@ Each endpoint lets evalkit do one thing. Every Harness API has the first three; 
 | `GET /runs`                                           | list the agent's sessions on the Runs page and for `evalkit runs list`/`runs pull`, including ones evalkit did not start; `since`/`until` filter by creation time, which a shared agent's harness must apply | `provides.run_listing`    | the Runs page is empty for this agent                                                                          |
 | `POST /runs/{id}/answer`                              | answer a question the agent asks in the middle of a run                               | `accepts.user_input`      | the agent is never asked to pause, and a run that pauses fails                                                 |
 | `POST /runs/{id}/stop`                                | cancel a run that hit its time limit                                                  | `accepts.stop`            | timed-out runs keep running on the harness                                                                     |
+| `POST /runs/{id}/cleanup`                             | remove what the run's session created, once the run is stored                         | `accepts.cleanup`         | what an eval run creates stays in the harness's systems, and later runs can find it                            |
 
 `POST /runs` takes JSON, or multipart when the case has fixture files and the harness accepts `files` but not `file_urls`. Run status moves through `queued`, `running`, then one of `completed`, `failed`, `cancelled`. An agent that can [ask questions during a run](#questions-during-a-run) also reports `awaiting_input`.
 
@@ -121,6 +122,22 @@ An agent that stops in the middle of a run to ask its user something, such as "W
 - Conversation scoring reads the trajectory, not `pauses`; only `simulator_fidelity` reads the simulated user's answers from `pauses`. Also name the tool that asks in `provides.user_input_tools` and return the user's answer as its result in the trajectory; otherwise the judges see neither the question nor the answer.
 - Pauses do not count towards `max_turns`. The run's `conversation` lists them in `pauses`, each with its turn, the `message` shown with it (its last 20,000 characters), questions and answers, and on later turns `conversation.messages` holds each question as an assistant message and its answer as a user message.
 
+## Cleanup after a run
+
+An agent whose tools create things that outlive a session, such as a saved task or a schedule, declares `accepts.cleanup: true`. The agent then keeps its real tools in an eval run, and a later run does not find what this one left behind.
+
+evalkit sends `POST /runs/{id}/cleanup`, without a body, once per run after it has stored the answer, trajectory and files. It does so whatever the run's status: completed, failed, cancelled or timed out. For a conversation it names the last run, and the harness covers the whole session.
+
+- Remove what the session created. Leave alone what existed before the session, and what other sessions created.
+- Keep the run itself, its trajectory and its files: re-evaluating an experiment can fetch the trajectory again.
+- Cleaning a session that is already clean answers 200.
+- Answer 409 while a run of the session is still going. evalkit repeats the call for up to the agent's stop grace period (`stop_grace_seconds`, default 120).
+- Answer an error when something could not be removed. evalkit does not repeat the call then.
+- A run keeps its place under `limits.max_concurrent_runs` until its cleanup has ended. Runs that go on at the same time can still see each other's things. Set the limit to 1 when two runs of the agent would create the same thing, for example a dataset with the same name.
+- Evaluators run after the cleanup. A custom evaluator that reads your own systems no longer finds what the session created; score from the answer, trajectory and files.
+
+A failed cleanup is logged as a warning by whatever drives the experiment, the server or the CLI; the run's status and scores stay as they are. evalkit sends no cleanup when it stops before a run's cleanup, for example because the experiment is interrupted, and does not make up for it on resume. Remove old eval sessions' leftovers on a schedule of your own as well. An action that cannot be undone, such as a sent email, needs a test account or a stand-in in eval runs.
+
 ## Already have a harness? Keep it
 
 A harness that already emits OpenTelemetry traces can skip the trajectory endpoint: create the agent with `--trajectory-source otel --mapping FILE` and export spans to the collector with the run id it returned from `POST /runs` in the attribute the mapping's `session_id` rule names (`session.id` for OpenInference, `gen_ai.conversation.id` for GenAI). Everything else stays: server runs, `evalkit run`, the Workspace tab. The harness declares `provides.trajectory: false`. See [Tracing](tracing.md). If the harness's spans go to its own trace store instead, name it on the agent (`--trace-source`, `--project`): evalkit imports each run's session from there, and the run id must be the session id in that store.
@@ -153,4 +170,4 @@ The server stores the [app runs](concepts.md#app-run) of a shared agent whose ha
 evalkit harness check ouragent@dev
 ```
 
-runs a trivial call, exercises every declared capability and prints a pass/fail table. With `accepts.conversation` it also sends two user turns in one session: the row fails when `provides.trajectory` is false, the first turn returns no `session_id`, the second reuses the run id or returns another session, or a turn does not complete, and warns when the model changes between turns or the second turn's trajectory holds fewer than two user steps although `provides.session_trajectory` is declared. For a harness agent whose trajectory source is `otel` the trajectory row reads "from traces" and a session row reports the collected spans.
+runs a trivial call, exercises every declared capability and prints a pass/fail table. With `accepts.cleanup` it cleans up every run it started, the first one twice. With `accepts.conversation` it also sends two user turns in one session: the row fails when `provides.trajectory` is false, the first turn returns no `session_id`, the second reuses the run id or returns another session, or a turn does not complete, and warns when the model changes between turns or the second turn's trajectory holds fewer than two user steps although `provides.session_trajectory` is declared. For a harness agent whose trajectory source is `otel` the trajectory row reads "from traces" and a session row reports the collected spans.

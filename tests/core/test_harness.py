@@ -513,3 +513,29 @@ async def test_an_agent_that_refuses_the_answer_raises_its_own_error():
     run_id = await start_pausing(client)
     with pytest.raises(AnswerRefused, match=r"harness returned 500 for POST .*/answer"):
         await client.poll_until_terminal(run_id, answer=PicksFirst())
+
+
+async def test_cleanup_names_the_run():
+    fake = FakeHarness()
+    client = make_client(fake)
+    run_id = await client.start_run({"question": "hi"})
+    await client.cleanup(run_id)
+    assert fake.cleanup_calls == [run_id]
+
+
+async def test_cleanup_waits_for_a_run_that_is_still_stopping():
+    fake = FakeHarness(busy_cleanups=2)
+    client = make_client(fake)
+    run_id = await client.start_run({"question": "hi"})
+    await client.cleanup(run_id)
+    assert fake.cleanup_calls == [run_id] * 3
+
+
+@pytest.mark.parametrize(("status", "grace"), [(500, 5), (409, 0)])
+async def test_a_refused_cleanup_raises(status, grace):
+    fake = FakeHarness(cleanup_status=status)
+    client = make_client(fake, stop_grace_seconds=grace)
+    run_id = await client.start_run({"question": "hi"})
+    with pytest.raises(httpx2.HTTPStatusError, match="cleanup refused"):
+        await client.cleanup(run_id)
+    assert fake.cleanup_calls == [run_id]

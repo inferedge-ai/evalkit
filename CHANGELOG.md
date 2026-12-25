@@ -20,6 +20,15 @@
   conversation without having written or answered anything, the score now
   counts only the `finish` check. Before, the five checks of its messages
   counted as held.
+- **Server:** evalkit can tell a harness to remove what an eval run created. A
+  harness that declares the new capability `accepts.cleanup` gets
+  `POST /runs/{id}/cleanup` after each run and its files are stored, whatever
+  the run's status, and before the evaluators run. For a conversation the call
+  names the last run and covers the whole session. On a 409 the call is
+  repeated for up to the agent's `stop_grace_seconds`. A failed cleanup is
+  logged and changes no status or score. `evalkit harness check` has a `cleanup` row.
+  A run of such a harness holds its concurrency slot until its cleanup has ended.
+  Harnesses that do not declare it are sent nothing new.
 
 ## 0.13.0
 

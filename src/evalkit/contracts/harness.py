@@ -110,6 +110,11 @@ class Accepts(HarnessModel):
         "reports `awaiting_input` with the question, and POST /runs/{id}/answer is "
         "implemented. Needs `conversation`.",
     )
+    cleanup: bool = Field(
+        default=False,
+        description="POST /runs/{id}/cleanup is implemented: it removes what the run's session "
+        "created that outlives it, and keeps the run's trajectory and files.",
+    )
 
     @model_validator(mode="after")
     def _user_input_needs_conversation(self) -> "Accepts":

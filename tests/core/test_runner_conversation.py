@@ -481,3 +481,37 @@ def test_resolve_simulator_reads_a_provider_judges_stored_key(tmp_path):
         "openai",
         "m",
     )
+
+
+CLEANUP = {"accepts": {"cleanup": True}}
+
+
+async def test_cleanup_is_the_last_request_of_a_conversation(
+    tmp_path, stub_judges, session_factory
+):
+    fake = FakeHarness(
+        conversation="stateless",
+        workspace_files={"outputs/report.md": b"# r"},
+        capabilities_overrides=CLEANUP,
+    )
+    env = await seed_env(session_factory, tmp_path, fake)
+    exp = await converse(env, "chat-1")
+
+    assert exp.status is ExperimentStatus.COMPLETED
+    assert fake.cleanup_calls == ["sess-3"]
+    assert fake.requests[-1] == "POST /evalkit/v1/runs/sess-3/cleanup"
+
+
+async def test_a_reused_session_is_never_cleaned_up(tmp_path, stub_judges, session_factory):
+    fake = FakeHarness(
+        conversation="stateless",
+        session_id_on_turn=dict.fromkeys((1, 2, 3), "same"),
+        capabilities_overrides=CLEANUP,
+    )
+    env = await seed_env(session_factory, tmp_path, fake)
+    exp = await converse(env, "chat-1", repetitions=2)
+
+    runs = [d.agent_run for d in await env.details(exp.id)]
+    kept = [r.harness_run_id for r in runs if "#reused-" not in r.harness_run_id]
+    assert len(kept) == 1
+    assert fake.cleanup_calls == kept

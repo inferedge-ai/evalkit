@@ -165,6 +165,23 @@ def harness_openapi() -> dict:
                     "responses": {"200": {"description": "Stop acknowledged"}},
                 }
             },
+            "/runs/{run_id}/cleanup": {
+                "post": {
+                    "summary": "Remove what the session created (capability: accepts.cleanup)",
+                    "description": (
+                        "evalkit sends it once per finished run, whatever its status, after "
+                        "it has stored the trajectory and files. For a conversation it names "
+                        "the last run, and covers the whole session. Remove what the session "
+                        "created that outlives it; keep the run, its trajectory and its "
+                        "files. Cleaning a session that is already clean succeeds."
+                    ),
+                    "parameters": [run_id],
+                    "responses": {
+                        "200": {"description": "The session left nothing behind"},
+                        "409": {"description": "A run of the session is still going"},
+                    },
+                }
+            },
             "/runs/{run_id}/trajectory": {
                 "get": {
                     "summary": "The run's trajectory as an ATIF document",
