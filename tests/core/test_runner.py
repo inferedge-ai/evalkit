@@ -1238,3 +1238,64 @@ async def test_scoring_runs_at_most_evaluation_concurrency_at_once(
     )
     assert exp.status is COMPLETED, exp.status_error
     assert peak == 1
+
+
+CLEANUP = {"accepts": {"cleanup": True}}
+
+
+@pytest.mark.parametrize(
+    ("changes", "status"),
+    [
+        ({}, "completed"),
+        ({"fail_run": True}, "failed"),
+        ({"complete_after_polls": 10_000}, "timeout"),
+    ],
+)
+async def test_every_finished_run_is_cleaned_up(
+    tmp_path, stub_judges, session_factory, changes, status
+):
+    fake = FakeHarness(capabilities_overrides=CLEANUP, **changes)
+    env = await seed_env(session_factory, tmp_path, fake)
+    seconds = 0 if status == "timeout" else 5
+    settings = FAKE_SETTINGS.model_copy(update={"run_timeout_seconds": seconds})
+    await seed_agent(session_factory, "other", settings=settings)
+    exp = await start(env, ExperimentRequest(dataset="finance@canonical", agent="other@canonical"))
+    runs = [d.agent_run for d in await env.details(exp.id)]
+    assert {r.status for r in runs} == {status}
+    assert sorted(fake.cleanup_calls) == sorted(r.harness_run_id for r in runs)
+
+
+async def test_a_run_is_cleaned_up_before_the_next_one_starts(
+    tmp_path, stub_judges, session_factory
+):
+    limits = {"limits": {"max_concurrent_runs": 1}}
+    fake = FakeHarness(busy_cleanups=1, capabilities_overrides=CLEANUP | limits)
+    env = await seed_env(session_factory, tmp_path, fake)
+    await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
+    steps = [
+        "cleanup" if request.endswith("/cleanup") else "start"
+        for request in fake.requests
+        if request.startswith("POST") and request.endswith(("/runs", "/cleanup"))
+    ]
+    assert steps == ["start", "cleanup", "cleanup", "start", "cleanup"]
+
+
+async def test_no_cleanup_without_the_capability(tmp_path, stub_judges, session_factory):
+    fake = FakeHarness()
+    env = await seed_env(session_factory, tmp_path, fake)
+    await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
+    assert fake.cleanup_calls == []
+
+
+async def test_a_failed_cleanup_leaves_the_result_alone(
+    tmp_path, stub_judges, session_factory, caplog
+):
+    fake = FakeHarness(cleanup_status=500, capabilities_overrides=CLEANUP)
+    env = await seed_env(session_factory, tmp_path, fake)
+    exp = await start(env, ExperimentRequest(dataset="finance@canonical", agent="fake@canonical"))
+    assert exp.status is COMPLETED
+    runs = await env.details(exp.id)
+    assert {d.agent_run.status for d in runs} == {"completed"}
+    assert all(d.evaluations for d in runs)
+    assert len(fake.cleanup_calls) == 2
+    assert "cleanup of run" in caplog.text

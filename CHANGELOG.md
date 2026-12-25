@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+- **Server:** An agent can ask its user something in the middle of a run and
+  carry on with the answer. A harness that declares the new capability
+  `accepts.user_input` gets `user_input: true` on `POST /runs` in `simulated`
+  and `hybrid` cases, may answer `GET /runs/{id}` with status `awaiting_input`
+  and `pending_input`, and takes the simulated user's answer on
+  `POST /runs/{id}/answer`. A run may pause 10 times. Harnesses that do not
+  declare it are sent nothing new.
+- **Server:** The questions, the message shown with them and the answers are
+  stored in the run's `conversation.pauses`, which is left out when there were
+  none. An older CLI or SDK may refuse to read a run that has it; run
+  `evalkit update`.
+- **Server:** The time the simulated user takes to answer counts towards the
+  agent's `run_timeout_seconds` and the run's duration.
+- **Evaluators:** `simulator_fidelity` checks the simulated user's answers to
+  these questions, also in a scripted turn. When the simulated user ends the
+  conversation without having written or answered anything, the score now
+  counts only the `finish` check. Before, the five checks of its messages
+  counted as held.
+- **Server:** evalkit can tell a harness to remove what an eval run created. A
+  harness that declares the new capability `accepts.cleanup` gets
+  `POST /runs/{id}/cleanup` after each run and its files are stored, whatever
+  the run's status, and before the evaluators run. For a conversation the call
+  names the last run and covers the whole session. On a 409 the call is
+  repeated for up to the agent's `stop_grace_seconds`. A failed cleanup is
+  logged and changes no status or score. `evalkit harness check` has a `cleanup` row.
+  A run of such a harness holds its concurrency slot until its cleanup has ended.
+  Harnesses that do not declare it are sent nothing new.
+
 ## 0.13.0
 
 _Released 2026-12-24._ evalkit can evaluate multi-turn conversations: a case

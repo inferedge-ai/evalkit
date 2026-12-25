@@ -187,6 +187,37 @@
         }
       }
     },
+    "/runs/{run_id}/answer": {
+      "post": {
+        "summary": "Answer a run that is awaiting_input (capability: user_input)",
+        "description": "The run continues under the same run_id. evalkit sends an answer again when it cannot tell whether the first one arrived, so an answer to a pending input that is already answered or no longer open succeeds and does nothing.",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InputAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Answer accepted"
+          }
+        }
+      }
+    },
     "/runs/{run_id}/stop": {
       "post": {
         "summary": "Cancel a run (capability: accepts.stop; called on timeout)",
@@ -203,6 +234,30 @@
         "responses": {
           "200": {
             "description": "Stop acknowledged"
+          }
+        }
+      }
+    },
+    "/runs/{run_id}/cleanup": {
+      "post": {
+        "summary": "Remove what the session created (capability: accepts.cleanup)",
+        "description": "evalkit sends it once per finished run, whatever its status, after it has stored the trajectory and files. For a conversation it names the last run, and covers the whole session. Remove what the session created that outlives it; keep the run, its trajectory and its files. Cleaning a session that is already clean succeeds.",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session left nothing behind"
+          },
+          "409": {
+            "description": "A run of the session is still going"
           }
         }
       }
@@ -332,6 +387,18 @@
             "default": false,
             "description": "POST /runs honours `conversation`: each user turn of a conversation is its own run in one harness session, and RunCreated carries that session's id.",
             "title": "Conversation",
+            "type": "boolean"
+          },
+          "user_input": {
+            "default": false,
+            "description": "The agent can pause a run to ask its user something: GET /runs/{id} reports `awaiting_input` with the question, and POST /runs/{id}/answer is implemented. Needs `conversation`.",
+            "title": "User Input",
+            "type": "boolean"
+          },
+          "cleanup": {
+            "default": false,
+            "description": "POST /runs/{id}/cleanup is implemented: it removes what the run's session created that outlives it, and keeps the run's trajectory and files.",
+            "title": "Cleanup",
             "type": "boolean"
           }
         },
@@ -581,6 +648,67 @@
         "title": "FileRef",
         "type": "object"
       },
+      "InputAnswer": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "The id of the pending input this answers.",
+            "title": "Id",
+            "type": "string"
+          },
+          "answers": {
+            "description": "One answer per question.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionAnswer"
+            },
+            "title": "Answers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "answers"
+        ],
+        "title": "InputAnswer",
+        "type": "object"
+      },
+      "InputQuestion": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Unique within its pending input.",
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "description": "The question as the user sees it.",
+            "pattern": "\\S",
+            "title": "Text",
+            "type": "string"
+          },
+          "options": {
+            "description": "The choices, each with its own label. The user may type an answer instead; without choices they always do.",
+            "items": {
+              "$ref": "#/components/schemas/QuestionOption"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "multi_select": {
+            "default": false,
+            "description": "The user may pick several choices.",
+            "title": "Multi Select",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "InputQuestion",
+        "type": "object"
+      },
       "Limits": {
         "additionalProperties": true,
         "properties": {
@@ -599,6 +727,45 @@
           }
         },
         "title": "Limits",
+        "type": "object"
+      },
+      "PendingInput": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Names this pause. The same on every poll until it is answered, and never used again in the run.",
+            "pattern": "\\S",
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the agent has shown the user so far in this run. Send it when a question refers to it, such as a plan to approve: the user sees nothing else.",
+            "title": "Message"
+          },
+          "questions": {
+            "description": "What the agent asks, all answered together.",
+            "items": {
+              "$ref": "#/components/schemas/InputQuestion"
+            },
+            "minItems": 1,
+            "title": "Questions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "questions"
+        ],
+        "title": "PendingInput",
         "type": "object"
       },
       "Provides": {
@@ -670,6 +837,71 @@
           }
         },
         "title": "Provides",
+        "type": "object"
+      },
+      "QuestionAnswer": {
+        "additionalProperties": true,
+        "properties": {
+          "question_id": {
+            "description": "The id of the question this answers.",
+            "title": "Question Id",
+            "type": "string"
+          },
+          "selected": {
+            "description": "The labels picked, exactly as sent. At most one unless `multi_select`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Selected",
+            "type": "array"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the user typed instead of a choice, or next to the choices of a `multi_select` question.",
+            "title": "Text"
+          }
+        },
+        "required": [
+          "question_id"
+        ],
+        "title": "QuestionAnswer",
+        "type": "object"
+      },
+      "QuestionOption": {
+        "additionalProperties": true,
+        "properties": {
+          "label": {
+            "description": "The choice as the user sees it. An answer names a choice by its label.",
+            "pattern": "\\S",
+            "title": "Label",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional. What picking this choice means.",
+            "title": "Description"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "QuestionOption",
         "type": "object"
       },
       "RunConversation": {
@@ -931,6 +1163,12 @@
             "default": null,
             "description": "Optional. Only sent if accepts.conversation: the conversation this run continues, ending with the user turn to answer."
           },
+          "user_input": {
+            "default": false,
+            "description": "Optional. Only sent, as true, if accepts.user_input and evalkit's simulated user can answer: this run may pause with status `awaiting_input`. Without it the run must never pause.",
+            "title": "User Input",
+            "type": "boolean"
+          },
           "model": {
             "anyOf": [
               {
@@ -983,16 +1221,29 @@
         "additionalProperties": true,
         "properties": {
           "status": {
-            "description": "Run state. evalkit polls until terminal or timeout.",
+            "description": "Run state. evalkit polls until terminal or timeout. `awaiting_input` only for a run whose request set `user_input`.",
             "enum": [
               "queued",
               "running",
+              "awaiting_input",
               "completed",
               "failed",
               "cancelled"
             ],
             "title": "Status",
             "type": "string"
+          },
+          "pending_input": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the agent asks its user. Present exactly when status is `awaiting_input`, one at a time."
           },
           "answer": {
             "anyOf": [

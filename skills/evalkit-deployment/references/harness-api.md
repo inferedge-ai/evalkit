@@ -13,10 +13,12 @@ contract files, matching the installed evalkit version.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /capabilities` | Self-declaration: `contract_version`, `agent`, `provides` (trajectory, tool_calls, thinking, token_usage, artifacts, workspace, run_listing, session_trajectory, user_input_tools, shown_content_tools), `accepts` (files, file_urls, model_override, stop, conversation), `limits.max_concurrent_runs`, optional `input_schema` and `check_input` (below). Snapshotted onto every experiment. |
-| `POST /runs` | Start one agent run in a fresh session. Body: `{input, model?, metadata?, files?, conversation?}`. `input` is the case input exactly as written; evalkit never rewrites it. When the case has fixture files and you declare `accepts.file_urls`, the JSON body carries `files: [{name, url, context}]` and you fetch each url yourself (the url is evalkit's blob store url plus the object key, e.g. `s3://bucket/fixtures/sha256/<sha256>`; your agent harness system must have access). If you declare only `accepts.files`, evalkit instead sends `multipart/form-data` with a `payload` JSON part (carrying `files: [{name, context}]`, no urls) plus one part per file. `context` is the file's description from the suite's fixture registry; show it to your agent however suits it (for example, an "Attached files" block ahead of the question). URLs win when both are declared; a harness declaring neither never receives fixture cases. Return `201 {run_id}` — your own id, typically the session id. For an agent whose trajectory source is `otel` this `run_id` is the session evalkit polls; a queue-backed harness whose worker opens its own session returns that session id here, or stamps this `run_id` on the job's spans in the attribute its mapping's `session_id` rule names. |
-| `GET /runs/{id}` | Poll status: `queued | running | completed | failed | cancelled`, plus `answer` and/or `output` (a completed run carries at least one; below), optional `artifacts` list, optional `error` (a completed run may carry a non-fatal error, e.g. a partial answer). |
+| `GET /capabilities` | Self-declaration: `contract_version`, `agent`, `provides` (trajectory, tool_calls, thinking, token_usage, artifacts, workspace, run_listing, session_trajectory, user_input_tools, shown_content_tools), `accepts` (files, file_urls, model_override, stop, conversation, user_input, cleanup), `limits.max_concurrent_runs`, optional `input_schema` and `check_input` (below). Snapshotted onto every experiment. |
+| `POST /runs` | Start one agent run in a fresh session. Body: `{input, model?, metadata?, files?, conversation?, user_input?}`. `input` is the case input exactly as written; evalkit never rewrites it. When the case has fixture files and you declare `accepts.file_urls`, the JSON body carries `files: [{name, url, context}]` and you fetch each url yourself (the url is evalkit's blob store url plus the object key, e.g. `s3://bucket/fixtures/sha256/<sha256>`; your agent harness system must have access). If you declare only `accepts.files`, evalkit instead sends `multipart/form-data` with a `payload` JSON part (carrying `files: [{name, context}]`, no urls) plus one part per file. `context` is the file's description from the suite's fixture registry; show it to your agent however suits it (for example, an "Attached files" block ahead of the question). URLs win when both are declared; a harness declaring neither never receives fixture cases. Return `201 {run_id}` — your own id, typically the session id. For an agent whose trajectory source is `otel` this `run_id` is the session evalkit polls; a queue-backed harness whose worker opens its own session returns that session id here, or stamps this `run_id` on the job's spans in the attribute its mapping's `session_id` rule names. |
+| `GET /runs/{id}` | Poll status: `queued | running | awaiting_input | completed | failed | cancelled` (`awaiting_input` only when the request set `user_input`; below), plus `answer` and/or `output` (a completed run carries at least one; below), optional `artifacts` list, optional `error` (a completed run may carry a non-fatal error, e.g. a partial answer). |
+| `POST /runs/{id}/answer` | Optional (`accepts.user_input`): the answer to a question the agent asked in the middle of the run (below). |
 | `POST /runs/{id}/stop` | Cancel a run. Called on timeout when `accepts.stop`. Return as soon as the stop is requested. Report a terminal status from `GET /runs/{id}` once `GET /runs/{id}/trajectory` returns the run's full trajectory. evalkit keeps polling for up to `stop_grace_seconds` (agent config, default 120), then fetches the trajectory. |
+| `POST /runs/{id}/cleanup` | Optional (`accepts.cleanup`): remove what the run's session created (below). |
 | `GET /runs/{id}/trajectory` | The run's trajectory as an ATIF document (below). Only meaningful after a terminal status; evalkit fetches it once and persists it. |
 | `GET /runs?query=&user_id=&org_id=&limit=&offset=&since=&until=` | Optional (`run_listing`): list runs/sessions, newest first, for the UI browser and `evalkit runs list` / `runs pull`. `{runs: [{run_id, title, user_id, org_id, created_at}], total}`. `created_at` is the run's own creation time, never its session's; a harness with several runs per session sends the session's as `session_started_at`. `since` / `until` (ISO 8601) keep runs created at or after `since` and before `until`; for the UI browser and the CLI, evalkit drops runs outside the window itself when a harness ignores them, and `evalkit harness check` warns. The harness of a shared agent must apply `until`: the server stores none of its app runs when a listing of more than 10,000 runs holds one created at or after `until`. A harness without multi-tenancy returns fixed dummy user/org ids. Returned ids must work with the other `/runs/{id}` endpoints. A harness that keeps several of its own runs per session (for example one per chat message) and answers each with the whole session sets `session_id` on every item: evalkit's run is the session, so it lists items sharing a `session_id` once, as the newest. |
 | `GET /runs/{id}/files` and `GET /runs/{id}/files/{path}` | Optional (`workspace`): workspace listing `{files: [{path, size, content_type}]}` and raw file bytes. Powers the UI workspace viewer and artifact collection. |
@@ -74,6 +76,55 @@ conversation cases. evalkit then sends each user turn as its own
   already used fails the run.
 - Agents whose trajectories come from traces skip conversation cases, and
   golden conversation cases run only in SDK runs.
+
+## Questions during a run: `accepts.user_input`
+
+Optional. Declare `accepts.user_input: true` (it needs `accepts.conversation`)
+when your agent can stop in the middle of a run to ask its user something and
+carry on in the same run:
+
+- evalkit sets `user_input: true` on `POST /runs` in `simulated` and `hybrid`
+  cases only. Without it nobody can answer, so never pause; evalkit stops and
+  fails a run that does.
+- To ask, report `status: "awaiting_input"` with `pending_input: {id,
+  message?, questions: [{id, text, options: [{label, description?}],
+  multi_select}]}`. `message` is what the agent has shown so far in the run;
+  send it when a question refers to it, such as a plan to approve. Keep the
+  `id` the same on every poll and never reuse it in the run. Labels must
+  differ within a question.
+- evalkit posts `{id, answers: [{question_id, selected: [label], text?}]}` to
+  `POST /runs/{id}/answer`, one answer per question. The simulated user picks
+  a choice when one fits and types `text` when none does, such as "not sure".
+- Answer 200 and do nothing for an `id` that is already answered or no longer
+  open: evalkit resends an answer while the run still reports the question.
+  An HTTP error stops the run and makes it invalid.
+- Report one `pending_input` at a time; the next question is a new pause. An
+  eleventh pause in one run fails it.
+- Scoring reads the trajectory: also name the tool that asks in
+  `provides.user_input_tools` and return the answer as its result, or the
+  judges see neither the question nor the answer.
+- Answering counts towards `run_timeout_seconds`; raise it with
+  `evalkit agents edit --run-timeout` for an agent that asks often.
+
+## Cleanup after a run: `accepts.cleanup`
+
+Optional. Declare `accepts.cleanup: true` when your agent's tools create
+things that outlive a session (a saved task, a schedule), and implement
+`POST /runs/{id}/cleanup`:
+
+- evalkit sends it, without a body, once per run after it has stored the
+  answer, trajectory and files, whatever the run's status. For a
+  conversation it names the last run; cover the whole session.
+- Remove what the session created, and nothing else. Keep the run, its
+  trajectory and its files.
+- Answer 200 when the session is already clean, 409 while a run of the
+  session is still going, and an error when something could not be removed.
+  evalkit repeats the call on 409 for up to `stop_grace_seconds`, and on no
+  other status. It logs a failure; scores do not change.
+- Evaluators run after the cleanup, so a custom evaluator must not depend on
+  what the session created in your systems.
+- An interrupted experiment sends no cleanup for runs it did not record:
+  also remove old eval sessions' leftovers on a schedule of your own.
 
 ## Typed agents: `output`, `input_schema`, `check_input`
 
