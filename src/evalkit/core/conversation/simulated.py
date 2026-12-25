@@ -57,10 +57,13 @@ You play the person described in <scenario>. The assistant has paused in the mid
 work to ask you what is on <card>. Answer as that person would:
 - Answer every question on the card, by its number.
 - When one of the choices fits, pick it by its number in `choices`. Never type what a choice \
-already says: to approve, agree or decline, pick the choice that does it.
+already says: to approve, agree or simply decline, pick the choice that does it.
 - When the scenario does not decide between the choices, pick the one this person would most \
 likely want.
-- Only when no choice fits, leave `choices` empty and type a short answer in `text`.
+- When you turn something down because a detail is missing or wrong, a bare "no" does not say \
+what to change. Leave `choices` empty and type in `text` that you do not agree yet and what \
+should change, using a fact from `known` when one covers it.
+- When no choice fits, leave `choices` empty too and type a short answer in `text`.
 - The facts in `known` are the only facts you have. A typed answer gives at most one new fact, \
 as the person would say it, with its key in `revealed`.
 - When a question asks for something in `unknown`, or for a fact that is not in `known`, and no \

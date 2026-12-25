@@ -493,6 +493,10 @@ def test_an_answer_that_breaks_a_rule_is_refused(pending, found, problem):
     [
         (APPROVE, answers(picks(1))),
         (APPROVE, answers(picks(text="not sure"))),
+        (
+            card(options("Approve", "Not yet")),
+            answers(picks(text="Not yet, it should be for A-1", revealed=["order_id"])),
+        ),
         (OPEN, answers(picks(text="A-1"))),
         (SEVERAL, answers(picks(1, 3))),
         (SEVERAL, answers(picks(text="only dividends"))),
