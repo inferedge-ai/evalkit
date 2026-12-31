@@ -327,6 +327,36 @@ def _choice_problem(answer: QuestionReply, question: InputQuestion) -> str | Non
     return None
 
 
+def one_way_each(
+    found: SimulatedAnswer, pending: PendingInput
+) -> tuple[SimulatedAnswer, list[str]]:
+    """The answer with a choice or text, not both, wherever only one is allowed.
+
+    The text is kept, since it can hold a condition the choice lacks, unless it only repeats
+    the choice.
+    """
+    answers, changes = [], []
+    for answer in found.answers:
+        allowed = 1 <= answer.question <= len(pending.questions)
+        question = pending.questions[answer.question - 1] if allowed else None
+        if question and _both_on_single_choice(answer, question):
+            labels = {_plain(label) for label in _picked_labels(answer, question)}
+            repeats = _plain(answer.typed) in labels
+            changes.append(f"question {answer.question}: the {'choice' if repeats else 'text'}")
+            answer = answer.model_copy(update={"text": None} if repeats else {"choices": []})
+        answers.append(answer)
+    return found.model_copy(update={"answers": answers}), changes
+
+
+def _both_on_single_choice(answer: QuestionReply, question: InputQuestion) -> bool:
+    return (
+        not question.multi_select
+        and len(answer.choices) == 1
+        and 1 <= answer.choices[0] <= len(question.options)
+        and bool(answer.typed)
+    )
+
+
 def _plain(text: str) -> str:
     return " ".join(text.casefold().split()).rstrip(".!")
 
@@ -399,6 +429,7 @@ class SimulatedPlayer:
         self._usage = JudgeUsage()
         self._calls = 0
         self._retries = 0
+        self._cut_noted = False
         self.notes: list[str] = []
 
     async def next(self, messages: Sequence[Message]) -> UserTurn | None:
@@ -407,8 +438,7 @@ class SimulatedPlayer:
             self._sent += 1
             self._reveal(facts_stated(message, self._spec.user.known))
             return UserTurn(content=message)
-        if not self.notes and render_conversation(messages).cut:
-            self.notes.append(cut_note("simulated user", f"message {self._sent + 1}"))
+        self._note_cut(messages, f"message {self._sent + 1}")
         reply = await self._ask(messages, None)
         if reply.stop is not None:
             return UserTurn(content="", stop=STOPS[reply.stop])
@@ -417,8 +447,7 @@ class SimulatedPlayer:
         return UserTurn(content=reply.message.strip())
 
     async def answer(self, pending: PendingInput, messages: Sequence[Message]) -> InputAnswer:
-        if not self.notes and render_conversation(messages).cut:
-            self.notes.append(cut_note("simulated user", f"the reply to message {self._sent}"))
+        self._note_cut(messages, f"the reply to message {self._sent}")
         prompt = answer_prompt(self._spec, pending, messages, self._revealed)
         found = await self._checked_answer(prompt, pending, None)
         replies = sorted(found.answers, key=lambda a: a.question)
@@ -442,8 +471,21 @@ class SimulatedPlayer:
         problem = check_answer(found, pending, self._spec.user.known, self._revealed)
         if problem is None:
             return found
+        if rejected is not None:
+            kept, changes = one_way_each(found, pending)
+            if check_answer(kept, pending, self._spec.user.known, self._revealed) is None:
+                self.notes.extend(
+                    f"the simulated user picked a choice and typed text; {change} was sent"
+                    for change in changes
+                )
+                return kept
         self._note_broken_rule(problem, again=rejected is not None)
         return await self._checked_answer(prompt, pending, (found, problem))
+
+    def _note_cut(self, messages: Sequence[Message], since: str) -> None:
+        if not self._cut_noted and render_conversation(messages).cut:
+            self._cut_noted = True
+            self.notes.append(cut_note("simulated user", since))
 
     def _reveal(self, facts: set[str]) -> None:
         self._revealed.extend(sorted(facts - set(self._revealed)))

@@ -9,6 +9,10 @@
   and `pending_input`, and takes the simulated user's answer on
   `POST /runs/{id}/answer`. A run may pause 10 times. Harnesses that do not
   declare it are sent nothing new.
+- **Server:** When the simulated user twice picks a choice and types text for a
+  question that takes one of them, evalkit sends the text, or the choice when
+  the text only repeats it, and says so in the run's `conversation.notes`. The
+  run is no longer invalid.
 - **Server:** The questions, the message shown with them and the answers are
   stored in the run's `conversation.pauses`, which is left out when there were
   none. An older CLI or SDK may refuse to read a run that has it; run

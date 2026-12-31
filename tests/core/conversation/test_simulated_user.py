@@ -565,6 +565,56 @@ async def test_a_second_refused_answer_fails(judge):
         await p.answer(APPROVE, ASKED)
 
 
+@pytest.mark.parametrize(
+    ("text", "sent", "note"),
+    [
+        ("but leave out the total", {"text": "but leave out the total"}, "the text was sent"),
+        (" approve. ", {"selected": ["Approve"]}, "the choice was sent"),
+    ],
+)
+async def test_a_choice_with_text_twice_is_sent_as_one_of_them(judge, text, sent, note):
+    fake = judge(answers(picks(1, text=text)), answers(picks(1, text=text)))
+    p = player()
+    await p.next([])
+    assert (await p.answer(APPROVE, ASKED)).answers == [QuestionAnswer(question_id="q1", **sent)]
+    assert "not both" in fake.calls[1]["user_prompt"]
+    assert len(p.notes) == 1
+    assert note in p.notes[0]
+    assert p.record({})["retries"] == 1
+
+
+async def test_only_the_question_with_both_is_changed(judge):
+    both = answers(picks(2, text="later"), picks(1, 2, question=2, text="and more"))
+    judge(both, both)
+    pending = card(options("Yes", "No"), options("Price", "Volume", multi_select=True))
+    p = player()
+    await p.next([])
+    assert (await p.answer(pending, ASKED)).answers == [
+        QuestionAnswer(question_id="q1", text="later"),
+        QuestionAnswer(question_id="q2", selected=["Price", "Volume"], text="and more"),
+    ]
+
+
+async def test_a_choice_with_text_that_breaks_another_rule_still_fails(judge):
+    both = answers(picks(1, text="A-1, 10001"))
+    judge(both, both)
+    p = player()
+    await p.next([])
+    with pytest.raises(SimulatorFailed, match="broke its rules twice"):
+        await p.answer(APPROVE, ASKED)
+
+
+async def test_a_changed_answer_does_not_hide_the_note_about_a_cut_conversation(judge):
+    both = answers(picks(1, text="but soon"))
+    judge(both, both, reply("ok"))
+    p = player()
+    await p.next([])
+    await p.answer(APPROVE, ASKED)
+    await p.next([Message(role="assistant", content="x" * (CONVERSATION_CHARS + 1))])
+    assert len(p.notes) == 2
+    assert "too long" in p.notes[1]
+
+
 async def test_a_judge_error_while_answering_fails(judge):
     judge(JudgeFailed("down"))
     p = player()
