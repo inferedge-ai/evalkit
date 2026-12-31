@@ -8,11 +8,12 @@ from evalkit.contracts.enums import RunStatus, TrajectoryStatus
 from evalkit.contracts.harness import RunMetadata
 from evalkit.contracts.settings import AgentSettings
 from evalkit.core.conversation.harness_transport import HarnessTransport
+from evalkit.core.conversation.players import PlayerFailed
 from evalkit.core.conversation.trajectory_merge import messages_only
 from evalkit.core.conversation.transport import Message, TurnRequest
 from evalkit.core.harness import HarnessClient
 from tests.fake_agents import FAKE_SETTINGS, fake_agent
-from tests.fake_harness import FakeHarness
+from tests.fake_harness import FakeHarness, answered, pause
 
 INPUT = {"question": "plan a trip"}
 METADATA = RunMetadata(experiment_id="7", case_id="trip", repetition=0)
@@ -36,6 +37,7 @@ async def transport_for(
     conversation_timeout_s: float | None = None,
     settings: AgentSettings = FAKE_SETTINGS,
     http: httpx2.AsyncBaseTransport | None = None,
+    answer=None,
 ) -> HarnessTransport:
     client = HarnessClient(
         fake_agent(settings=settings),
@@ -51,6 +53,7 @@ async def transport_for(
         model=None,
         metadata=METADATA,
         conversation_timeout_s=conversation_timeout_s,
+        answer=answer,
     )
 
 
@@ -406,3 +409,107 @@ async def test_trajectory_fetch_is_skipped_without_the_capability():
     await two_turns(transport)
 
     assert await transport.fetch_trajectory() == (None, None, None)
+
+
+class PicksFirst:
+    def __init__(self, fail_on: int | None = None) -> None:
+        self.seen: list[list[str]] = []
+        self.fail_on = fail_on
+
+    async def __call__(self, pending, messages):
+        self.seen.append([m.content for m in messages])
+        if len(self.seen) == self.fail_on:
+            raise PlayerFailed("down")
+        return answered(pending.id, pending.questions[0].options[0].label)
+
+
+async def test_pauses_are_answered_inside_the_turns_run():
+    fake = FakeHarness(conversation="stateless", pauses=[pause("p1", "EU"), pause("p2", "Yes")])
+    answer = PicksFirst()
+    transport = await transport_for(fake, answer=answer)
+
+    reply = await transport.send_turn(request(1, "hi"))
+
+    assert (reply.status, reply.answer) == (RunStatus.COMPLETED, "reply 1: hi")
+    assert transport.run_ids == [reply.run_id] == list(fake.runs)
+    assert fake.received_payloads[reply.run_id or ""]["user_input"] is True
+    assert [e.answer for e in reply.exchanges] == [answered("p1", "EU"), answered("p2", "Yes")]
+    assert answer.seen == [["hi"], ["hi", "Which one for p1?\n- EU", "EU"]]
+
+
+async def test_the_flag_needs_someone_to_answer():
+    fake = FakeHarness(conversation="stateless", pauses=[pause("p1", "EU")])
+    reply = await (await transport_for(fake)).send_turn(request(1, "hi"))
+    assert reply.status == RunStatus.COMPLETED
+    assert "user_input" not in fake.received_payloads[reply.run_id or ""]
+
+
+async def test_an_agent_without_the_capability_is_never_answered():
+    fake = FakeHarness(
+        conversation="stateless",
+        pauses=[pause("p1", "EU")],
+        pause_unasked=True,
+        capabilities_overrides={"accepts": {"user_input": False}},
+    )
+    answer = PicksFirst()
+    reply = await (await transport_for(fake, answer=answer)).send_turn(request(1, "hi"))
+    assert "user_input" not in fake.received_payloads[reply.run_id or ""]
+    assert reply.status == RunStatus.FAILED
+    assert reply.error is not None and "nobody can answer" in reply.error
+    assert reply.invalid_reason is None
+    assert answer.seen == []
+
+
+@pytest.mark.parametrize("turn", [1, 2])
+async def test_a_failed_answer_stops_the_run_and_makes_it_invalid(turn):
+    fake = FakeHarness(
+        conversation="stateless", pauses=[pause("p1", "EU"), pause("p2", "Yes")], pause_on_turn=turn
+    )
+    transport = await transport_for(fake, answer=PicksFirst(fail_on=2))
+    if turn == 2:
+        await transport.send_turn(request(1, "hi"))
+
+    reply = await transport.send_turn(request(turn, "hi"))
+
+    assert reply.status == RunStatus.CANCELLED
+    assert reply.invalid_reason == "simulated user failed: down"
+    assert reply.error is None
+    assert [e.answer for e in reply.exchanges] == [answered("p1", "EU")]
+    assert fake.stop_calls == [reply.run_id]
+
+
+@pytest.mark.parametrize("turn", [1, 2])
+async def test_a_refused_answer_stops_the_run_and_makes_it_invalid(turn):
+    fake = FakeHarness(
+        conversation="stateless", pauses=[pause("p1", "EU")], pause_on_turn=turn, answer_status=422
+    )
+    transport = await transport_for(fake, answer=PicksFirst())
+    if turn == 2:
+        await transport.send_turn(request(1, "hi"))
+
+    reply = await transport.send_turn(request(turn, "hi"))
+
+    assert reply.status == RunStatus.CANCELLED
+    assert reply.invalid_reason is not None
+    assert reply.invalid_reason.startswith(
+        "the agent did not take the simulated user's answer: harness returned 422"
+    )
+    assert fake.stop_calls == [reply.run_id]
+
+
+async def test_a_run_that_times_out_keeps_its_answers():
+    fake = FakeHarness(
+        conversation="stateless", pauses=[pause("p1", "EU")], complete_after_polls=10**9
+    )
+    transport = await transport_for(fake, answer=PicksFirst(), conversation_timeout_s=0.3)
+    reply = await transport.send_turn(request(1, "hi"))
+    assert reply.status == RunStatus.TIMEOUT
+    assert [e.pending.id for e in reply.exchanges] == ["p1"]
+
+
+async def test_a_question_that_breaks_the_contract_stops_the_waiting_run():
+    fake = FakeHarness(conversation="stateless", pauses=[pause("p1", "EU", "EU")])
+    reply = await (await transport_for(fake, answer=PicksFirst())).send_turn(request(1, "hi"))
+    assert reply.status == RunStatus.FAILED
+    assert reply.error is not None and "two options with the same label" in reply.error
+    assert fake.stop_calls == [reply.run_id]

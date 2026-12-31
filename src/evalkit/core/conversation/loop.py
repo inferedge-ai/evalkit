@@ -115,6 +115,14 @@ async def _turns(
         reply = await transport.send_turn(TurnRequest(turn=turn, messages=tuple(state.messages)))
         state.replies.append(reply)
         state.run_ids.append(reply.run_id)
+        for exchange in reply.exchanges:
+            state.messages.extend(exchange.messages())
+        if reply.invalid_reason is not None:
+            return _End(
+                ended_by="simulator_error",
+                status=RunStatus.CANCELLED,
+                invalid_reason=reply.invalid_reason,
+            )
         answered = reply.answer is not None or reply.output is not None
         if answered:
             text = answer_text(reply.answer, reply.output)

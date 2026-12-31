@@ -255,3 +255,39 @@ async def test_run_row_fails_on_a_create_response_without_run_id(tmp_path):
     )
     assert report["run"]["status"] == "fail"
     assert "protocol violation" in report["run"]["detail"]
+
+
+CLEANUP = {"accepts": {"cleanup": True}}
+
+
+async def test_cleanup_skipped_when_not_accepted(tmp_path):
+    fake = FakeHarness()
+    report = await run_check(tmp_path, fake)
+    assert report["cleanup"] == {"status": "skipped", "detail": "accepts.cleanup=false"}
+    assert fake.cleanup_calls == []
+
+
+async def test_cleanup_covers_every_run_of_the_check_and_repeats(tmp_path):
+    fake = FakeHarness(conversation="stateful", capabilities_overrides=CLEANUP)
+    report = await run_check(tmp_path, fake)
+    assert report["cleanup"]["status"] == "pass"
+    assert set(fake.cleanup_calls) == set(fake.runs)
+    assert len(fake.cleanup_calls) == len(fake.runs) + 1
+
+
+async def test_cleanup_waits_for_the_stopped_run(tmp_path):
+    fake = FakeHarness(stop_settles_after_polls=2, capabilities_overrides=CLEANUP)
+    report = await run_check(tmp_path, fake)
+    assert report["stop"]["status"] == "pass"
+    [stopped] = fake.stop_calls
+    assert fake.runs[stopped]["polls_after_stop"] == 3
+    assert stopped in fake.cleanup_calls
+
+
+async def test_a_refused_cleanup_fails_the_check(tmp_path):
+    fake = FakeHarness(cleanup_status=500, capabilities_overrides=CLEANUP)
+    report = await run_check(tmp_path, fake)
+    assert report["run"]["status"] == "pass"
+    assert report["cleanup"]["status"] == "fail"
+    assert "cleanup refused" in report["cleanup"]["detail"]
+    assert set(fake.cleanup_calls) == set(fake.runs)

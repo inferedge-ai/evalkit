@@ -4,14 +4,16 @@ import pytest
 
 from evalkit.contracts.conversation import ConversationSpec
 from evalkit.contracts.enums import RunStatus
+from evalkit.contracts.harness import InputAnswer, PendingInput
 from evalkit.core.conversation.loop import drive_conversation
 from evalkit.core.conversation.record import (
     ConversationRecord,
     ConversationState,
     conversation_record,
 )
-from evalkit.core.conversation.transport import Message, TurnReply, TurnRequest
+from evalkit.core.conversation.transport import Exchange, Message, TurnReply, TurnRequest
 from evalkit.core.conversation.users import player_for
+from tests.fake_harness import answered, pause
 
 
 class FakeTransport:
@@ -312,3 +314,90 @@ async def test_a_used_state_is_refused():
     state = ConversationState(messages=[Message(role="user", content="old")])
     with pytest.raises(ValueError, match="empty ConversationState"):
         await drive(scripted([]), FakeTransport(), state=state)
+
+
+def exchange(pause_id, *labels, **changes):
+    pending = PendingInput.model_validate(pause(pause_id, *labels, **changes))
+    return Exchange(pending=pending, answer=answered(pause_id, labels[0]))
+
+
+async def test_a_pause_joins_the_messages_between_the_user_and_the_reply():
+    paused = TurnReply(
+        answer="a1",
+        status=RunStatus.COMPLETED,
+        exchanges=(exchange("p1", "EU", "US", message="Two regions."), exchange("p2", "Yes")),
+    )
+    transport = FakeTransport([paused])
+    outcome, state = await drive(scripted(["t2"]), transport)
+    assert [(m.role, m.content, m.in_run) for m in outcome.messages] == [
+        ("user", "q", False),
+        ("assistant", "Two regions.\n\nWhich one for p1?\n- EU\n- US", True),
+        ("user", "EU", True),
+        ("assistant", "Which one for p2?\n- Yes", True),
+        ("user", "Yes", True),
+        ("assistant", "a1", False),
+        ("user", "t2", False),
+        ("assistant", "a2", False),
+    ]
+    assert transport.requests[1].turn == 2
+    assert [m.content for m in transport.requests[1].messages] == [
+        m.content for m in outcome.messages[:-1]
+    ]
+    assert len(state.replies) == len(state.started_at) == 2
+
+
+async def test_pauses_do_not_count_towards_max_turns():
+    paused = TurnReply(answer="a1", status=RunStatus.COMPLETED, exchanges=(exchange("p1", "EU"),))
+    transport = FakeTransport([paused, paused])
+    outcome, _ = await drive(scripted(["t2", "t3"], max_turns=2), transport)
+    assert (len(transport.requests), outcome.ended_by) == (2, "max_turns")
+
+
+async def test_an_answer_that_failed_makes_the_run_invalid():
+    failed = TurnReply(
+        status=RunStatus.CANCELLED,
+        invalid_reason="simulated user failed: down",
+        exchanges=(exchange("p1", "EU"),),
+    )
+    outcome, state = await drive(scripted(["t2"]), FakeTransport([failed]))
+    assert outcome.ended_by == "simulator_error"
+    assert outcome.status is RunStatus.CANCELLED
+    assert outcome.invalid_reason == "simulated user failed: down"
+    assert outcome.error is None
+    assert [m.content for m in state.messages if not m.in_run] == ["q"]
+
+
+def test_several_questions_are_answered_by_name():
+    pending = PendingInput.model_validate(
+        {
+            "id": "p1",
+            "questions": [
+                {
+                    "id": "a",
+                    "text": "Which data?",
+                    "multi_select": True,
+                    "options": [{"label": "Price", "description": "daily"}, {"label": "Volume"}],
+                },
+                {"id": "b", "text": "What name?"},
+            ],
+        }
+    )
+    answer = InputAnswer.model_validate(
+        {
+            "id": "p1",
+            "answers": [
+                {"question_id": "a", "selected": ["Price", "Volume"], "text": "and news"},
+                {"question_id": "b", "text": "Alpha"},
+            ],
+        }
+    )
+    asked, said = Exchange(pending=pending, answer=answer).messages()
+    assert asked.content == "Which data?\n- Price: daily\n- Volume\n\nWhat name?"
+    assert said.content == "Which data? Price, Volume, and news\nWhat name? Alpha"
+
+
+def test_the_in_run_marker_is_not_dumped():
+    assert Message(role="user", content="EU", in_run=True).model_dump() == {
+        "role": "user",
+        "content": "EU",
+    }

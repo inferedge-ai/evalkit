@@ -422,6 +422,7 @@ runs show only what the task returns and the spans it exports.
 | `GET /runs/{id}/files[/{path}]` | read the workspace: the run's Workspace tab and artifact copies | `provides.workspace` |
 | `GET /runs` | list the agent's sessions on the Runs page | `provides.run_listing` |
 | `POST /runs/{id}/stop` | cancel a run that hit its time limit | `accepts.stop` |
+| `POST /runs/{id}/cleanup` | remove what the run's session created, once the run is stored | `accepts.cleanup` |
 
 The Workspace tab needs the files endpoints, so a code-driven agent never has one.
 If a developer wants to see the files an agent wrote, the agent needs a

@@ -53,6 +53,7 @@ sequenceDiagram
     - Fetched from the harness and validated as ATIF; subagent link problems are a warning.
     - `skipped` if `provides.trajectory` is false.
     - For OTel agents it shows `from traces`, plus a **`session`** entry: the polled session is valid (pass), partial (warn) or unavailable (fail).
+  - **`cleanup`:** every run the check started is cleaned up, the first one twice. `skipped` if `accepts.cleanup` is false.
   - **`workspace`, `run_listing`, `stop`:** exercised only when declared; otherwise `skipped`.
 - **The CLI exits 1** if any entry is `fail`.
 - **Who may check:** the same rule as starting an experiment against the agent. Any user may check a shared agent; only the owner may check a personal one.

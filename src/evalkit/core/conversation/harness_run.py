@@ -11,7 +11,7 @@ from evalkit.contracts.harness import Capabilities, FileRef, RunMetadata
 from evalkit.core.conversation.harness_transport import HarnessTransport
 from evalkit.core.conversation.loop import drive_conversation
 from evalkit.core.conversation.record import ConversationState, conversation_record
-from evalkit.core.conversation.simulated import SimulatorSetup
+from evalkit.core.conversation.simulated import SimulatedPlayer, SimulatorSetup
 from evalkit.core.conversation.stop_judge import stop_judge_for
 from evalkit.core.conversation.users import player_for
 from evalkit.core.harness import HarnessClient
@@ -48,6 +48,8 @@ async def converse_on_harness(
     simulator: SimulatorSetup | None = None,
 ) -> HarnessConversation:
     spec = ConversationSpec.model_validate(conversation)
+    # The player needs the transport's session id, and the transport the player's answers.
+    player = player_for(spec, input, simulator, session_id=lambda: transport.session_id)
     transport = HarnessTransport(
         client,
         caps,
@@ -57,9 +59,9 @@ async def converse_on_harness(
         model=model,
         metadata=metadata,
         conversation_timeout_s=client.agent.settings.conversation_timeout_seconds,
+        answer=player.answer if isinstance(player, SimulatedPlayer) else None,
     )
     state = ConversationState()
-    player = player_for(spec, input, simulator, session_id=lambda: transport.session_id)
     checker = stop_judge_for(spec, simulator, session_id=lambda: transport.session_id)
     # The transport holds the conversation's time budget, so it can stop the
     # running turn and still return what the earlier turns produced.

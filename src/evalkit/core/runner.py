@@ -330,6 +330,13 @@ async def _persist_artifacts(
         await deps.blob_store.put_object(artifact_key(client.agent.id, harness_run_id, path), data)
 
 
+async def _clean_up(client: HarnessClient, harness_run_id: str) -> None:
+    try:
+        await client.cleanup(harness_run_id)
+    except httpx2.HTTPError as exc:
+        LOGGER.warning("cleanup of run %s failed: %r", harness_run_id, exc)
+
+
 async def _persist_workspace_tree(
     deps: RunnerDeps, client: HarnessClient, harness_run_id: str
 ) -> None:
@@ -567,6 +574,8 @@ async def _record_one(
         await _persist_artifacts(deps, client, driven.harness_run_id, driven.metrics["artifacts"])
     if caps.provides.workspace and used is None:
         await _persist_workspace_tree(deps, client, driven.harness_run_id)
+    if caps.accepts.cleanup and used is None:
+        await _clean_up(client, driven.harness_run_id)
     return driven.reported_model
 
 
@@ -796,14 +805,20 @@ async def drive_experiment(deps: RunnerDeps, exp_id: int, holder: str | None = N
         reported_models: list[str | None] = []
         sessions: set[str] = set()
 
+        async def record(driven: DrivenRun) -> None:
+            reported_models.append(
+                await _record_one(deps, exp, client, caps, driven, holder, sessions)
+            )
+
         async def bounded(case: CaseView, repetition: int) -> None:
             async with semaphore:
                 driven = await _drive_one(
                     deps, exp, client, caps, case, repetition, model, simulator
                 )
-            reported_models.append(
-                await _record_one(deps, exp, client, caps, driven, holder, sessions)
-            )
+                if caps.accepts.cleanup:
+                    await record(driven)
+            if not caps.accepts.cleanup:
+                await record(driven)
 
         await asyncio.gather(
             *(

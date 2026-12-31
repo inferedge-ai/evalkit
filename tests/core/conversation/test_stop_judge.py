@@ -325,3 +325,45 @@ async def test_call_is_tagged_and_recorded(judge):
         "output_tokens": 10,
         "cost_usd": pytest.approx(100e-6 + 10 * 2e-6),
     }
+
+
+PAUSED = (
+    Message(role="user", content="q1"),
+    Message(role="assistant", content="old card", in_run=True),
+    Message(role="user", content="old answer", in_run=True),
+    Message(role="assistant", content="a1"),
+    Message(role="user", content="q2"),
+    Message(role="assistant", content="Which <region>?", in_run=True),
+    Message(role="user", content="EU", in_run=True),
+    Message(role="assistant", content="a2"),
+)
+
+
+def test_the_reply_is_checked_against_the_users_message_not_a_card_answer():
+    prompt = turn_prompt(scripted(stop_on_stuck=True), 2, PAUSED)
+    assert "<last_message>q2</last_message>" in prompt
+    assert prompt.endswith("<last_reply>a2</last_reply>")
+    earlier = prompt.split("<conversation>\n")[1].split("\n</conversation>")[0]
+    assert earlier == (
+        "<user>q1</user>\n<assistant>old card</assistant>\n"
+        "<user>old answer</user>\n<assistant>a1</assistant>"
+    )
+    paused = prompt.split("<pause>\n")[1].split("\n</pause>")[0]
+    assert paused == "<assistant>Which &lt;region&gt;?</assistant>\n<user>EU</user>"
+    assert (
+        prompt.index("</last_message>") < prompt.index("<pause>\n") < prompt.index("<last_reply>a2")
+    )
+
+
+def test_a_turn_without_a_pause_keeps_its_prompt():
+    prompt = turn_prompt(scripted(stop_on_stuck=True), 1, PAIR)
+    assert prompt == (
+        "<questions>stuck</questions>\n<conversation>\n\n</conversation>\n"
+        "<last_message>q</last_message>\n<last_reply>a</last_reply>"
+    )
+
+
+def test_a_pause_cut_from_the_prompt_is_noticed(monkeypatch):
+    assert stop_judge.shown_in_full(PAUSED)
+    monkeypatch.setattr(simulated, "CONVERSATION_CHARS", 30)
+    assert not stop_judge.shown_in_full((PAUSED[4], PAUSED[5], PAUSED[6], PAUSED[7]))

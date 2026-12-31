@@ -11,6 +11,7 @@ from evalkit.contracts.esf import MappingDocument
 from evalkit.contracts.harness import (
     Capabilities,
     FileList,
+    InputAnswer,
     RunCreated,
     RunList,
     RunListParams,
@@ -63,7 +64,9 @@ def _query_params(model: type) -> list[dict]:
 
 
 def harness_openapi() -> dict:
-    schemas, ref = _components([Capabilities, RunRequest, RunCreated, RunStatus, RunList, FileList])
+    schemas, ref = _components(
+        [Capabilities, RunRequest, RunCreated, RunStatus, InputAnswer, RunList, FileList]
+    )
     run_id = {
         "name": "run_id",
         "in": "path",
@@ -138,11 +141,45 @@ def harness_openapi() -> dict:
                     "responses": {"200": _json_response("Run status", ref[RunStatus])},
                 }
             },
+            "/runs/{run_id}/answer": {
+                "post": {
+                    "summary": "Answer a run that is awaiting_input (capability: user_input)",
+                    "description": (
+                        "The run continues under the same run_id. evalkit sends an answer "
+                        "again when it cannot tell whether the first one arrived, so an "
+                        "answer to a pending input that is already answered or no longer "
+                        "open succeeds and does nothing."
+                    ),
+                    "parameters": [run_id],
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": ref[InputAnswer]}},
+                    },
+                    "responses": {"200": {"description": "Answer accepted"}},
+                }
+            },
             "/runs/{run_id}/stop": {
                 "post": {
                     "summary": "Cancel a run (capability: accepts.stop; called on timeout)",
                     "parameters": [run_id],
                     "responses": {"200": {"description": "Stop acknowledged"}},
+                }
+            },
+            "/runs/{run_id}/cleanup": {
+                "post": {
+                    "summary": "Remove what the session created (capability: accepts.cleanup)",
+                    "description": (
+                        "evalkit sends it once per finished run, whatever its status, after "
+                        "it has stored the trajectory and files. For a conversation it names "
+                        "the last run, and covers the whole session. Remove what the session "
+                        "created that outlives it; keep the run, its trajectory and its "
+                        "files. Cleaning a session that is already clean succeeds."
+                    ),
+                    "parameters": [run_id],
+                    "responses": {
+                        "200": {"description": "The session left nothing behind"},
+                        "409": {"description": "A run of the session is still going"},
+                    },
                 }
             },
             "/runs/{run_id}/trajectory": {

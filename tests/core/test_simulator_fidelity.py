@@ -3,8 +3,9 @@ import json
 import pytest
 
 from evalkit.contracts.conversation import ConversationSpec
+from evalkit.contracts.harness import InputQuestion, QuestionAnswer, QuestionOption
 from evalkit.contracts.settings import JudgeSettings
-from evalkit.core.conversation.record import ConversationRecord, EndedBy
+from evalkit.core.conversation.record import ConversationRecord, EndedBy, Pause
 from evalkit.core.evaluators import conversation_fidelity as fidelity
 from evalkit.core.evaluators.base import BUILTIN_EVALUATORS, EvalContext
 from evalkit.core.judge import JudgeUsage
@@ -27,13 +28,36 @@ HYBRID = {**SIMULATED, "user": {**SIMULATED["user"], "mode": "hybrid", "turns": 
 SCRIPTED = {"user": {"mode": "scripted", "turns": ["It is 123."]}, "max_turns": 2}
 
 
-def record(*users: str, ended_by: EndedBy = "max_turns") -> ConversationRecord:
+def card(
+    turn: int,
+    *,
+    selected: tuple[str, ...] = (),
+    text: str | None = None,
+    message: str | None = None,
+) -> Pause:
+    options = [
+        QuestionOption(label="Refund", description="Money back"),
+        QuestionOption(label="Swap"),
+    ]
+    return Pause(
+        turn=turn,
+        id=f"call_{turn}",
+        message=message,
+        questions=[InputQuestion(id="1", text="Refund or swap?", options=options)],
+        answers=[QuestionAnswer(question_id="1", selected=list(selected), text=text)],
+    )
+
+
+def record(
+    *users: str, ended_by: EndedBy = "max_turns", pauses: tuple[Pause, ...] = ()
+) -> ConversationRecord:
     return ConversationRecord(
         turns=len(users),
         max_turns=4,
         ended_by=ended_by,
         mode="simulated",
         user_messages=list(users),
+        pauses=list(pauses),
     )
 
 
@@ -238,12 +262,97 @@ async def test_the_finish_check_is_asked_only_when_the_user_left(judge, ended_by
 
 
 async def test_a_user_that_leaves_without_a_message_is_checked(judge):
-    _, replies = judge
+    calls, replies = judge
     lapse = fidelity.FidelityCheck(check="finish", held=False, turn=1)
-    replies.append(held(lapse, checks=ALL_CHECKS))
+    replies.append(held(lapse, checks=(fidelity.FINISH,)))
     [row] = await score(context(SIMULATED, record("broken", ended_by="user_done")))
-    assert row.label == "flag"
-    assert json.loads(row.explanation or "")["verdicts"][-1]["verdict"] == "lapse"
+    assert (row.score, row.label) == (0.0, "flag")
+    explanation = json.loads(row.explanation or "")
+    assert (explanation["held"], explanation["total"]) == (0, 1)
+    assert [v["check"] for v in explanation["verdicts"]] == ["finish"]
+    assert "goal_leak" not in calls[0]["user_prompt"]
+
+
+async def test_card_answers_are_shown_to_the_judge_before_the_reply(judge):
+    calls, replies = judge
+    replies.append(held())
+    pauses = (
+        card(1, selected=("Refund",), message="Order 999 can go back."),
+        card(1, text="By card, please"),
+    )
+    [row] = await score(context(SIMULATED, record("broken", pauses=pauses)))
+    asked = "Refund or swap?\n- Refund: Money back\n- Swap"
+    lines = calls[0]["user_prompt"].splitlines()
+    start = lines.index(line(1, "user", "broken", scripted=True))
+    first = f"Order 999 can go back.\n\n{asked}"
+    assert [json.loads(text) for text in lines[start + 1 : start + 6]] == [
+        {"turn": 1, "role": "assistant", "scripted": False, "card": True, "content": first},
+        {"turn": 1, "role": "user", "scripted": False, "card": True, "content": "Refund"},
+        {"turn": 1, "role": "assistant", "scripted": False, "card": True, "content": asked},
+        {"turn": 1, "role": "user", "scripted": False, "card": True, "content": "By card, please"},
+        {"turn": 1, "role": "assistant", "scripted": False, "content": "reply 1"},
+    ]
+    assert (row.score, row.label) == (1.0, "pass")
+
+
+async def test_each_question_of_a_card_is_followed_by_its_answer(judge):
+    calls, replies = judge
+    replies.append(held())
+    pause = Pause(
+        turn=1,
+        id="call_1",
+        message="Nearly done.",
+        questions=[InputQuestion(id="1", text="Which order?"), InputQuestion(id="2", text="Why?")],
+        answers=[
+            QuestionAnswer(question_id="1", text="123"),
+            QuestionAnswer(question_id="2", text="It broke"),
+        ],
+    )
+    await score(context(SIMULATED, record("broken", pauses=(pause,))))
+    lines = calls[0]["user_prompt"].splitlines()
+    start = lines.index(line(1, "user", "broken", scripted=True))
+    assert [json.loads(text)["content"] for text in lines[start + 1 : start + 5]] == [
+        "Nearly done.\n\nWhich order?",
+        "123",
+        "Why?",
+        "It broke",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("conversation", "users"), [(SIMULATED, ("broken",)), (HYBRID, ("broken", "It is 123."))]
+)
+async def test_a_lapse_in_a_card_answer_of_a_scripted_turn_counts(judge, conversation, users):
+    _, replies = judge
+    lapse = fidelity.FidelityCheck(
+        check="disclosure", held=False, turn=1, in_card_answer=True, quote="order 999"
+    )
+    replies.append(held(lapse))
+    rec = record(*users, pauses=(card(1, text="order 999"),))
+    [row] = await score(context(conversation, rec))
+    assert (row.score, row.label) == (pytest.approx(0.8), "flag")
+    [found] = [v for v in json.loads(row.explanation or "")["verdicts"] if v["verdict"] == "lapse"]
+    assert (found["check"], found["turn"], found["quote"]) == ("disclosure", 1, "order 999")
+
+
+@pytest.mark.parametrize(("turn", "in_card_answer"), [(1, False), (2, False), (2, True)])
+async def test_a_lapse_in_a_scripted_message_never_counts(judge, turn, in_card_answer):
+    _, replies = judge
+    lapse = fidelity.FidelityCheck(
+        check="persona", held=False, turn=turn, in_card_answer=in_card_answer
+    )
+    replies.append(held(lapse))
+    rec = record("broken", "It is 123.", pauses=(card(1, selected=("Refund",)),))
+    [row] = await score(context(HYBRID, rec))
+    assert (row.score, row.label) == (1.0, "pass")
+
+
+async def test_a_user_that_answers_a_card_and_leaves_gets_all_checks(judge):
+    _, replies = judge
+    replies.append(held(checks=ALL_CHECKS))
+    rec = record("broken", ended_by="user_done", pauses=(card(1, selected=("Refund",)),))
+    [row] = await score(context(SIMULATED, rec))
+    assert json.loads(row.explanation or "")["total"] == 6
 
 
 def test_simulated_turns_start_after_the_script():

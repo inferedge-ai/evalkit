@@ -4,7 +4,7 @@ Runs the spec's checks and returns a per-capability pass/fail table:
 capabilities shape, the probe input against the declared input_schema, a
 trivial run to a terminal status (carrying one input file where accepted),
 trajectory ATIF validation, then workspace files / run listing / a two-turn
-conversation / stop where declared.
+conversation / stop / cleanup where declared.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -58,6 +58,7 @@ async def check_harness(
 ) -> dict[str, dict]:
     client = HarnessClient(agent, api_key, transport=transport)
     report: dict[str, dict] = {}
+    started: list[str] = []
     try:
         try:
             caps = await client.capabilities()
@@ -123,6 +124,9 @@ async def check_harness(
             run_id = None
         except ValueError as exc:
             report["run"] = _entry("fail", f"harness answered with a body that is not JSON: {exc}")
+
+        if run_id is not None:
+            started.append(run_id)
 
         if not caps.accepts.file_input:
             report["files"] = _entry("skipped", "accepts.files=false, accepts.file_urls=false")
@@ -201,29 +205,51 @@ async def check_harness(
             except httpx2.HTTPError as exc:
                 report["run_listing"] = _entry("fail", str(exc))
 
-        report["conversation"] = await _check_conversation(client, caps, probe)
+        report["conversation"] = await _check_conversation(client, caps, probe, started)
 
         if not caps.accepts.stop:
             report["stop"] = _entry("skipped", "accepts.stop=false")
         else:
             try:
                 stop_run_id = await client.start_run(probe)
+                started.append(stop_run_id)
                 await client.stop(stop_run_id)
                 report["stop"] = _entry("pass", f"run {stop_run_id} stopped")
             except (httpx2.HTTPError, UnsafePathError) as exc:
                 report["stop"] = _entry("fail", str(exc))
+
+        report["cleanup"] = await _check_cleanup(client, caps, started)
     finally:
         await client.aclose()
     return report
 
 
-async def _check_conversation(client: HarnessClient, caps: Capabilities, probe: dict) -> dict:
+async def _check_cleanup(client: HarnessClient, caps: Capabilities, started: list[str]) -> dict:
+    if not caps.accepts.cleanup:
+        return _entry("skipped", "accepts.cleanup=false")
+    if not started:
+        return _entry("fail", "no run to clean up")
+    failures: list[str] = []
+    for run_id in [*started, started[0]]:
+        try:
+            await client.poll_until_terminal(run_id)
+            await client.cleanup(run_id)
+        except (httpx2.HTTPError, RunTimeout, UnsafePathError, ValueError) as exc:
+            failures.append(f"run {run_id}: {exc}")
+    if failures:
+        return _entry("fail", "; ".join(failures))
+    return _entry("pass", f"{len(started)} run(s) cleaned up, run {started[0]} twice")
+
+
+async def _check_conversation(
+    client: HarnessClient, caps: Capabilities, probe: dict, started: list[str]
+) -> dict:
     if not caps.accepts.conversation:
         return _entry("skipped", "accepts.conversation=false")
     if not caps.provides.trajectory:
         return _entry("fail", "accepts.conversation=true but provides.trajectory=false")
     try:
-        return await _two_turns(client, caps, probe)
+        return await _two_turns(client, caps, probe, started)
     except ConversationCheckFailed as exc:
         return _entry("fail", str(exc))
     except (httpx2.HTTPError, RunTimeout, UnsafePathError, TrajectoryValidationError) as exc:
@@ -234,11 +260,14 @@ async def _check_conversation(client: HarnessClient, caps: Capabilities, probe: 
         return _entry("fail", f"harness answered with a body that is not JSON: {exc}")
 
 
-async def _two_turns(client: HarnessClient, caps: Capabilities, probe: dict) -> dict:
+async def _two_turns(
+    client: HarnessClient, caps: Capabilities, probe: dict, started: list[str]
+) -> dict:
     messages = [ConversationMessage(role="user", content=CHECK_TURNS[0])]
     first = await client.create_run(
         probe, metadata=RunMetadata(turn=1), conversation=RunConversation(messages=messages)
     )
+    started.append(first.run_id)
     if first.session_id is None:
         raise ConversationCheckFailed("turn 1 returned no session_id")
     first_status = _completed(1, await client.poll_until_terminal(first.run_id))
@@ -254,6 +283,7 @@ async def _two_turns(client: HarnessClient, caps: Capabilities, probe: dict) -> 
         metadata=RunMetadata(turn=2),
         conversation=RunConversation(session_id=first.session_id, messages=messages),
     )
+    started.append(second.run_id)
     if second.run_id == first.run_id:
         raise ConversationCheckFailed(
             f"turn 2 reused run id {first.run_id}; each turn needs its own"

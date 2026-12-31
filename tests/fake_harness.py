@@ -5,6 +5,8 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 
+from evalkit.contracts.harness import InputAnswer, QuestionAnswer
+
 RUN_CREATED_AT = datetime(2026, 9, 1, tzinfo=UTC)
 DEFAULT_TRAJECTORY = json.loads((Path(__file__).parent / "data" / "atif_full.json").read_text())
 
@@ -20,6 +22,20 @@ def conversation_trajectory(turns: list[tuple[str, str]], session_id: str | None
         "agent": {"name": "fake"},
         "steps": steps,
     }
+
+
+def pause(pause_id: str = "p1", *labels: str, **changes) -> dict:
+    question = {
+        "id": "q1",
+        "text": f"Which one for {pause_id}?",
+        "options": [{"label": label} for label in labels],
+    }
+    return {"id": pause_id, "questions": [question], **changes}
+
+
+def answered(pause_id: str, *labels: str, text: str | None = None) -> InputAnswer:
+    answer = QuestionAnswer(question_id="q1", selected=list(labels), text=text)
+    return InputAnswer(id=pause_id, answers=[answer])
 
 
 class FakeHarness:
@@ -46,7 +62,22 @@ class FakeHarness:
         omit_session_id: bool = False,
         fail_on_turn: int | None = None,
         session_id_on_turn: dict[int, str] | None = None,
+        pauses: list[dict] | None = None,
+        pause_on_turn: int = 1,
+        pause_unasked: bool = False,
+        answer_status: int = 200,
+        cleanup_status: int = 200,
+        busy_cleanups: int = 0,
     ):
+        self.cleanup_status = cleanup_status
+        self.busy_cleanups = busy_cleanups
+        self.cleanup_calls: list[str] = []
+        self.requests: list[str] = []
+        self.pauses = pauses or []
+        self.pause_on_turn = pause_on_turn
+        self.pause_unasked = pause_unasked
+        self.answer_status = answer_status
+        self.received_answers: dict[str, list[dict]] = {}
         self.conversation = conversation
         self.end_after_turns = end_after_turns
         self.reuse_run_id_on_turn = reuse_run_id_on_turn
@@ -101,6 +132,8 @@ class FakeHarness:
         if conversation is not None:
             self.capabilities["accepts"]["conversation"] = True
             self.capabilities["provides"]["session_trajectory"] = conversation == "stateful"
+            if self.pauses:
+                self.capabilities["accepts"]["user_input"] = True
         for key, value in (capabilities_overrides or {}).items():
             if isinstance(value, dict):
                 self.capabilities[key] = {**self.capabilities.get(key, {}), **value}
@@ -115,6 +148,7 @@ class FakeHarness:
         async def check_auth(request: Request, call_next):
             from starlette.responses import JSONResponse
 
+            self.requests.append(f"{request.method} {request.url.path}")
             if request.headers.get("x-api-key") != self.api_key:
                 return JSONResponse({"detail": "unauthorized"}, status_code=401)
             if self.down_with is not None:
@@ -205,6 +239,8 @@ class FakeHarness:
                 if run["polls_after_stop"] <= self.stop_settles_after_polls:
                     return {"status": "running", "model": model}
                 return {"status": "cancelled", "model": model}
+            if (open_pause := self._open_pause(run)) is not None:
+                return {"status": "awaiting_input", "model": model, "pending_input": open_pause}
             if self.fail_run or run.get("fail"):
                 return {"status": "failed", "error": "agent crashed", "model": model}
             if run["polls"] > self.complete_after_polls:
@@ -223,6 +259,18 @@ class FakeHarness:
                 return completed
             return {"status": "running", "model": model}
 
+        @app.post("/evalkit/v1/runs/{run_id}/answer")
+        async def answer_run(run_id: str, request: Request):
+            run = self._get(run_id)
+            if self.answer_status != 200:
+                raise HTTPException(status_code=self.answer_status, detail="answer refused")
+            body = await request.json()
+            self.received_answers.setdefault(run_id, []).append(body)
+            open_pause = self._open_pause(run)
+            if open_pause is not None and open_pause["id"] == body["id"]:
+                run["answered"] = run.get("answered", 0) + 1
+            return {}
+
         @app.post("/evalkit/v1/runs/{run_id}/stop")
         async def stop_run(run_id: str):
             run = self._get(run_id)
@@ -230,6 +278,16 @@ class FakeHarness:
             run["polls_after_stop"] = 0
             self.stop_calls.append(run_id)
             return {"status": "cancelled"}
+
+        @app.post("/evalkit/v1/runs/{run_id}/cleanup")
+        async def clean_up_run(run_id: str):
+            self._get(run_id)
+            self.cleanup_calls.append(run_id)
+            if len(self.cleanup_calls) <= self.busy_cleanups:
+                raise HTTPException(status_code=409, detail="a run is still going")
+            if self.cleanup_status != 200:
+                raise HTTPException(status_code=self.cleanup_status, detail="cleanup refused")
+            return {}
 
         @app.get("/evalkit/v1/runs/{run_id}/trajectory")
         async def trajectory(run_id: str):
@@ -262,6 +320,14 @@ class FakeHarness:
             return Response(content=self.workspace_files[path])
 
         return app
+
+    def _open_pause(self, run: dict) -> dict | None:
+        if not self.pauses:
+            return None
+        asked = self.pause_unasked or run["payload"].get("user_input")
+        if not asked or run.get("turn", 1) != self.pause_on_turn:
+            return None
+        return next(iter(self.pauses[run.get("answered", 0) :]), None)
 
     def _start_turn(self, run_id: str, payload: dict) -> dict:
         conversation = payload["conversation"]

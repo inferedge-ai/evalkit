@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import IO
 
@@ -16,11 +16,14 @@ from evalkit.contracts.harness import (
     Capabilities,
     ConversationMessage,
     FileRef,
+    InputAnswer,
+    PendingInput,
     RunConversation,
     RunCreated,
     RunMetadata,
 )
 from evalkit.contracts.harness import RunStatus as HarnessStatus
+from evalkit.core.conversation.players import PlayerFailed
 from evalkit.core.conversation.trajectory_merge import (
     TurnMark,
     TurnTrajectory,
@@ -29,11 +32,18 @@ from evalkit.core.conversation.trajectory_merge import (
     from_messages,
     merge_turns,
 )
-from evalkit.core.conversation.transport import TurnReply, TurnRequest, reply_text
-from evalkit.core.harness import HarnessClient, RunTimeout
+from evalkit.core.conversation.transport import (
+    Exchange,
+    Message,
+    TurnReply,
+    TurnRequest,
+    reply_text,
+)
+from evalkit.core.harness import AnswerRefused, HarnessClient, RunTimeout
 
 LOGGER = logging.getLogger(__name__)
 
+AnswerPause = Callable[[PendingInput, Sequence[Message]], Awaitable[InputAnswer]]
 TrajectoryFetch = tuple[Trajectory | None, TrajectoryStatus | None, str | None]
 
 
@@ -49,6 +59,7 @@ class HarnessTransport:
         model: str | None,
         metadata: RunMetadata,
         conversation_timeout_s: float | None,
+        answer: AnswerPause | None = None,
     ) -> None:
         self._client = client
         self._caps = caps
@@ -57,6 +68,7 @@ class HarnessTransport:
         self._file_refs = file_refs
         self._model = model
         self._metadata = metadata
+        self._answer = answer if caps.accepts.user_input else None
         self._deadline: float | None = None
         self._timeout_error = ""
         if conversation_timeout_s is not None:
@@ -91,7 +103,9 @@ class HarnessTransport:
             return self._failed(error, clock, run_id=created.run_id)
         self.session_id = created.session_id
         self.run_ids.append(created.run_id)
-        reply = await self._poll(created.run_id, request.turn, clock)
+        exchanges: list[Exchange] = []
+        reply = await self._poll(created.run_id, request, clock, exchanges)
+        reply = reply.model_copy(update={"exchanges": tuple(exchanges)})
         user, answer = request.messages[-1].content, reply_text(reply.answer, reply.output)
         self._turns.append(
             TurnTrajectory(
@@ -137,6 +151,7 @@ class HarnessTransport:
             self._model,
             self._metadata.model_copy(update={"turn": request.turn}),
             conversation,
+            user_input=self._answer is not None,
         )
 
     def _violation(self, turn: int, created: RunCreated) -> str | None:
@@ -154,14 +169,27 @@ class HarnessTransport:
             )
         return None
 
-    async def _poll(self, run_id: str, turn: int, clock: float) -> TurnReply:
+    async def _poll(
+        self, run_id: str, request: TurnRequest, clock: float, exchanges: list[Exchange]
+    ) -> TurnReply:
+        turn, answer_pause = request.turn, self._answer
+
+        async def answer(pending: PendingInput) -> InputAnswer:
+            assert answer_pause is not None
+            in_run = [m for exchange in exchanges for m in exchange.messages()]
+            found = await answer_pause(pending, (*request.messages, *in_run))
+            exchanges.append(Exchange(pending=pending, answer=found))
+            return found
+
         run_timeout = self._client.agent.settings.run_timeout_seconds
         left = run_timeout if self._deadline is None else self._deadline - time.monotonic()
         bound_by_conversation = left < run_timeout
         self.last_status = None
         try:
             status = await self._client.poll_until_terminal(
-                run_id, timeout_seconds=max(min(left, run_timeout), 0)
+                run_id,
+                timeout_seconds=max(min(left, run_timeout), 0),
+                answer=answer if answer_pause is not None else None,
             )
         except RunTimeout as exc:
             self.last_status = exc.last_status
@@ -169,7 +197,15 @@ class HarnessTransport:
             run_error = f"run timed out after {run_timeout}s"
             error = self._timeout_error if bound_by_conversation else run_error
             return self._failed(error, clock, status=RunStatus.TIMEOUT, run_id=run_id)
+        except PlayerFailed as exc:
+            return await self._invalid(run_id, f"simulated user failed: {exc}", clock)
+        except AnswerRefused as exc:
+            reason = f"the agent did not take the simulated user's answer: {exc}"
+            return await self._invalid(run_id, reason, clock)
         except ValidationError as exc:
+            if answer_pause is not None:
+                # The run may be waiting for an answer to the question evalkit could not read.
+                await self._stop(run_id)
             error = f"harness protocol violation: {exc.errors()[0]['msg']}"
             return self._failed(error, clock, run_id=run_id)
         except httpx2.HTTPError as exc:
@@ -191,6 +227,16 @@ class HarnessTransport:
             status=RunStatus(status.status),
             model=status.model,
             ended=status.conversation_ended,
+            run_id=run_id,
+            session_id=self.session_id,
+            wall_ms=_elapsed_ms(clock),
+        )
+
+    async def _invalid(self, run_id: str, reason: str, clock: float) -> TurnReply:
+        await self._stop(run_id)
+        return TurnReply(
+            status=RunStatus.CANCELLED,
+            invalid_reason=reason,
             run_id=run_id,
             session_id=self.session_id,
             wall_ms=_elapsed_ms(clock),

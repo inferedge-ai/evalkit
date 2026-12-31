@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime
 
 import httpx2
@@ -7,15 +8,24 @@ from evalkit.contracts.atif import TrajectoryValidationError
 from evalkit.contracts.harness import (
     ConversationMessage,
     FileRef,
+    InputAnswer,
+    PendingInput,
+    QuestionAnswer,
     RunConversation,
     RunListParams,
     RunMetadata,
 )
 from evalkit.contracts.settings import AgentSettings
-from evalkit.core.harness import KEEPALIVE_EXPIRY_SECONDS, HarnessClient, RunTimeout
+from evalkit.core.harness import (
+    KEEPALIVE_EXPIRY_SECONDS,
+    MAX_PAUSES,
+    AnswerRefused,
+    HarnessClient,
+    RunTimeout,
+)
 from evalkit.core.paths import UnsafePathError
 from tests.fake_agents import fake_agent
-from tests.fake_harness import FakeHarness
+from tests.fake_harness import FakeHarness, pause
 
 
 def make_client(fake: FakeHarness, **cfg_overrides) -> HarnessClient:
@@ -364,3 +374,168 @@ async def test_start_run_accepts_a_numeric_run_id():
     agent = fake_agent(settings=AgentSettings(poll_interval_seconds=0))
     client = HarnessClient(agent, "k", transport=httpx2.MockTransport(numeric))
     assert await client.start_run({"question": "hi"}) == "42"
+
+
+class PicksFirst:
+    def __init__(self, delay: float = 0) -> None:
+        self.asked: list[str] = []
+        self.delay = delay
+
+    async def __call__(self, pending: PendingInput) -> InputAnswer:
+        self.asked.append(pending.id)
+        await asyncio.sleep(self.delay)
+        return InputAnswer(
+            id=pending.id,
+            answers=[
+                QuestionAnswer(question_id=q.id, selected=[q.options[0].label])
+                for q in pending.questions
+            ],
+        )
+
+
+class LostAnswer(httpx2.AsyncBaseTransport):
+    """Loses the first POST of an answer, before or after the agent got it."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport, *, delivered: bool) -> None:
+        self.inner = inner
+        self.delivered = delivered
+        self.lost = 0
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if not request.url.path.endswith("/answer") or self.lost:
+            return await self.inner.handle_async_request(request)
+        self.lost += 1
+        if self.delivered:
+            await self.inner.handle_async_request(request)
+        raise httpx2.ReadError("", request=request)
+
+
+async def start_pausing(client: HarnessClient) -> str:
+    created = await client.create_run({"question": "hi"}, user_input=True)
+    return created.run_id
+
+
+async def test_create_run_sends_user_input_only_when_set():
+    fake = FakeHarness()
+    client = make_client(fake)
+    asked = await start_pausing(client)
+    plain = await client.start_run({"question": "hi"})
+    assert fake.received_payloads[asked] == {"input": {"question": "hi"}, "user_input": True}
+    assert fake.received_payloads[plain] == {"input": {"question": "hi"}}
+
+
+async def test_two_pauses_are_answered_inside_one_run():
+    fake = FakeHarness(answer="done", pauses=[pause("p1", "EU", "US"), pause("p2", "Yes", "No")])
+    client = make_client(fake)
+    run_id = await start_pausing(client)
+    answer = PicksFirst()
+    status = await client.poll_until_terminal(run_id, answer=answer)
+    assert (status.status, status.answer) == ("completed", "done")
+    assert answer.asked == ["p1", "p2"]
+    assert fake.received_answers[run_id] == [
+        {"id": "p1", "answers": [{"question_id": "q1", "selected": ["EU"]}]},
+        {"id": "p2", "answers": [{"question_id": "q1", "selected": ["Yes"]}]},
+    ]
+    assert list(fake.runs) == [run_id]
+
+
+@pytest.mark.parametrize("delivered", [False, True])
+async def test_a_lost_answer_is_sent_again_without_asking_again(delivered):
+    fake = FakeHarness(pauses=[pause("p1", "EU")])
+    http = LostAnswer(httpx2.ASGITransport(app=fake.app), delivered=delivered)
+    agent = fake_agent(settings=AgentSettings(poll_interval_seconds=0, run_timeout_seconds=5))
+    client = HarnessClient(agent, "client-key", transport=http)
+    run_id = await start_pausing(client)
+    answer = PicksFirst()
+    status = await client.poll_until_terminal(run_id, answer=answer)
+    assert status.status == "completed"
+    assert http.lost == 1
+    assert answer.asked == ["p1"]
+    assert len(fake.received_answers[run_id]) == 1
+
+
+async def test_an_agent_that_pauses_too_often_fails_and_is_stopped():
+    fake = FakeHarness(pauses=[pause(f"p{n}", "EU") for n in range(MAX_PAUSES + 1)])
+    client = make_client(fake, run_timeout_seconds=5)
+    run_id = await start_pausing(client)
+    answer = PicksFirst()
+    status = await client.poll_until_terminal(run_id, answer=answer)
+    assert status.status == "failed"
+    assert status.error == f"the agent asked its user more than {MAX_PAUSES} times in one run"
+    assert len(answer.asked) == MAX_PAUSES
+    assert fake.stop_calls == [run_id]
+
+
+async def test_the_most_pauses_allowed_still_complete():
+    fake = FakeHarness(pauses=[pause(f"p{n}", "EU") for n in range(MAX_PAUSES)])
+    client = make_client(fake, run_timeout_seconds=5)
+    run_id = await start_pausing(client)
+    assert (await client.poll_until_terminal(run_id, answer=PicksFirst())).status == "completed"
+
+
+async def test_the_deadline_cuts_off_an_answer_still_being_written():
+    fake = FakeHarness(pauses=[pause("p1", "EU")])
+    client = make_client(fake)
+    run_id = await start_pausing(client)
+    with pytest.raises(RunTimeout) as exc_info:
+        await client.poll_until_terminal(run_id, timeout_seconds=0.2, answer=PicksFirst(delay=60))
+    assert exc_info.value.last_status.status == "cancelled"
+    assert fake.stop_calls == [run_id]
+    assert fake.received_answers == {}
+
+
+async def test_a_timeout_inside_the_answer_is_not_the_runs_timeout():
+    async def times_out(pending: PendingInput) -> InputAnswer:
+        raise TimeoutError("the model took too long")
+
+    client = make_client(FakeHarness(pauses=[pause("p1", "EU")]))
+    run_id = await start_pausing(client)
+    with pytest.raises(TimeoutError, match="the model took too long"):
+        await client.poll_until_terminal(run_id, answer=times_out)
+
+
+async def test_a_pause_nobody_can_answer_fails_and_is_stopped():
+    fake = FakeHarness(pauses=[pause("p1", "EU")], pause_unasked=True)
+    client = make_client(fake)
+    run_id = await client.start_run({"question": "hi"})
+    status = await client.poll_until_terminal(run_id)
+    assert status.status == "failed"
+    assert status.error == (
+        "the agent asked its user a question, but this run was not started with user_input, "
+        "so nobody can answer"
+    )
+    assert fake.stop_calls == [run_id]
+
+
+async def test_an_agent_that_refuses_the_answer_raises_its_own_error():
+    fake = FakeHarness(pauses=[pause("p1", "EU")], answer_status=500)
+    client = make_client(fake)
+    run_id = await start_pausing(client)
+    with pytest.raises(AnswerRefused, match=r"harness returned 500 for POST .*/answer"):
+        await client.poll_until_terminal(run_id, answer=PicksFirst())
+
+
+async def test_cleanup_names_the_run():
+    fake = FakeHarness()
+    client = make_client(fake)
+    run_id = await client.start_run({"question": "hi"})
+    await client.cleanup(run_id)
+    assert fake.cleanup_calls == [run_id]
+
+
+async def test_cleanup_waits_for_a_run_that_is_still_stopping():
+    fake = FakeHarness(busy_cleanups=2)
+    client = make_client(fake)
+    run_id = await client.start_run({"question": "hi"})
+    await client.cleanup(run_id)
+    assert fake.cleanup_calls == [run_id] * 3
+
+
+@pytest.mark.parametrize(("status", "grace"), [(500, 5), (409, 0)])
+async def test_a_refused_cleanup_raises(status, grace):
+    fake = FakeHarness(cleanup_status=status)
+    client = make_client(fake, stop_grace_seconds=grace)
+    run_id = await client.start_run({"question": "hi"})
+    with pytest.raises(httpx2.HTTPStatusError, match="cleanup refused"):
+        await client.cleanup(run_id)
+    assert fake.cleanup_calls == [run_id]

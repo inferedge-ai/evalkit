@@ -48,7 +48,7 @@ sequenceDiagram
   participant S as evalkit server
   participant H as Agent harness
   loop each case × repetition (bounded by max_concurrent_runs)
-    S->>H: start run (case input, fixtures, model) → poll status → fetch trajectory (ATIF) + files
+    S->>H: start run (case input, fixtures, model) → poll status (answer a paused run) → fetch trajectory (ATIF) + files
     S->>S: store run, trajectory, artifacts
   end
   S->>S: status evaluating → run evaluators (built-in, judge, remote) → status completed
@@ -99,6 +99,8 @@ sequenceDiagram
   - The UI shows the run count on the Start button: "Start N runs" = cases × repetitions.
 - **Fixture cases** are skipped when the harness accepts neither files nor file URLs. The CLI prints "skipped N case(s) with fixture files; the agent accepts neither files nor file urls: …". The response lists them in `dropped_cases`.
 - **Conversation cases** run only when the harness declares `accepts.conversation` and `provides.trajectory` and serves its own trajectories (no `trace_source`, no OTel export). Otherwise the CLI prints "skipped N conversation case(s); this agent cannot hold a conversation: …" and the response lists them in `dropped_conversation_cases`. Golden conversation cases run only in SDK runs: the CLI prints "skipped N golden conversation case(s); golden cases run only in SDK runs: …" and the response lists them in `dropped_golden_conversation_cases`.
+- **Questions during a run:** when the harness declares `accepts.user_input`, the simulated user of a `simulated` or `hybrid` case answers what the agent asks in the middle of a run, and the same run carries on. The answers are in the run's `conversation.pauses`. A run that pauses more than 10 times, or in a case nobody can answer in, is stopped and fails.
+- **Cleanup:** when the harness declares `accepts.cleanup`, the runner sends `POST /runs/{id}/cleanup` once each run and its files are stored, whatever the run's status, and before scoring. The run holds its concurrency slot until then, so the next run in that slot starts after the cleanup. While the harness answers 409 (a run of the session is still going) the call is repeated for up to the agent's `stop_grace_seconds`. A failed cleanup is a warning in the runner's log; the run's status and scores stay as they are.
 - **`--model`** is passed only if the harness accepts a model override. Otherwise the run uses the harness default and the server logs a warning. The model the harness reports is recorded when none was given.
 - **Judge:** CLI `--judge-provider`, `--judge-model`, `--judge-effort` or the UI's "Judge provider" picker override the default judge. The judge is recorded on the experiment by provider name, and Re-evaluate reuses it.
 - **Where scores ran:** every score of a server run records `scored_on: server`.
