@@ -187,6 +187,15 @@ async def test_a_submit_beside_another_call_ends_the_loop(llm):
     assert OPENED == [1]
 
 
+async def test_verdicts_sent_beside_a_read_are_checked_as_if_it_had_not_happened(llm):
+    both = reply(("open_turn", {"index": 1}), (SUBMIT_TOOL, {"score": 0.25}))
+    route = llm.post(URL).mock(side_effect=[both, reply((SUBMIT_TOOL, {"score": 0.75}))])
+    verdict, _ = await judge(check=lambda _: None if OPENED else "open turn 1 first")
+    assert verdict.score == 0.75
+    assert tool_messages(bodies(route)[1])[0] == "turn 1 body"
+    assert "open turn 1 first" in tool_messages(bodies(route)[1])[1]
+
+
 async def test_an_invalid_submit_beside_another_call_answers_both(llm):
     route = llm.post(URL).mock(
         side_effect=[

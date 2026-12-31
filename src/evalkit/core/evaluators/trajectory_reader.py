@@ -4,8 +4,11 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 from typing import Any
 
+from evalkit.contracts.atif import Step
+from evalkit.core.conversation.trajectory_merge import parse_stamp
 from evalkit.core.trajectory import message_text
 from evalkit.core.turn_view import (
     MAIN,
@@ -17,6 +20,7 @@ from evalkit.core.turn_view import (
 )
 
 RESULT_CAP_CHARS = 20_000
+SYSTEM_CAP_CHARS = 2_000
 PAGE_CHARS = 50_000
 PREVIEW_CHARS = 300
 SNIPPET_CHARS = 200
@@ -38,8 +42,40 @@ def kept(steps: Iterable[PlacedStep], *, include_subagents: bool) -> list[Placed
     return [s for s in steps if include_subagents or s.agent == MAIN]
 
 
+def _args(args: Any, cap: int | None) -> Any:
+    if cap is None or len(text := json.dumps(args, ensure_ascii=False)) <= cap:
+        return args
+    return cut(text, cap)
+
+
+def _first_stamp(steps: Iterable[PlacedStep]) -> datetime | None:
+    stamps = (parse_stamp(placed.step.timestamp) for placed in steps)
+    return min((stamp for stamp in stamps if stamp is not None), default=None)
+
+
+def clock_start(view: TurnView) -> datetime | None:
+    """From the steps alone: the runner's clock may differ from the agent's."""
+    return _first_stamp([*(s for turn in view.turns for s in turn.steps), *view.unassigned_steps])
+
+
+def _at(moment: datetime | None, start: datetime | None) -> dict[str, Any]:
+    if moment is None or start is None:
+        return {}
+    return {"at": round((moment - start).total_seconds(), 1)}
+
+
+def _step_at(step: Step, start: datetime | None) -> dict[str, Any]:
+    return _at(parse_stamp(step.timestamp), start)
+
+
 def step_lines(
-    turn: int | None, placed: PlacedStep, *, message: bool, result_cap: int | None = None
+    turn: int | None,
+    placed: PlacedStep,
+    *,
+    message: bool,
+    result_cap: int | None = None,
+    args_cap: int | None = None,
+    start: datetime | None = None,
 ) -> list[dict[str, Any]]:
     label = f"{placed.agent}:{placed.step.step_id}"
     lines: list[dict[str, Any]] = []
@@ -48,35 +84,91 @@ def step_lines(
         lines.append({"turn": turn, "step": label, "source": placed.step.source, "message": text})
     if placed.step.reasoning_content:
         lines.append({"turn": turn, "step": label, "reasoning": placed.step.reasoning_content})
+    at = _step_at(placed.step, start)
     for call in tool_call_views([placed]):
-        line: dict[str, Any] = {"turn": turn, "step": label, "tool": call.name, "args": call.args}
+        args = _args(call.args, args_cap)
+        line: dict[str, Any] = {"turn": turn, "step": label, "tool": call.name, "args": args}
         line["result"] = None if call.result_text is None else cut(call.result_text, result_cap)
         if call.is_error:
             line["error"] = True
         lines.append(line)
-    return lines
+    return [{**line, **at} for line in lines]
 
 
 def turn_lines(
-    turn: Turn, *, include_subagents: bool, result_cap: int | None = None
+    turn: Turn,
+    *,
+    include_subagents: bool,
+    result_cap: int | None = None,
+    args_cap: int | None = None,
+    start: datetime | None = None,
+    system_cap: int | None = None,
 ) -> list[dict[str, Any]]:
-    lines: list[dict[str, Any]] = [user_line(turn)]
+    """`start` adds when each line happened; `system_cap` lists what the system told the agent on
+    the way, cut to that length."""
+    main = [placed for placed in turn.steps if placed.agent == MAIN]
+    lines: list[dict[str, Any]] = [{**user_line(turn), **_at(_first_stamp(main), start)}]
     if not turn.steps_recorded:
         lines.append({"turn": turn.index, "note": STEPS_MISSING})
+    told = [] if system_cap is None else told_by_system(turn)
     for placed in kept(turn.steps, include_subagents=include_subagents):
-        lines += step_lines(turn.index, placed, message=placed.agent != MAIN, result_cap=result_cap)
-    lines += [{"turn": turn.index, "role": "assistant", "content": t} for t in turn.shown]
-    return lines
+        if system_cap is not None and any(placed is one for one in told):
+            lines.append(_system_line(turn.index, placed, system_cap, start))
+        lines += step_lines(
+            turn.index,
+            placed,
+            message=placed.agent != MAIN,
+            result_cap=result_cap,
+            args_cap=args_cap,
+            start=start,
+        )
+    return lines + _shown_lines(turn, start)
+
+
+def told_by_system(turn: Turn) -> list[PlacedStep]:
+    """The system messages the agent got during the turn, which is how a subagent's result reaches
+    it. One that opens the turn is the agent's own prompt, unless a tool's answer opened it."""
+    main = [placed for placed in turn.steps if placed.agent == MAIN]
+    own = (i for i, placed in enumerate(main) if placed.step.source != "system")
+    first = next(own, len(main)) if turn.asked_by is None else 0
+    return [
+        placed
+        for placed in main[first:]
+        if placed.step.source == "system" and message_text(placed.step.message).strip()
+    ]
+
+
+def _system_line(turn: int, placed: PlacedStep, cap: int, start: datetime | None) -> dict[str, Any]:
+    text = cut(message_text(placed.step.message), cap)
+    label = {"turn": turn, "step": f"{MAIN}:{placed.step.step_id}", "source": "system"}
+    return {**label, "message": text, **_step_at(placed.step, start)}
+
+
+def _shown_lines(turn: Turn, start: datetime | None) -> list[dict[str, Any]]:
+    lines = [{"turn": turn.index, "role": "assistant", "content": text} for text in turn.shown]
+    if start is None or len(turn.shown_by) != len(lines):
+        return lines
+    return [
+        {**line, "step": f"{MAIN}:{step.step_id}", **_step_at(step, start)}
+        for line, step in zip(lines, turn.shown_by, strict=True)
+    ]
 
 
 def unplaced_lines(
-    view: TurnView, *, include_subagents: bool, result_cap: int | None = None
+    view: TurnView,
+    *,
+    include_subagents: bool,
+    result_cap: int | None = None,
+    args_cap: int | None = None,
+    start: datetime | None = None,
 ) -> list[dict[str, Any]]:
     steps = kept(view.unassigned_steps, include_subagents=include_subagents)
     return [
         line
         for placed in steps
-        for line in step_lines(None, placed, message=True, result_cap=result_cap)
+        for line in step_lines(
+            None, placed, message=True, result_cap=result_cap, args_cap=args_cap, start=start
+        )
     ]
 
 
@@ -94,10 +186,10 @@ def list_turns(view: TurnView, *, include_subagents: bool, page: int = 1) -> str
         lines.append(
             {
                 "turn": turn.index,
-                "user": cut(turn.user, PREVIEW_CHARS),
+                "user": turn.user,
                 "steps": len(steps),
                 "tools": _tool_counts(steps),
-                "shown": cut("\n".join(turn.shown), PREVIEW_CHARS),
+                "shown": "\n".join(turn.shown),
             }
         )
     unplaced = kept(view.unassigned_steps, include_subagents=include_subagents)
@@ -120,16 +212,27 @@ def open_history(view: TurnView, *, page: int = 1) -> str:
     return _page(lines, page)
 
 
-def open_turn(view: TurnView, index: int, *, include_subagents: bool, page: int = 1) -> str:
+def open_turn(
+    view: TurnView,
+    index: int,
+    *,
+    include_subagents: bool,
+    page: int = 1,
+    start: datetime | None = None,
+    system_cap: int | None = None,
+) -> str:
     if index == UNPLACED_TURN:
         if not view.unassigned_steps:
             return "every step was placed in a turn"
-        lines = unplaced_lines(view, include_subagents=include_subagents)
+        lines = unplaced_lines(view, include_subagents=include_subagents, start=start)
         return _page(lines, page) if lines else _SUBAGENTS_ONLY
     found = next((turn for turn in view.turns if turn.index == index), None)
     if found is None:
         return f"turn {index} does not exist: the turns are 1 to {len(view.turns)}"
-    return _page(turn_lines(found, include_subagents=include_subagents), page)
+    lines = turn_lines(
+        found, include_subagents=include_subagents, start=start, system_cap=system_cap
+    )
+    return _page(lines, page)
 
 
 def search_results(view: TurnView, text: str, *, include_subagents: bool) -> str:
@@ -165,7 +268,7 @@ def _hit(
         "turn": turn,
         "step": f"{placed.agent}:{placed.step.step_id}",
         "tool": tool,
-        "at": match.start(),
+        "offset": match.start(),
         "snippet": result[start : match.end() + SNIPPET_CHARS],
     }
 

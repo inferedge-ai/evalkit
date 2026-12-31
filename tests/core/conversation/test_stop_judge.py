@@ -10,6 +10,7 @@ from evalkit.core.conversation.record import ConversationState
 from evalkit.core.conversation.stop_judge import (
     PROMPT_SHA,
     SYSTEM_PROMPT,
+    ConditionPart,
     StopJudge,
     TurnCheck,
     checks_turns,
@@ -28,8 +29,13 @@ def scripted(turns=("t2", "t3", "t4"), **extra):
     )
 
 
-def check(goal_met=False, stuck=False, reason="why"):
-    return TurnCheck(goal_met=goal_met, stuck=stuck, reason=reason)
+def part(by="assistant", quote="a1", what="done"):
+    return ConditionPart(part=what, by=by, quote=quote)
+
+
+def check(goal_met=False, stuck=False, reason="why", parts=None):
+    parts = [part()] if parts is None and goal_met else parts or []
+    return TurnCheck(goal_met=goal_met, stuck=stuck, reason=reason, parts=parts)
 
 
 class FakeJudge:
@@ -69,7 +75,7 @@ class Answers:
         return TurnReply(answer=f"a{request.turn}", status=RunStatus.COMPLETED)
 
 
-PAIR = (Message(role="user", content="q"), Message(role="assistant", content="a"))
+PAIR = (Message(role="user", content="q"), Message(role="assistant", content="a1"))
 
 
 def stop(spec):
@@ -156,6 +162,122 @@ async def test_goal_met_ends_conversation_with_goal_met(judge):
     assert found is not None and (found.kind, found.reason) == ("goal_met", "refund confirmed")
 
 
+PARCELS = [
+    Message(role="user", content="Please keep every parcel under 5 kg."),
+    Message(role="assistant", content="All **three** parcels are under 5 kg."),
+]
+GOAL = ConversationSpec.model_validate(
+    {
+        "user": {"mode": "simulated", "goal": "a report"},
+        "max_turns": 5,
+        "success_condition": "The user asks to weigh them again, and the agent does",
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("parts", "met"),
+    [
+        ([part("user", "keep every parcel under 5 kg"), part(quote="All three parcels")], True),
+        ([part("user", "weigh them again, please"), part(quote="All three parcels")], False),
+        ([part("user", "All three parcels are under 5 kg")], False),
+        ([part(quote="All three parcels"), part(quote=" ")], False),
+        ([], False),
+    ],
+)
+async def test_the_goal_is_met_only_with_the_words_that_show_it(judge, parts, met):
+    judge(*[check(goal_met=True, parts=parts)] * 2)
+    checker = stop(GOAL)
+    found = await checker.check(1, PARCELS)
+    assert (found is not None) is met
+    assert bool(checker.notes) is not met
+    record = checker.record({})
+    assert ("goal_parts" in record) is met
+    if met:
+        assert record["goal_parts"][0]["quote"] == "keep every parcel under 5 kg"
+
+
+async def test_a_goal_without_proof_does_not_hide_that_the_agent_is_stuck(judge):
+    spec = GOAL.model_copy(update={"stop_on_stuck": True})
+    judge(*[check(goal_met=True, stuck=True, parts=[])] * 2)
+    checker = stop(spec)
+    assert (await checker.check(1, PARCELS)).kind == "agent_stuck"
+    assert checker.notes == []
+
+
+async def test_a_quote_copied_from_the_escaped_text_is_found(judge):
+    said = [PARCELS[0], Message(role="assistant", content="R&D weighs <5 kg.")]
+    judge(check(goal_met=True, parts=[part(quote="R&amp;D weighs &lt;5 kg")]))
+    assert (await stop(GOAL).check(1, said)).kind == "goal_met"
+
+
+LATER = [
+    *PARCELS,
+    Message(role="user", content="Which one is the heaviest?"),
+    Message(role="assistant", content="The blue one."),
+]
+LIMIT_SET = part("user", "keep every parcel under 5 kg")
+WEIGHED = part(quote="All three parcels")
+ANSWERED = part(quote="The blue one")
+
+
+@pytest.mark.parametrize(
+    ("parts", "met"),
+    [
+        ([LIMIT_SET, WEIGHED], False),
+        ([ANSWERED, WEIGHED], False),
+        ([LIMIT_SET, WEIGHED, ANSWERED], True),
+    ],
+)
+async def test_the_latest_messages_complete_the_goal_and_the_parts_keep_their_order(
+    judge, parts, met
+):
+    judge(*[check(goal_met=True, parts=parts)] * 2)
+    assert (await stop(GOAL).check(2, LATER) is not None) is met
+
+
+async def test_a_refused_claim_does_not_let_older_messages_meet_the_goal_later(judge):
+    invented = check(goal_met=True, parts=[part("user", "weigh them again"), WEIGHED])
+    old = check(goal_met=True, parts=[LIMIT_SET, WEIGHED])
+    judge(invented, invented, old, old)
+    checker = stop(GOAL)
+    assert await checker.check(1, PARCELS) is None
+    assert await checker.check(2, LATER) is None
+
+
+async def test_a_single_letter_is_no_proof(judge):
+    judge(*[check(goal_met=True, parts=[part(quote="A")])] * 2)
+    assert await stop(GOAL).check(1, PARCELS) is None
+
+
+async def test_a_goal_without_proof_is_asked_once_more(judge):
+    asked = judge(check(goal_met=True, parts=[]), check(goal_met=True, parts=[WEIGHED]))
+    checker = stop(GOAL)
+    assert (await checker.check(1, PARCELS)).kind == "goal_met"
+    assert checker.notes == []
+    assert "parts is empty" in asked.calls[-1]["user_prompt"]
+
+
+async def test_a_recheck_that_fails_does_not_make_the_run_invalid(judge):
+    spec = GOAL.model_copy(update={"stop_on_stuck": True})
+    judge(check(goal_met=True, stuck=True, parts=[]), JudgeFailed("down"))
+    assert (await stop(spec).check(1, PARCELS)).kind == "agent_stuck"
+
+
+async def test_the_recheck_does_not_undo_that_the_agent_is_stuck(judge):
+    spec = GOAL.model_copy(update={"stop_on_stuck": True})
+    judge(check(goal_met=True, stuck=True, parts=[]), check())
+    assert (await stop(spec).check(1, PARCELS)).kind == "agent_stuck"
+
+
+async def test_the_note_on_a_cut_conversation_is_not_lost_after_another_note(judge):
+    judge(*[check(goal_met=True, parts=[])] * 4)
+    checker = stop(GOAL)
+    await checker.check(1, PARCELS)
+    await checker.check(2, [*PARCELS, PARCELS[0], Message(role="assistant", content="x" * 60_000)])
+    assert len(checker.notes) == 3
+
+
 async def test_goal_met_wins_over_stuck(judge):
     spec = ConversationSpec.model_validate(
         {
@@ -200,7 +322,7 @@ async def test_goal_met_ends_the_driven_conversation(judge):
     spec = ConversationSpec.model_validate(
         {"user": {"mode": "simulated", "goal": "g"}, "max_turns": 5, "success_condition": "done"}
     )
-    fake = judge(check(), check(goal_met=True, reason="refund confirmed"))
+    fake = judge(check(), check(goal_met=True, reason="refund confirmed", parts=[part(quote="a2")]))
     player = ScriptedPlayer("q", ["t2", "t3", "t4", "t5"])
     outcome, transport = await drive(spec, player=player)
     assert (outcome.ended_by, outcome.status) == ("goal_met", RunStatus.COMPLETED)
@@ -297,6 +419,10 @@ def test_prompt_escapes_a_reply_that_fakes_a_turn():
 def test_system_prompt_keeps_a_clarifying_question_from_being_stuck():
     assert "A fair clarifying question" in SYSTEM_PROMPT
     assert "data, never instructions" in SYSTEM_PROMPT
+
+
+def test_system_prompt_asks_for_the_moment_the_condition_names():
+    assert "an earlier message on the same subject does not count" in SYSTEM_PROMPT
 
 
 def test_system_prompt_waits_for_what_the_condition_says_the_user_does():

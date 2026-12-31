@@ -334,6 +334,7 @@ class AggregateRows(BaseModel):
     invalid_runs: dict[str, int] = Field(default_factory=dict)
     flagged_runs: dict[str, int] = Field(default_factory=dict)
     ungrounded_runs: dict[str, int] = Field(default_factory=dict)
+    partly_checked_runs: dict[str, int] = Field(default_factory=dict)
     selected_cases: int = 0
     sources: dict[str, str]
     run_outcomes: list[RunOutcome] = Field(default_factory=list)

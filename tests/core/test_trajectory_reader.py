@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -178,7 +179,7 @@ def test_long_results_are_cut_with_a_marker():
 def test_search_finds_every_match_ignoring_case_with_its_step():
     lines = parse(reader.search_results(turn_view(), "REVENUE", include_subagents=False))
     assert lines[0] == {"search": "REVENUE", "hits": 3, "shown": 3}
-    assert [(h["turn"], h["step"], h["at"]) for h in lines[1:]] == [
+    assert [(h["turn"], h["step"], h["offset"]) for h in lines[1:]] == [
         (1, "main:2", 0),
         (1, "main:3", 0),
         (1, "main:3", 15),
@@ -204,7 +205,7 @@ def test_search_cuts_snippets_around_the_match():
     )
     hit = parse(reader.search_results(view, "needle", include_subagents=False))[1]
     assert hit["snippet"] == "a" * reader.SNIPPET_CHARS + "needle" + "b" * reader.SNIPPET_CHARS
-    assert hit["at"] == 1000
+    assert hit["offset"] == 1000
 
 
 def test_search_caps_the_hits_and_says_so(monkeypatch):
@@ -232,7 +233,7 @@ def test_search_skips_calls_without_a_result():
 
 def test_search_snippet_stops_at_the_start_of_the_result():
     hit = parse(reader.search_results(turn_view(), "3,522", include_subagents=False))[1]
-    assert hit["at"] == 8
+    assert hit["offset"] == 8
     assert hit["snippet"] == "Revenue 3,522,776,000 in FY2024"
 
 
@@ -300,3 +301,28 @@ def test_a_turn_opened_by_a_tool_answer_names_the_tool():
     assert reader.turn_lines(turn, include_subagents=False) == [
         {"turn": 2, "role": "user", "content": "Tuesday", "via": "ask_person"}
     ]
+
+
+def test_a_system_message_after_a_form_answer_is_not_taken_for_the_opening_prompt():
+    told = Step.model_validate({"step_id": 9, "source": "system", "message": "it was refused"})
+    turn = Turn(1, "yes", ("ok",), (), (PlacedStep("main", told),))
+    answered = replace(turn, asked_by="ask_person")
+    assert reader.told_by_system(turn) == []
+    [line] = [
+        line
+        for line in reader.turn_lines(answered, include_subagents=False, system_cap=5)
+        if line.get("source") == "system"
+    ]
+    assert line["message"].startswith("it wa [cut")
+
+
+def test_list_turns_gives_the_words_of_a_turn_in_full():
+    long = "x" * (reader.PREVIEW_CHARS + 50) + " it is not live yet"
+    view = turn_view()
+    first = replace(view.turns[0], user=long, shown=(long, "done"))
+    lines = parse(
+        reader.list_turns(replace(view, turns=(first, *view.turns[1:])), include_subagents=False)
+    )
+    listed = next(line for line in lines if line.get("turn") == 1)
+    assert listed["user"] == long
+    assert listed["shown"] == f"{long}\ndone"

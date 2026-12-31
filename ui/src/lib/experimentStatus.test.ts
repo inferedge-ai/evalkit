@@ -127,6 +127,9 @@ describe("progress", () => {
     expect(erroredNote({ ...base, ungrounded_runs: 2 })).toBe(
       "2 conversations gave a figure or link that what the agent was given contradicts or never mentions; see claim_grounding. Their scores are kept.",
     );
+    expect(erroredNote({ ...base, partly_checked_runs: 1 })).toBe(
+      "1 conversation had figures or links that were not all checked: claim_grounding covers the checked part only, and its explanation lists the rest.",
+    );
     expect(erroredNote({ ...base, not_tested_runs: 1 })).toBe(
       "1 conversation not tested: what the case tests never came up, so they neither passed nor failed.",
     );

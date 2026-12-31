@@ -61,6 +61,7 @@ class Turn:
     wall_ms: int | None = None
     asked_by: str | None = None
     steps_recorded: bool = True
+    shown_by: tuple[Step, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,7 @@ def _from_record(
                 index=i + 1,
                 user=user,
                 shown=_shown(main),
+                shown_by=_showing(main),
                 tool_calls=tool_call_views(steps),
                 steps=tuple(steps),
                 started_at=starts[i],
@@ -176,6 +178,7 @@ def _from_trajectory(trajectory: Trajectory) -> TurnView:
                 index=i + 1,
                 user=message_text(group[0].message),
                 shown=_shown(group),
+                shown_by=_showing(group),
                 tool_calls=tool_call_views(steps),
                 steps=tuple(steps),
                 started_at=starts[i],
@@ -316,8 +319,12 @@ def _normal(text: str) -> str:
     return " ".join(text.split())
 
 
+def _showing(steps: Sequence[Step]) -> tuple[Step, ...]:
+    return tuple(step for step in steps if _agent_text(step))
+
+
 def _shown(steps: Sequence[Step]) -> tuple[str, ...]:
-    return tuple(text for step in steps if (text := _agent_text(step)))
+    return tuple(_agent_text(step) for step in _showing(steps))
 
 
 def tool_call_views(steps: Sequence[PlacedStep]) -> tuple[ToolCallView, ...]:
@@ -349,6 +356,7 @@ class _Part:
     asked_at: datetime | None = None
     main: list[Step] = field(default_factory=list)
     shown: list[str] = field(default_factory=list)
+    shown_by: list[Step] = field(default_factory=list)
 
 
 def _split_turn(turn: Turn, tools: UserFacingTools) -> list[Turn]:
@@ -367,6 +375,7 @@ def _split_turn(turn: Turn, tools: UserFacingTools) -> list[Turn]:
             index=turn.index,
             user=part.user,
             shown=tuple(part.shown),
+            shown_by=tuple(part.shown_by),
             tool_calls=tool_call_views(steps := _part_steps(part, others, owners, i)),
             steps=steps,
             started_at=starts[i],
@@ -383,6 +392,7 @@ def _walk(step: Step, part: _Part, tools: UserFacingTools) -> list[_Part]:
     said = _agent_text(step)
     if said:
         part.shown.append(said)
+        part.shown_by.append(step)
     results = _results(step)
     added: list[_Part] = []
     for call in step.tool_calls or []:
@@ -391,6 +401,7 @@ def _walk(step: Step, part: _Part, tools: UserFacingTools) -> list[_Part]:
         text = _arguments_text(call.arguments)
         if text.strip() and _normal(text) != _normal(said):
             part.shown.append(text)
+            part.shown_by.append(step)
         found = results.get(call.tool_call_id)
         answer = result_text(found) if found is not None else ""
         if call.function_name in tools.user_input and answer.strip() and not _failed(found):
