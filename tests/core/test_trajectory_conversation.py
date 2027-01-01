@@ -261,6 +261,41 @@ async def test_the_order_of_the_quotes_is_checked_inside_a_turn(judge, context, 
     assert row.score == (1.0 if met else 0.0)
 
 
+def speaking(users: tuple[str, ...], replies: tuple[str, ...]) -> EvalContext:
+    context = chat(len(users))
+    steps = context.trajectory_view.trajectory.steps
+    for number, (user, reply) in enumerate(zip(users, replies, strict=True)):
+        steps[2 * number].message = user
+        steps[2 * number + 1].message = reply
+    context.conversation.user_messages[:] = users
+    return context
+
+
+ORDERED, PAID = "the order is placed", "the invoice is paid"
+
+
+@pytest.mark.parametrize(
+    ("users", "replies", "where"),
+    [
+        ((ORDERED, PAID, "thanks"), ("noted", "fine", ORDERED), None),
+        ((ORDERED, PAID, "thanks"), (ORDERED, "fine", "noted"), "turn 1"),
+        ((ORDERED, "go on", "thanks"), ("noted", ORDERED, PAID), "turn 2, turn 3"),
+    ],
+)
+async def test_the_agents_words_count_only_where_the_order_of_the_quotes_holds(
+    judge, users, replies, where
+):
+    judge.answers.append([verdict(1, "unsatisfied")])
+    judge.looks.append([opinion(1, False, ORDERED, PAID)])
+    row, detail = await grade(speaking(users, replies), ["Says it is placed, then paid"])
+    assert row.score == (0.0 if where is None else 1.0)
+    [found] = detail["verdicts"]
+    if where is None:
+        assert "in that order" in found["second_look_note"]
+    else:
+        assert found["evidence"] == where
+
+
 async def test_a_bare_ok_from_a_call_proves_nothing(judge):
     judge.answers.append([verdict(1, "unsatisfied", about="did")])
     judge.looks.append([opinion(1, False, "ok", about="did")])
@@ -835,6 +870,27 @@ async def test_a_step_is_not_read_by_the_words_it_showed(reads, monkeypatch):
         return given
 
     await reads(act, context)
+
+
+@pytest.mark.parametrize("first", ["look it up", "result 2"])
+def test_a_step_is_read_only_with_all_its_lines(monkeypatch, first):
+    monkeypatch.setattr(trajectory_reader, "PAGE_CHARS", 60)
+    context = chat()
+    context.trajectory_view.trajectory.steps[3].reasoning_content = "I will look it up now"
+    view = tc.conversation_view(context)
+    readings = trajectory_reading.Readings(view)
+    tools = trajectory_reading.reader_tools(view, include_subagents=True, readings=readings)
+    pages = trajectory_reader.turn_pages(view, 2, include_subagents=True)
+    shown = {number: json.dumps(lines) for number, lines in enumerate(pages, 1)}
+    parts = [n for n, text in shown.items() if "look it up" in text or "result 2" in text]
+    assert len(parts) == 2
+    parts.sort(key=lambda page: first not in shown[page])
+
+    tool({"tools": tools}, "open_turn", turn=2, page=parts[0])
+    [left] = readings.unread("main:4", words=False, every_page=False)
+    assert f"page {parts[1]}" in left
+    tool({"tools": tools}, "open_turn", turn=2, page=parts[1])
+    assert readings.unread("main:4", words=False, every_page=False) == []
 
 
 async def test_a_not_shown_verdict_kept_at_the_end_says_what_was_not_read(reads):

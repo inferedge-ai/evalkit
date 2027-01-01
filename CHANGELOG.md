@@ -9,7 +9,9 @@
   Verdicts sent in the same reply as a read are checked without it. When the judge
   runs out of steps or tokens, its last valid verdicts count, and `not_read` in the
   explanation names the turns they rest on that it did not read; before, the run got
-  an error.
+  an error. `open_turn` and `open_history` show a message, reasoning or arguments too
+  long for one page in parts, to the end; before, they were cut at 20,000 characters.
+  A step whose lines are on two pages counts as read once the judge has read both.
 - **Evaluators:** `claim_grounding` checks more turns of a long conversation.
   Long arguments the agent sent in earlier turns are cut in the first read, and
   earlier results are cut shorter when that reaches more turns.
@@ -25,8 +27,8 @@
   turn keeps the claims that were already settled.
 - **Evaluators:** In a conversation, `trajectory_rubrics` asks the judge again about
   the unmet rubrics that ask for something once. A rubric becomes met only when the
-  judge now says so and evalkit finds its quotes, in that order, in what the agent
-  told the user, or, for an action, in calls that succeeded. For an `expect` entry
+  judge now says so and evalkit finds its quotes, in that order, with at least one in
+  what the agent told the user, or, for an action, in calls that succeeded. For an `expect` entry
   the quotes must come from that reply. Rules that hold every time, and rubrics that
   ask for an action and for telling the user about it, get no second look. The
   verdict says what came of it (`second_look`: `held`,
@@ -40,7 +42,7 @@
   judged by what the agent knew when it wrote it.
 - **Conversations:** The stop judge ends a conversation as `goal_met` only when it
   quotes, for each part of `success_condition`, the message that shows it, and
-  evalkit finds those words in the conversation, in that order and at least one of
+  evalkit finds those words in the conversation, in that order and with the last of
   them in the latest turn. It asks once more when they are not there; after that the
   conversation goes on, and `notes` in its record says why. The quotes are in the
   stop judge's record (`goal_parts`).

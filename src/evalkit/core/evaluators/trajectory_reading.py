@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -10,12 +11,14 @@ from evalkit.core.evaluators.trajectory_reader import (
     MAX_HITS,
     RESULT_CAP_CHARS,
     UNPLACED_TURN,
+    Page,
     clock_start,
     kept,
     list_turns,
     open_history,
-    open_turn,
+    page_text,
     search_results,
+    turn_pages,
 )
 from evalkit.core.judge import SUBMIT_TOOL, JudgeTool
 from evalkit.core.turn_view import TurnView
@@ -53,6 +56,9 @@ with "turn": null.
                 {RESULT_CAP_CHARS} characters is cut there and ends with
                 "[cut at {RESULT_CAP_CHARS} characters]". A long turn comes in
                 pages; each page starts with a line giving "page" and "pages".
+                A line too long for one page comes as several, "part" 1 to
+                "parts": each holds the next piece of its long texts, and its
+                short fields again. One step can continue on the next page.
   search        finds text in the tool results, case ignored, including the
                 part of a result past the cut. Each hit names the turn, the
                 step and the tool, "offset" (where the text starts in the full
@@ -112,16 +118,17 @@ class Readings:
                 self._listed.add(line["turn"])
         return answer
 
-    def opened(self, turn: int, answer: str) -> str:
-        lines = _json_lines(answer)
-        if lines:
-            self._pages.setdefault(turn, set()).add(lines[0]["page"])
-            self._page_count[turn] = lines[0]["pages"]
-            # a line with a role is words, which name the step that wrote them but not its calls
-            self._steps.update(
-                line["step"] for line in lines if "step" in line and "role" not in line
-            )
-        return answer
+    def opened(self, turn: int, page: int, pages: Sequence[Page]) -> None:
+        if not 1 <= page <= len(pages):
+            return
+        read = self._pages.setdefault(turn, set())
+        read.add(page)
+        self._page_count[turn] = len(pages)
+        shown: set[str] = set()
+        left: set[str] = set()
+        for number, lines in enumerate(pages, 1):
+            (shown if number in read else left).update(_steps_on(lines))
+        self._steps |= shown - left
 
     def found(self, answer: str) -> str:
         self._steps.update(line["step"] for line in _json_lines(answer) if "step" in line)
@@ -173,6 +180,11 @@ class Readings:
         return f"open_turn {turn} {pages}" if pages and every_page else None
 
 
+def _steps_on(lines: Page) -> set[str]:
+    # a line with a role is words, which name the step that wrote them but not its calls
+    return {line["step"] for line in lines if "step" in line and "role" not in line}
+
+
 def _left(count: int, read: set[int]) -> str:
     return ", ".join(f"page {page}" for page in range(1, count + 1) if page not in read)
 
@@ -198,15 +210,17 @@ def reader_tools(
         return open_history(view, page=args.page)
 
     def open_page(args: OpenArgs) -> str:
-        answer = open_turn(
+        pages = turn_pages(
             view,
             args.turn,
             include_subagents=include_subagents,
-            page=args.page,
             start=clock_start(view),
             system_cap=RESULT_CAP_CHARS,
         )
-        return seen.opened(args.turn, answer)
+        if isinstance(pages, str):
+            return pages
+        seen.opened(args.turn, args.page, pages)
+        return page_text(pages, args.page)
 
     def search(args: SearchArgs) -> str:
         return seen.found(search_results(view, args.text, include_subagents=include_subagents))

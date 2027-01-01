@@ -621,9 +621,9 @@ def _places_shown(
             f"it read the rubric as {named[second.about]} and the first judge as"
             f" {named[item.about]}"
         )
-    reached: list[Said] = []
-    shown: list[str] = []
-    for quote in second.quotes:
+    # each place the last quote can be at, with the places that show the rubric on the way there
+    reached: list[tuple[Said, list[str]]] = []
+    for number, quote in enumerate(second.quotes):
         places = [
             place
             for place in _found(quote, said)
@@ -638,14 +638,18 @@ def _places_shown(
         if not places:
             where = "" if item.reply_turns is None else " in that reply"
             return [], f"the quote {quote!r} is not in {_SOURCES[item.about]}{where}"
-        if reached:
-            places = [p for p in places if any(_not_before(p, before) for before in reached)]
-        if not places:
+        following = []
+        for place in places:
+            ways = [shown for before, shown in reached if _not_before(place, before)]
+            if ways or number == 0:
+                here = [place.where] if place.by == item.about else []
+                following.append((place, [*max(ways, key=len, default=[]), *here]))
+        if not following:
             return [], f"the quote {quote!r} is not known to come after the one listed ahead of it"
-        reached = places
-        shown += [place.where for place in places if place.by == item.about][:1]
+        reached = following
+    shown = max((shown for _, shown in reached), key=len, default=[])
     if not shown:
-        return [], f"no quote comes from {_SOURCES[item.about]}"
+        return [], f"in that order, no quote comes from {_SOURCES[item.about]}"
     return list(dict.fromkeys(shown)), None
 
 

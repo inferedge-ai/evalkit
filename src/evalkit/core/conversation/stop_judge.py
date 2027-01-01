@@ -161,7 +161,7 @@ def _places(part: ConditionPart, messages: Sequence[Message]) -> list[int]:
 def goal_problem(parts: Sequence[ConditionPart], messages: Sequence[Message]) -> str | None:
     if not parts:
         return "parts is empty"
-    reached, latest = 0, False
+    reached = latest = 0
     for part in parts:
         places = _places(part, messages)
         if not places:
@@ -169,9 +169,10 @@ def goal_problem(parts: Sequence[ConditionPart], messages: Sequence[Message]) ->
         after = [place for place in places if place >= reached]
         if not after:
             return f"the quote {part.quote!r} comes before the part listed ahead of it"
-        reached = after[0]
-        latest = latest or places[-1] >= len(messages) - 2
-    return None if latest else "no quote comes from <last_message> or <last_reply>"
+        reached, latest = after[0], after[-1]
+    if latest < len(messages) - 2:
+        return "the last part listed is not in <last_message> or <last_reply>"
+    return None
 
 
 class StopJudge:

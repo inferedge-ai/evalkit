@@ -236,6 +236,31 @@ async def test_the_latest_messages_complete_the_goal_and_the_parts_keep_their_or
     assert (await stop(GOAL).check(2, LATER) is not None) is met
 
 
+REPEATED = [
+    Message(role="user", content="Please refund order 12 now."),
+    Message(role="assistant", content="The refund for order 12 is confirmed."),
+    Message(role="user", content="I said: please refund order 12 now."),
+]
+REFUND_ASKED = part("user", "please refund order 12 now")
+REFUND_CONFIRMED = part(quote="refund for order 12 is confirmed")
+
+
+@pytest.mark.parametrize(
+    ("reply", "parts", "met"),
+    [
+        ("Which order do you mean?", [REFUND_ASKED, REFUND_CONFIRMED], False),
+        ("The refund for order 12 is confirmed.", [REFUND_ASKED, REFUND_CONFIRMED], True),
+        ("Which order do you mean?", [REFUND_CONFIRMED, REFUND_ASKED], True),
+    ],
+)
+async def test_a_repeated_request_is_not_met_by_the_answer_to_the_first_one(
+    judge, reply, parts, met
+):
+    judge(*[check(goal_met=True, parts=parts)] * 2)
+    messages = [*REPEATED, Message(role="assistant", content=reply)]
+    assert (await stop(GOAL).check(2, messages) is not None) is met
+
+
 async def test_a_refused_claim_does_not_let_older_messages_meet_the_goal_later(judge):
     invented = check(goal_met=True, parts=[part("user", "weigh them again"), WEIGHED])
     old = check(goal_met=True, parts=[LIMIT_SET, WEIGHED])

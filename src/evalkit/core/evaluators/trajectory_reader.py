@@ -23,11 +23,13 @@ RESULT_CAP_CHARS = 20_000
 SYSTEM_CAP_CHARS = 2_000
 PAGE_CHARS = 50_000
 PREVIEW_CHARS = 300
+LABEL_CHARS = 300
 SNIPPET_CHARS = 200
 MAX_HITS = 20
 MAX_QUERY_CHARS = 200
 UNPLACED_TURN = 0
 STEPS_MISSING = "the steps and tool calls of this turn were not recorded"
+Page = list[dict[str, Any]]
 _SUBAGENTS_ONLY = "the steps outside turns are all subagent steps, which this case leaves out"
 
 
@@ -202,37 +204,37 @@ def list_turns(view: TurnView, *, include_subagents: bool, page: int = 1) -> str
                 "tools": _tool_counts(unplaced),
             }
         )
-    return _page(lines, page)
+    return page_text(_pages([_cut_to_fit(line) for line in lines]), page)
 
 
 def open_history(view: TurnView, *, page: int = 1) -> str:
     if not view.history:
         return "there is no earlier conversation"
     lines = [{"history": True, "role": m.role, "content": m.content} for m in view.history]
-    return _page(lines, page)
+    return page_text(_pages(_in_parts(lines)), page)
 
 
-def open_turn(
+def turn_pages(
     view: TurnView,
     index: int,
     *,
     include_subagents: bool,
-    page: int = 1,
     start: datetime | None = None,
     system_cap: int | None = None,
-) -> str:
+) -> list[Page] | str:
+    """The pages of a turn, or a sentence that says why there are none."""
     if index == UNPLACED_TURN:
         if not view.unassigned_steps:
             return "every step was placed in a turn"
         lines = unplaced_lines(view, include_subagents=include_subagents, start=start)
-        return _page(lines, page) if lines else _SUBAGENTS_ONLY
+        return _pages(_in_parts(lines)) if lines else _SUBAGENTS_ONLY
     found = next((turn for turn in view.turns if turn.index == index), None)
     if found is None:
         return f"turn {index} does not exist: the turns are 1 to {len(view.turns)}"
     lines = turn_lines(
         found, include_subagents=include_subagents, start=start, system_cap=system_cap
     )
-    return _page(lines, page)
+    return _pages(_in_parts(lines))
 
 
 def search_results(view: TurnView, text: str, *, include_subagents: bool) -> str:
@@ -273,30 +275,61 @@ def _hit(
     }
 
 
-def _fit(line: dict[str, Any]) -> str:
-    text = json.dumps(line, ensure_ascii=False)
-    if len(text) <= PAGE_CHARS:
-        return text
-    fitted = {
-        key: cut(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+def _dumped(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _cut_to_fit(line: dict[str, Any]) -> dict[str, Any]:
+    if len(_dumped(line)) <= PAGE_CHARS:
+        return line
+    return {
+        key: cut(value if isinstance(value, str) else _dumped(value))
         if isinstance(value, str | dict | list)
         else value
         for key, value in line.items()
     }
-    return json.dumps(fitted, ensure_ascii=False)
 
 
-def _page(lines: Sequence[dict[str, Any]], page: int) -> str:
-    pages: list[list[str]] = [[]]
+def _in_parts(lines: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The lines, with one longer than a page as several that hold its text piece by piece."""
+    return [part for line in lines for part in _parts(line)]
+
+
+def _parts(line: dict[str, Any]) -> list[dict[str, Any]]:
+    if len(_dumped(line)) <= PAGE_CHARS:
+        return [line]
+    long = {
+        key: value if isinstance(value, str) else _dumped(value)
+        for key, value in line.items()
+        if isinstance(value, str | dict | list) and len(_dumped(value)) > LABEL_CHARS
+    }
+    pieces = [
+        {key: text[i : i + RESULT_CAP_CHARS]}
+        for key, text in long.items()
+        for i in range(0, len(text), RESULT_CAP_CHARS)
+    ]
+    if not pieces:
+        return [line]
+    label = {key: value for key, value in line.items() if key not in long}
+    return [
+        {**label, "part": i, "parts": len(pieces), **piece} for i, piece in enumerate(pieces, 1)
+    ]
+
+
+def _pages(lines: Iterable[dict[str, Any]]) -> list[Page]:
+    pages: list[Page] = [[]]
     size = 0
     for line in lines:
-        text = _fit(line)
-        if pages[-1] and size + len(text) > PAGE_CHARS:
+        length = len(_dumped(line))
+        if pages[-1] and size + length > PAGE_CHARS:
             pages.append([])
             size = 0
-        pages[-1].append(text)
-        size += len(text) + 1
+        pages[-1].append(line)
+        size += length + 1
+    return pages
+
+
+def page_text(pages: Sequence[Page], page: int) -> str:
     if not 1 <= page <= len(pages):
         return f"page {page} does not exist: there are {len(pages)} pages"
-    header = json.dumps({"page": page, "pages": len(pages)})
-    return "\n".join([header, *pages[page - 1]])
+    return "\n".join(map(_dumped, [{"page": page, "pages": len(pages)}, *pages[page - 1]]))
