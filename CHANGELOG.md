@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Packaging:** Updated `dompurify` from 3.4.17 to 3.5.2 in the web UI and
+  `filelock` from 4.2.4 to 4.3.0 in the Python environment to fix known
+  security issues.
+
 ## 0.13.0
 
 _Released 2026-12-24._ evalkit can evaluate multi-turn conversations: a case
