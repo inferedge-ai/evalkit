@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import secrets
 import threading
 import time
@@ -62,6 +63,18 @@ def expiry_from(tokens: dict[str, Any]) -> datetime:
     return datetime.now(UTC) + timedelta(seconds=int(tokens["expires_in"]))
 
 
+_credential_locks = threading.local()
+
+
+def _credential_lock(config_path: Path) -> FileLock:
+    # Reuse only the lock object. Every read still acquires the file lock.
+    key = (os.getpid(), config_path)
+    if getattr(_credential_locks, "key", None) != key:
+        _credential_locks.lock = FileLock(config_path.with_name(f"{config_path.name}.lock"))
+        _credential_locks.key = key
+    return _credential_locks.lock
+
+
 class StoredOidcLogin:
     def __init__(
         self,
@@ -82,7 +95,7 @@ class StoredOidcLogin:
             if not expires_within(login.expires_at, REFRESH_WINDOW_SECONDS):
                 return login.access_token
             config_path = self.path or connection.CONFIG_PATH
-            with FileLock(config_path.with_name(f"{config_path.name}.lock")):
+            with _credential_lock(config_path):
                 login = self.read_saved(config_path) or login
                 if expires_within(login.expires_at, REFRESH_WINDOW_SECONDS):
                     refreshed = self.refresh(login)
