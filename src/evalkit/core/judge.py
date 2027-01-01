@@ -335,17 +335,24 @@ def _answers[T: BaseModel](
     output_type: type[T],
     check: Callable[[T], str | None] | None,
 ) -> T | list[dict[str, Any]]:
-    answers: list[dict[str, Any]] = []
-    for call in calls:
-        if call.name == SUBMIT_TOOL:
-            result = _submitted(output_type, call.arguments, check)
-            if not isinstance(result, str):
-                return result
-            answer = result
-        else:
-            answer = _answer_call(tools, call.name, call.arguments)
-        answers = [*answers, {"role": "tool", "tool_call_id": call.id, "content": answer}]
-    return answers
+    # checked before the other calls run: the judge wrote its verdicts without their results
+    submitted = {
+        call.id: _submitted(output_type, call.arguments, check)
+        for call in calls
+        if call.name == SUBMIT_TOOL
+    }
+    answers = [
+        {
+            "role": "tool",
+            "tool_call_id": call.id,
+            "content": submitted[call.id]
+            if call.id in submitted
+            else _answer_call(tools, call.name, call.arguments),
+        }
+        for call in calls
+    ]
+    accepted = [result for result in submitted.values() if not isinstance(result, str)]
+    return accepted[0] if accepted else answers
 
 
 async def call_judge_with_tools[T: BaseModel](

@@ -122,6 +122,12 @@ def _cases_text(report: dict) -> str:
             f"{ungrounded} {noun} gave a figure or link that what the agent was given"
             " contradicts or never mentions (scores kept; see claim_grounding)"
         )
+    if partly_checked := report.get("partly_checked_runs", 0):
+        noun = "conversation" if partly_checked == 1 else "conversations"
+        parts.append(
+            f"{partly_checked} {noun} had figures or links that were not all checked"
+            " (claim_grounding covers the checked part only; its explanation lists the rest)"
+        )
     if untested := report.get("not_tested_runs", 0):
         noun = "conversation" if untested == 1 else "conversations"
         parts.append(

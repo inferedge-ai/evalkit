@@ -259,6 +259,14 @@ def test_summary_counts_conversations_with_an_ungrounded_claim():
     ) in summary_lines(report)
 
 
+def test_summary_counts_conversations_whose_claims_were_not_all_checked():
+    report = {**REPORT, "partly_checked_runs": 2, "cases": [_case("a", 1.0)]}
+    assert (
+        "cases: 1, 2 conversations had figures or links that were not all checked"
+        " (claim_grounding covers the checked part only; its explanation lists the rest)"
+    ) in summary_lines(report)
+
+
 def test_a_low_claim_grounding_does_not_make_a_case_failing():
     report = {**REPORT, "cases": [_case("a", 1.0, claim_grounding=0.0)]}
     assert not any(line.startswith("failing cases") for line in summary_lines(report))

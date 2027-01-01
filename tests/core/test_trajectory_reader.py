@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 
@@ -62,6 +63,11 @@ def turn_view(unassigned=(), history=()) -> TurnView:
     )
 
 
+def open_turn(view: TurnView, index: int, *, include_subagents: bool, page: int = 1) -> str:
+    pages = reader.turn_pages(view, index, include_subagents=include_subagents)
+    return pages if isinstance(pages, str) else reader.page_text(pages, page)
+
+
 def parse(text: str) -> list[dict]:
     return [json.loads(line) for line in text.splitlines()]
 
@@ -112,53 +118,51 @@ def test_list_turns_names_the_unplaced_steps_as_turn_zero():
 
 
 def test_open_turn_shows_the_full_steps_of_one_turn():
-    lines = parse(reader.open_turn(turn_view(), 1, include_subagents=False))
+    lines = parse(open_turn(turn_view(), 1, include_subagents=False))
     assert lines[1] == {"turn": 1, "role": "user", "content": "What was FY2024 revenue?"}
     assert lines[2]["step"] == "main:2"
     assert lines[2]["result"] == "Revenue 3,522,776,000 in FY2024"
     assert lines[-1] == {"turn": 1, "role": "assistant", "content": "It was $3.52B."}
-    assert '"helper:' not in reader.open_turn(turn_view(), 1, include_subagents=False)
+    assert '"helper:' not in open_turn(turn_view(), 1, include_subagents=False)
 
 
 def test_open_turn_marks_failed_calls():
-    lines = parse(reader.open_turn(turn_view(), 2, include_subagents=False))
+    lines = parse(open_turn(turn_view(), 2, include_subagents=False))
     assert lines[2]["error"] is True
 
 
 def test_open_turn_includes_subagents_when_asked():
-    text = reader.open_turn(turn_view(), 1, include_subagents=True)
+    text = open_turn(turn_view(), 1, include_subagents=True)
     assert '"helper:1"' in text
 
 
 def test_open_turn_refuses_a_turn_that_does_not_exist():
-    assert reader.open_turn(turn_view(), 7, include_subagents=False) == (
+    assert open_turn(turn_view(), 7, include_subagents=False) == (
         "turn 7 does not exist: the turns are 1 to 2"
     )
 
 
 def test_open_turn_zero_shows_the_unplaced_steps():
     view = turn_view(unassigned=(PlacedStep("main", tool_step(9, "fetch", "late")),))
-    lines = parse(reader.open_turn(view, 0, include_subagents=False))
+    lines = parse(open_turn(view, 0, include_subagents=False))
     assert lines[1]["turn"] is None
     assert lines[1]["result"] == "late"
-    assert reader.open_turn(turn_view(), 0, include_subagents=False) == (
-        "every step was placed in a turn"
-    )
+    assert open_turn(turn_view(), 0, include_subagents=False) == ("every step was placed in a turn")
 
 
 def test_open_turn_pages_a_turn_over_the_page_size(monkeypatch):
     monkeypatch.setattr(reader, "PAGE_CHARS", 150)
-    first = parse(reader.open_turn(turn_view(), 1, include_subagents=False))
+    first = parse(open_turn(turn_view(), 1, include_subagents=False))
     assert first[0]["page"] == 1
     pages = first[0]["pages"]
     assert pages > 1
     shown = [
         line
         for page in range(1, pages + 1)
-        for line in parse(reader.open_turn(turn_view(), 1, include_subagents=False, page=page))[1:]
+        for line in parse(open_turn(turn_view(), 1, include_subagents=False, page=page))[1:]
     ]
     assert shown == reader.turn_lines(turn_view().turns[0], include_subagents=False)
-    assert reader.open_turn(turn_view(), 1, include_subagents=False, page=pages + 1) == (
+    assert open_turn(turn_view(), 1, include_subagents=False, page=pages + 1) == (
         f"page {pages + 1} does not exist: there are {pages} pages"
     )
 
@@ -171,14 +175,14 @@ def test_long_results_are_cut_with_a_marker():
         alignment="stored",
         unassigned_steps=(),
     )
-    lines = parse(reader.open_turn(view, 1, include_subagents=False))
+    lines = parse(open_turn(view, 1, include_subagents=False))
     assert lines[2]["result"].endswith(f"[cut at {reader.RESULT_CAP_CHARS} characters]")
 
 
 def test_search_finds_every_match_ignoring_case_with_its_step():
     lines = parse(reader.search_results(turn_view(), "REVENUE", include_subagents=False))
     assert lines[0] == {"search": "REVENUE", "hits": 3, "shown": 3}
-    assert [(h["turn"], h["step"], h["at"]) for h in lines[1:]] == [
+    assert [(h["turn"], h["step"], h["offset"]) for h in lines[1:]] == [
         (1, "main:2", 0),
         (1, "main:3", 0),
         (1, "main:3", 15),
@@ -204,7 +208,7 @@ def test_search_cuts_snippets_around_the_match():
     )
     hit = parse(reader.search_results(view, "needle", include_subagents=False))[1]
     assert hit["snippet"] == "a" * reader.SNIPPET_CHARS + "needle" + "b" * reader.SNIPPET_CHARS
-    assert hit["at"] == 1000
+    assert hit["offset"] == 1000
 
 
 def test_search_caps_the_hits_and_says_so(monkeypatch):
@@ -232,7 +236,7 @@ def test_search_skips_calls_without_a_result():
 
 def test_search_snippet_stops_at_the_start_of_the_result():
     hit = parse(reader.search_results(turn_view(), "3,522", include_subagents=False))[1]
-    assert hit["at"] == 8
+    assert hit["offset"] == 8
     assert hit["snippet"] == "Revenue 3,522,776,000 in FY2024"
 
 
@@ -240,12 +244,12 @@ def test_search_snippet_stops_at_the_start_of_the_result():
 def test_a_page_out_of_range_is_refused_in_words(page):
     answer = f"page {page} does not exist: there are 1 pages"
     assert reader.list_turns(turn_view(), include_subagents=False, page=page) == answer
-    assert reader.open_turn(turn_view(), 1, include_subagents=False, page=page) == answer
+    assert open_turn(turn_view(), 1, include_subagents=False, page=page) == answer
 
 
 @pytest.mark.parametrize("index", [-3, 10**9])
 def test_any_turn_number_gets_an_answer(index):
-    assert reader.open_turn(turn_view(), index, include_subagents=False).startswith(
+    assert open_turn(turn_view(), index, include_subagents=False).startswith(
         f"turn {index} does not exist"
     )
 
@@ -255,24 +259,64 @@ def test_an_empty_view_lists_one_empty_page():
     assert parse(reader.list_turns(view, include_subagents=False)) == [{"page": 1, "pages": 1}]
 
 
-def test_a_line_over_the_page_size_stays_valid_json_with_its_fields_cut(monkeypatch):
-    monkeypatch.setattr(reader, "PAGE_CHARS", 500)
-    monkeypatch.setattr(reader, "RESULT_CAP_CHARS", 100)
-    long = "w" * 2000
-    view = TurnView(
-        turns=(Turn(1, long, (long,), (), ()),),
-        history=(),
+def long_view(long: str, step: Step | None = None, history=()) -> TurnView:
+    steps = () if step is None else (PlacedStep("main", step),)
+    return TurnView(
+        turns=(Turn(1, long, (long,), (), steps),),
+        history=history,
         alignment="stored",
         unassigned_steps=(),
     )
-    lines = parse(reader.open_turn(view, 1, include_subagents=False, page=1))
-    assert lines[1]["content"] == "w" * 100 + " [cut at 100 characters]"
+
+
+def every_page(read) -> list[list[dict]]:
+    pages = parse(read(page=1))[0]["pages"]
+    return [parse(read(page=page))[1:] for page in range(1, pages + 1)]
+
+
+def test_a_line_over_the_page_size_is_cut_in_the_list_of_turns(monkeypatch):
+    monkeypatch.setattr(reader, "PAGE_CHARS", 500)
+    monkeypatch.setattr(reader, "RESULT_CAP_CHARS", 100)
+    lines = parse(reader.list_turns(long_view("w" * 2000), include_subagents=False))
+    assert lines[1]["user"] == "w" * 100 + " [cut at 100 characters]"
+
+
+def test_a_message_over_the_page_size_is_read_whole_in_parts(monkeypatch):
+    monkeypatch.setattr(reader, "PAGE_CHARS", 500)
+    monkeypatch.setattr(reader, "RESULT_CAP_CHARS", 100)
+    long = " ".join(str(number) for number in range(600))
+    view = long_view(long, history=(Message(role="user", content=long),))
+
+    pages = every_page(lambda page: open_turn(view, 1, include_subagents=False, page=page))
+    lines = [line for page in pages for line in page]
+    for role in ("user", "assistant"):
+        parts = [line for line in lines if line["role"] == role]
+        assert "".join(line["content"] for line in parts) == long
+        assert [line["part"] for line in parts] == list(range(1, len(parts) + 1))
+        assert {line["parts"] for line in parts} == {len(parts)}
+    assert max(len(json.dumps(page)) for page in pages) < 700
+
+    earlier = every_page(lambda page: reader.open_history(view, page=page))
+    assert "".join(line["content"] for page in earlier for line in page) == long
+
+
+def test_long_arguments_are_read_whole_beside_their_result(monkeypatch):
+    monkeypatch.setattr(reader, "PAGE_CHARS", 900)
+    monkeypatch.setattr(reader, "RESULT_CAP_CHARS", 400)
+    step = tool_step(1, "save", "r" * 350)
+    step.tool_calls[0].arguments = {"text": "é" * 1500}
+    view = long_view("q", step)
+    pages = every_page(lambda page: open_turn(view, 1, include_subagents=False, page=page))
+    lines = [line for page in pages for line in page if "tool" in line]
+    assert json.loads("".join(line.get("args", "") for line in lines)) == {"text": "é" * 1500}
+    assert [line["result"] for line in lines if "result" in line] == ["r" * 350]
+    assert {(line["step"], line["tool"]) for line in lines} == {("main:1", "save")}
 
 
 def test_open_turn_zero_says_when_only_subagent_steps_are_outside_turns():
     view = turn_view(unassigned=(PlacedStep("helper", tool_step(9, "lookup", "late")),))
-    assert reader.open_turn(view, 0, include_subagents=False) == reader._SUBAGENTS_ONLY
-    assert '"helper:9"' in reader.open_turn(view, 0, include_subagents=True)
+    assert open_turn(view, 0, include_subagents=False) == reader._SUBAGENTS_ONLY
+    assert '"helper:9"' in open_turn(view, 0, include_subagents=True)
 
 
 @pytest.mark.parametrize(
@@ -300,3 +344,28 @@ def test_a_turn_opened_by_a_tool_answer_names_the_tool():
     assert reader.turn_lines(turn, include_subagents=False) == [
         {"turn": 2, "role": "user", "content": "Tuesday", "via": "ask_person"}
     ]
+
+
+def test_a_system_message_after_a_form_answer_is_not_taken_for_the_opening_prompt():
+    told = Step.model_validate({"step_id": 9, "source": "system", "message": "it was refused"})
+    turn = Turn(1, "yes", ("ok",), (), (PlacedStep("main", told),))
+    answered = replace(turn, asked_by="ask_person")
+    assert reader.told_by_system(turn) == []
+    [line] = [
+        line
+        for line in reader.turn_lines(answered, include_subagents=False, system_cap=5)
+        if line.get("source") == "system"
+    ]
+    assert line["message"].startswith("it wa [cut")
+
+
+def test_list_turns_gives_the_words_of_a_turn_in_full():
+    long = "x" * (reader.PREVIEW_CHARS + 50) + " it is not live yet"
+    view = turn_view()
+    first = replace(view.turns[0], user=long, shown=(long, "done"))
+    lines = parse(
+        reader.list_turns(replace(view, turns=(first, *view.turns[1:])), include_subagents=False)
+    )
+    listed = next(line for line in lines if line.get("turn") == 1)
+    assert listed["user"] == long
+    assert listed["shown"] == f"{long}\ndone"

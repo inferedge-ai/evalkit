@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from evalkit.core.evaluators.base import EvalContext
-from evalkit.core.turn_view import TurnView
+from evalkit.core.turn_view import Turn, TurnView
 
 FAILED_SCORE_CAP = 0.79
 NOT_EXERCISED = "not_exercised"
@@ -36,24 +38,42 @@ def conversation_view(ctx: EvalContext) -> TurnView:
     return view
 
 
-def _reply_turns(ctx: EvalContext, number: int) -> str:
-    turns = conversation_view(ctx).turns
+def _reply_turns(turns: Sequence[Turn], number: int) -> range:
     starts = [turn.index for turn in turns if turn.asked_by is None]
-    if number > len(starts) or len(starts) == len(turns):
-        return ""
-    first = starts[number - 1]
+    if number > len(starts):
+        return range(0)
     last = starts[number] - 1 if number < len(starts) else turns[-1].index
+    return range(starts[number - 1], last + 1)
+
+
+def _turns_text(found: range) -> str:
+    if not found:
+        return ""
+    first, last = found[0], found[-1]
     return f" (turn {first})" if first == last else f" (turns {first} to {last})"
 
 
-def asked_in_case(ctx: EvalContext) -> list[tuple[str, str]]:
+@dataclass(frozen=True)
+class CaseRubric:
+    field: str
+    text: str
+    reply_turns: frozenset[int] | None = None
+
+
+def asked_in_case(ctx: EvalContext) -> list[CaseRubric]:
     spec: dict[str, Any] = ctx.require_case().conversation or {}
-    asked: list[tuple[str, str]] = []
+    asked: list[CaseRubric] = []
     if condition := spec.get("success_condition"):
         asked.append(
-            ("success_condition", f"By the end of the conversation this holds: {condition}")
+            CaseRubric(
+                "success_condition", f"By the end of the conversation this holds: {condition}"
+            )
         )
+    turns = conversation_view(ctx).turns
+    split = any(turn.asked_by is not None for turn in turns)
     for number, text in sorted((int(n), t) for n, t in (spec.get("expect") or {}).items()):
-        reply = f"The assistant's reply to user message {number}{_reply_turns(ctx, number)}"
-        asked.append(("expect", f"{reply} does this: {text}"))
+        found = _reply_turns(turns, number)
+        where = _turns_text(found) if split else ""
+        reply = f"The assistant's reply to user message {number}{where}"
+        asked.append(CaseRubric("expect", f"{reply} does this: {text}", frozenset(found)))
     return asked

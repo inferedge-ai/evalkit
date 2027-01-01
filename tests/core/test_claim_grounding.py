@@ -441,12 +441,254 @@ async def test_a_claim_there_was_no_room_to_confirm_is_not_flagged(judge, monkey
     assert (row.label, detail["contradicted"], len(judge.prompts)) == ("incomplete", 0, 2)
 
 
+async def test_long_arguments_of_earlier_turns_are_cut_only_in_the_first_read(judge):
+    script = {"script": "a" * 9_000 + "END"}
+    turns = [("q", script, TURNS[0][2], TURNS[0][3]), (*TURNS[1][:3], "On 9 April.")]
+    judge.firsts[2] = [[claim("9 April", "contradicted", (2, "2027-03-09"))]]
+    judge.fulls.append([again(1, "contradicted", (2, "2027-03-09"))])
+    judge.looks.append([stands(1)])
+    row, _ = await grade(chat(turns))
+    assert row.label == "flag"
+    [first] = [p for p in judge.prompts if "lines of turn\n1," in p]
+    [second] = [p for p in judge.prompts if "lines of turn\n2," in p]
+    [look] = [p for p in judge.prompts if "OBJECTIONS" in p]
+    [full] = full_reads(judge.prompts)
+    assert "END" in first and "END" in look and "END" in full
+    assert "END" not in second and '"total_eur' in second.replace("\\", "")
+    assert "[cut at 2000 characters]" in second
+
+
+def lines_of(prompt: str) -> int:
+    return next(n for n in range(1, 99) if f"lines of turn\n{n}," in prompt)
+
+
+async def test_earlier_results_are_cut_shorter_before_a_turn_is_left_out(judge, monkeypatch):
+    long = '{"total_eur": 612.4}' + "x" * 1_900
+    turns = [(*TURNS[0][:2], long, TURNS[0][3]), *[TURNS[1]] * 5]
+    judge.firsts.update({1: [[TOTAL]], 2: [[]]})
+    await grade(chat(turns))
+    whole = sum(map(len, judge.prompts))
+    judge.prompts.clear()
+    monkeypatch.setattr(cg, "FIRST_READS_CHARS", whole - 100)
+    _, detail = await grade(chat(turns))
+    assert detail["turns_not_checked"] == []
+    assert sorted(map(lines_of, judge.prompts)) == [1, 2, 3, 4, 5, 6]
+    assert "[cut at 1000 characters]" in max(judge.prompts, key=len)
+
+
+async def test_a_claim_unsettled_by_a_shorter_cut_is_read_again_in_full(judge, monkeypatch):
+    long = "x" * 1_500 + '{"total_eur": 612.4}'
+    turns = [(*TURNS[0][:2], long, "Done."), (*TURNS[1][:3], "It was €612.40.")]
+    judge.firsts.update({1: [[]], 2: [[]]})
+    await grade(chat(turns))
+    sizes = sum(map(len, judge.prompts))
+    monkeypatch.setattr(cg, "FIRST_READS_CHARS", sizes - 100)
+    judge.firsts[2] = [[claim("€612.40", "unsupported")]]
+    judge.fulls.append([again(1, "grounded", (1, '"total_eur": 612.4'))])
+    row, detail = await grade(chat(turns))
+    assert (row.label, detail["grounded"], detail["unsupported"]) == ("pass", 1, 0)
+
+
+async def test_a_claim_judged_from_cut_results_too_long_to_read_in_full_is_undecided(
+    judge, monkeypatch
+):
+    long = "x" * 9_000
+    turns = [(*TURNS[0][:2], long, "Done."), (*TURNS[1][:3], "It was €612.40.")]
+    judge.firsts[1], judge.firsts[2] = [[]], [[claim("€612.40", "unsupported")]]
+    monkeypatch.setattr(cg, "PROMPT_BUDGET_CHARS", cg.RETRY_RESERVE_CHARS + 11_000)
+    row, detail = await grade(chat(turns))
+    assert (row.label, detail["unsupported"], detail["not_checked"]) == ("incomplete", 0, 1)
+
+
+@pytest.mark.parametrize("fits", [True, False])
+@pytest.mark.parametrize("verdict", ["unsupported", "contradicted"])
+async def test_a_result_longer_than_the_usual_cut_never_faults_a_claim(
+    judge, monkeypatch, verdict, fits
+):
+    draft = '{"draft_eur": 600}'
+    turns = [("q", {}, draft + "x" * 40_000 + '{"total_eur": 612.4}', "It is €612.40.")]
+    judge.firsts[1] = [[claim("€612.40", verdict, (1, "draft_eur"))]]
+    judge.fulls.append([again(1, "grounded" if fits else verdict, (1, "eur"))])
+    if not fits:
+        monkeypatch.setattr(cg, "PROMPT_BUDGET_CHARS", cg.RETRY_RESERVE_CHARS + 35_000)
+    row, detail = await grade(chat(turns))
+    assert "[cut at 20000 characters]" in judge.prompts[0]
+    [full] = full_reads(judge.prompts)
+    assert ("total_eur" in full) is fits
+    assert (row.score, row.label) == ((1.0, "pass") if fits else (None, "incomplete"))
+    assert (detail["contradicted"], detail["unsupported"]) == (0, 0)
+
+
+def with_system(context: EvalContext, *texts: str) -> EvalContext:
+    document = context.trajectory_view.trajectory
+    steps = [step.model_dump(exclude_none=True) for step in document.steps]
+    added = [{"source": "system", "message": text} for text in texts]
+    listed = [{**step, "step_id": number} for number, step in enumerate([*steps[:2], *added], 1)]
+    return replace(
+        context,
+        trajectory_view=TrajectoryView(
+            validate_trajectory({"schema_version": "ATIF-v1.8", "steps": listed})
+        ),
+    )
+
+
+async def test_what_the_system_told_the_agent_counts_as_given(judge):
+    context = chat([("q", {}, "started", "It is €612.40.")])
+    judge.firsts[1] = [[claim("€612.40", "grounded", (1, "total 612.40 EUR"))]]
+    row, _ = await grade(with_system(context, "The helper finished: total 612.40 EUR"))
+    assert (row.score, row.label) == (1.0, "pass")
+    assert "The helper finished: total 612.40 EUR" in judge.prompts[0]
+    assert '"source": "system"' in judge.prompts[0].split("\nTRAJECTORY\n")[0]
+
+
+async def test_a_long_system_message_cut_in_the_first_read_is_read_in_full(judge):
+    context = chat([("q", {}, "started", "It is €612.40.")])
+    judge.firsts[1] = [[claim("€612.40", "unsupported")]]
+    judge.fulls.append([again(1, "grounded", (1, "total 612.40 EUR"))])
+    row, _ = await grade(with_system(context, "x" * 25_000 + "total 612.40 EUR"))
+    assert (row.score, row.label) == (1.0, "pass")
+    assert "total 612.40 EUR" in full_reads(judge.prompts)[0]
+
+
+ASKED_FOR = {"script": "a" * 9_000 + " for lane 7"}
+
+
+def full_reads(prompts: list[str]) -> list[str]:
+    return [prompt for prompt in prompts if "CLAIMS TO CHECK AGAIN" in prompt]
+
+
+@pytest.mark.parametrize("verdict", ["unsupported", "contradicted", "unchecked"])
+async def test_a_claim_judged_without_the_end_of_long_arguments_is_read_again(judge, verdict):
+    turns = [("q", ASKED_FOR, TURNS[0][2], "Done."), (*TURNS[1][:3], "It was €612.40.")]
+    judge.firsts[1] = [[]]
+    judge.firsts[2] = [[claim("€612.40", verdict, (1, "612.4"))]]
+    judge.fulls.append([again(1, "grounded", (1, '"total_eur": 612.4'))])
+    row, detail = await grade(chat(turns))
+    assert (row.score, row.label, detail["grounded"]) == (1.0, "pass", 1)
+    [full] = full_reads(judge.prompts)
+    assert "for lane 7" in full
+
+
+@pytest.mark.parametrize("verdict", ["grounded", "unsupported", "contradicted"])
+async def test_a_claim_is_not_faulted_while_arguments_are_still_cut(judge, monkeypatch, verdict):
+    turns = [("q", ASKED_FOR, TURNS[0][2], "Done."), (*TURNS[1][:3], "It was €612.40.")]
+    judge.firsts.update({1: [[]], 2: [[]]})
+    await grade(chat(turns))
+    second = max(len(p) for p in judge.prompts if "lines of turn\n2," in p)
+    judge.firsts[2] = [[claim("€612.40", "unsupported")]]
+    judge.fulls.append([again(1, verdict, (1, '"total_eur": 612.4'))])
+    monkeypatch.setattr(cg, "PROMPT_BUDGET_CHARS", cg.RETRY_RESERVE_CHARS + second + 100)
+    judge.prompts.clear()
+    row, detail = await grade(chat(turns))
+    assert len(full_reads(judge.prompts)) == 1
+    if verdict == "grounded":
+        assert (row.score, row.label) == (
+            1.0,
+            "incomplete" if detail["turns_not_checked"] else "pass",
+        )
+    else:
+        assert (row.score, row.label, detail["not_checked"]) == (None, "incomplete", 1)
+
+
+@pytest.mark.parametrize("fits", [True, False])
+async def test_a_result_cut_in_the_turn_itself_never_faults_a_claim(judge, monkeypatch, fits):
+    turns = [("q", {}, "x" * 9_000 + '{"total_eur": 612.4}', "It is €612.40.")]
+    judge.firsts[1] = [[]]
+    await grade(chat(turns))
+    [whole] = map(len, judge.prompts)
+    judge.prompts.clear()
+    room = whole - (1 if fits else 3_000)
+    monkeypatch.setattr(cg, "PROMPT_BUDGET_CHARS", cg.RETRY_RESERVE_CHARS + room)
+    judge.firsts[1] = [[claim("€612.40", "unsupported")]]
+    judge.fulls.append([again(1, "grounded", (1, '"total_eur": 612.4'))])
+    row, detail = await grade(chat(turns))
+    assert "[cut at 2000 characters]" in judge.prompts[0]
+    assert len(full_reads(judge.prompts)) == (1 if fits else 0)
+    assert (row.score, row.label) == ((1.0, "pass") if fits else (None, "incomplete"))
+    assert detail["not_checked"] == (0 if fits else 1)
+
+
+async def test_a_step_outside_the_turns_counts_as_cut_too(judge):
+    turns = [("q", {}, "x" * 9_000 + '{"total_eur": 612.4}', "Done."), TURNS[1], TURNS[1]]
+    turns[2] = (*TURNS[1][:3], "It was €612.40.")
+    context = chat(turns)
+    document = context.trajectory_view.trajectory
+    extra = {"conversation_unassigned_step_ids": [2]}
+    placed = TrajectoryView(document.model_copy(update={"extra": extra}))
+    judge.firsts.update({1: [[]], 2: [[claim("€612.40", "unsupported")]]})
+    judge.fulls.append([again(1, "grounded", (3, '"total_eur": 612.4'))])
+    row, detail = await grade(replace(context, trajectory_view=placed))
+    assert len(full_reads(judge.prompts)) == 1
+    assert (row.label, detail["grounded"]) == ("pass", 1)
+
+
+async def test_a_second_look_that_would_read_cut_arguments_is_not_made(judge, monkeypatch):
+    turns = [("q", ASKED_FOR, TURNS[0][2], "Done."), (*TURNS[1][:3], "It was €621.40.")]
+    judge.firsts[1] = [[]]
+    judge.firsts[2] = [[claim("€621.40", "contradicted", (1, "612.4"))]]
+    wrong = again(1, "contradicted", (1, "612.4")).model_copy(update={"note": "n" * 20_000})
+    judge.fulls.append([wrong])
+    judge.looks.append([stands(1)])
+    row, _ = await grade(chat(turns))
+    assert row.label == "flag"
+    [look] = [len(prompt) for prompt in judge.prompts if "OBJECTIONS" in prompt]
+    judge.prompts.clear()
+    judge.fulls.append([wrong])
+    monkeypatch.setattr(cg, "PROMPT_BUDGET_CHARS", cg.RETRY_RESERVE_CHARS + look - 100)
+    row, detail = await grade(chat(turns))
+    assert len(full_reads(judge.prompts)) == 1
+    assert not [prompt for prompt in judge.prompts if "OBJECTIONS" in prompt]
+    assert (row.label, detail["contradicted"], detail["not_checked"]) == ("incomplete", 0, 1)
+
+
+async def test_a_number_a_shortened_message_may_have_held_is_not_called_invented(judge):
+    context = chat([TURNS[0], (*TURNS[1][:3], "Your code is 7319.")])
+    record = context.conversation.model_copy(update={"truncated": True})
+    judge.firsts[2] = [[claim("7319", "unsupported")]]
+    row, detail = await grade(replace(context, conversation=record))
+    assert (row.label, detail["unsupported"]) == ("pass", 1)
+
+
+SAID = "It is €612.40 in lane 7."
+MISQUOTED = claim("7", "grounded", (1, "lane seven"))
+
+
+@pytest.mark.parametrize("why", ["no room", "judge down"])
+async def test_the_sound_claims_of_a_turn_outlive_a_retry_that_fails(judge, monkeypatch, why):
+    turns = [(*TURNS[0][:3], SAID), TURNS[1]]
+    judge.firsts[1] = [[TOTAL, MISQUOTED], JudgeFailed("down")]
+    if why == "no room":
+        judge.firsts[1] = [[TOTAL]]
+        await grade(chat(turns))
+        monkeypatch.setattr(cg, "RUN_BUDGET_CHARS", sum(map(len, judge.prompts)) + 100)
+        judge.firsts[1] = [[TOTAL, MISQUOTED]]
+    row, detail = await grade(chat(turns))
+    assert (row.score, row.label, detail["turns_not_checked"]) == (1.0, "incomplete", [])
+    assert detail["grounded"] == 2
+    [left] = detail["claims_not_checked"]
+    assert (left["turn"], left["value"]) == (1, "7")
+    assert "asking again failed" in left["note"]
+    assert left["unconfirmed"] == "grounded"
+
+
+async def test_a_turn_with_no_sound_claim_and_a_failed_retry_is_left_out(judge):
+    judge.firsts[1] = [[claim("€612.40", "grounded", (1, "made up"))], JudgeFailed("down")]
+    row, detail = await grade(chat())
+    assert (row.label, detail["turns_not_checked"]) == ("incomplete", [1])
+
+
 @pytest.mark.parametrize(("count", "most"), [(10, 350_000), (20, 950_000)])
 async def test_the_characters_sent_stay_low_in_a_long_conversation(judge, count, most):
     judge.firsts.update({1: [[]], 2: [[]]})
     await grade(chat([("q", {}, "x" * 15_000, "Done.")] * count))
     assert len(judge.prompts) == count
     assert sum(len(prompt) for prompt in judge.prompts) < most
+
+
+async def test_the_judge_is_told_what_is_no_claim(judge):
+    await grade(chat())
+    for words in ("under way, pending or comes next", "how a product or a setting works"):
+        assert all(words in prompt for prompt in judge.prompts)
 
 
 async def test_no_figure_no_conversation_or_no_trajectory_is_skipped(judge):

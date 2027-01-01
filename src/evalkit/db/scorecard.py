@@ -12,6 +12,7 @@ from evalkit.core.scorecard import (
     EXCLUDED_FROM_BUCKETS,
     FIDELITY_FLAG_BELOW,
     FLAG_LABEL,
+    INCOMPLETE_LABEL,
     NOT_AGENT_SCORES,
     NOT_TESTED,
     SIMULATOR_FIDELITY,
@@ -171,6 +172,9 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
     ungrounded = await session.execute(
         _flagged(exp_id, Evaluation.name == CLAIM_GROUNDING, Evaluation.label == FLAG_LABEL)
     )
+    partly_checked = await session.execute(
+        _flagged(exp_id, Evaluation.name == CLAIM_GROUNDING, Evaluation.label == INCOMPLETE_LABEL)
+    )
     sources = await session.execute(
         select(Evaluation.name, Evaluation.source, Evaluation.producer)
         .join(ExperimentRun, ExperimentRun.agent_run_id == Evaluation.agent_run_id)
@@ -203,6 +207,7 @@ async def aggregate(session: AsyncSession, exp_id: int) -> AggregateRows:
         invalid_runs=invalid,
         flagged_runs={case_id: count for case_id, count in flagged.all()},
         ungrounded_runs={case_id: count for case_id, count in ungrounded.all()},
+        partly_checked_runs={case_id: count for case_id, count in partly_checked.all()},
         selected_cases=selected,
         sources={name: _source(source, producer) for name, source, producer in sources.all()},
         run_outcomes=[
